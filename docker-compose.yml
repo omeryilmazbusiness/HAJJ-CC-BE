@@ -1,0 +1,23 @@
+# Local development database. Port 5440 avoids the other projects on this
+# machine (5433-5437).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hajjcc_owner
+      POSTGRES_PASSWORD: hajjcc_owner
+      POSTGRES_DB: hajjcc
+    ports:
+      - "5440:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs once, on first start: creates the restricted role the API uses.
+      - ./scripts/dev-roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hajjcc_owner -d hajjcc"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
