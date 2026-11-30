@@ -5,11 +5,14 @@ package tenancytest
 import (
 	"bytes"
 	"context"
+	"maps"
 	"slices"
 	"sync"
 
 	"github.com/google/uuid"
 
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/domain"
 )
 
@@ -98,6 +101,61 @@ func (r *Repository) List(_ context.Context, after uuid.UUID, limit int) ([]*dom
 // WithinTx runs fn directly: a single in-memory map needs no transaction.
 func (r *Repository) WithinTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	return fn(ctx)
+}
+
+// WithinTenantTx runs fn and, like a real transaction, undoes the tenants it
+// stored when fn fails.
+func (r *Repository) WithinTenantTx(ctx context.Context, _ uuid.UUID, fn func(ctx context.Context) error) error {
+	r.mu.Lock()
+	before := maps.Clone(r.tenants)
+	r.mu.Unlock()
+
+	err := fn(ctx)
+	if err != nil {
+		r.mu.Lock()
+		r.tenants = before
+		r.mu.Unlock()
+	}
+	return err
+}
+
+// Admins is a stand-in for the identity module: it hands out accounts
+// without creating anything, and refuses an administrator with no way to
+// sign in, as the real one does.
+type Admins struct {
+	mu      sync.Mutex
+	created []uuid.UUID
+}
+
+func (a *Admins) CreateAdmin(_ context.Context, tenantID uuid.UUID, admin app.AdminCommand) (app.AdminAccount, error) {
+	if admin.Email == "" && admin.Phone == "" {
+		return app.AdminAccount{}, apperr.Invalid("user_invalid", "User data is invalid.").
+			WithFields(map[string]string{"admin.email": "an e-mail address or a phone number is required"})
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.created = append(a.created, tenantID)
+	return app.AdminAccount{UserID: uuid.Must(uuid.NewV7()), TemporaryPassword: "temporary-password"}, nil
+}
+
+// Total reports how many administrators were created in all.
+func (a *Admins) Total() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.created)
+}
+
+// CreatedFor reports how many administrators were created for a tenant.
+func (a *Admins) CreatedFor(tenantID uuid.UUID) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, id := range a.created {
+		if id == tenantID {
+			n++
+		}
+	}
+	return n
 }
 
 // SlugLookups reports how many times FindBySlug reached the store.

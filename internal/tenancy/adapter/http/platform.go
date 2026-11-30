@@ -19,7 +19,10 @@ import (
 
 type (
 	provisioner interface {
-		Execute(ctx context.Context, cmd app.ProvisionTenantCommand) (*domain.Tenant, error)
+		Execute(ctx context.Context, cmd app.ProvisionTenantCommand) (app.ProvisionedTenant, error)
+	}
+	adminAdder interface {
+		Execute(ctx context.Context, tenantID uuid.UUID, cmd app.AdminCommand) (app.AdminAccount, error)
 	}
 	statusChanger interface {
 		Execute(ctx context.Context, id uuid.UUID, action app.StatusAction) (*domain.Tenant, error)
@@ -34,12 +37,13 @@ type (
 type PlatformHandler struct {
 	rsp       *httpx.Responder
 	provision provisioner
+	addAdmin  adminAdder
 	status    statusChanger
 	queries   tenantQueries
 }
 
-func NewPlatformHandler(rsp *httpx.Responder, provision provisioner, status statusChanger, queries tenantQueries) *PlatformHandler {
-	return &PlatformHandler{rsp: rsp, provision: provision, status: status, queries: queries}
+func NewPlatformHandler(rsp *httpx.Responder, provision provisioner, addAdmin adminAdder, status statusChanger, queries tenantQueries) *PlatformHandler {
+	return &PlatformHandler{rsp: rsp, provision: provision, addAdmin: addAdmin, status: status, queries: queries}
 }
 
 // Register mounts the control-plane routes, each wrapped in protect. The
@@ -51,16 +55,45 @@ func (h *PlatformHandler) Register(mux *http.ServeMux, protect httpx.Middleware)
 	handle("POST /platform/v1/tenants", h.create)
 	handle("GET /platform/v1/tenants", h.list)
 	handle("GET /platform/v1/tenants/{id}", h.get)
+	handle("POST /platform/v1/tenants/{id}/admins", h.createAdmin)
 	handle("POST /platform/v1/tenants/{id}/suspend", h.changeStatus(app.ActionSuspend))
 	handle("POST /platform/v1/tenants/{id}/activate", h.changeStatus(app.ActionActivate))
 	handle("POST /platform/v1/tenants/{id}/archive", h.changeStatus(app.ActionArchive))
 }
 
 type createTenantRequest struct {
-	Slug          string `json:"slug"`
-	Name          string `json:"name"`
-	DefaultLocale string `json:"default_locale"`
-	Timezone      string `json:"timezone"`
+	Slug          string       `json:"slug"`
+	Name          string       `json:"name"`
+	DefaultLocale string       `json:"default_locale"`
+	Timezone      string       `json:"timezone"`
+	Admin         adminRequest `json:"admin"`
+}
+
+type adminRequest struct {
+	FullName string `json:"full_name"`
+	Email    string `json:"email"`
+	Phone    string `json:"phone"`
+}
+
+func (a adminRequest) command() app.AdminCommand {
+	return app.AdminCommand{FullName: a.FullName, Email: a.Email, Phone: a.Phone}
+}
+
+// adminResponse carries the temporary password. This is the only time it is
+// ever shown: the operator hands it to the customer, who has to replace it
+// at the first sign-in.
+type adminResponse struct {
+	ID                uuid.UUID `json:"id"`
+	TemporaryPassword string    `json:"temporary_password"`
+}
+
+type provisionedTenantResponse struct {
+	tenantResponse
+	Admin adminResponse `json:"admin"`
+}
+
+func toAdminResponse(a app.AdminAccount) adminResponse {
+	return adminResponse{ID: a.UserID, TemporaryPassword: a.TemporaryPassword}
 }
 
 type tenantResponse struct {
@@ -98,17 +131,39 @@ func (h *PlatformHandler) create(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	tenant, err := h.provision.Execute(r.Context(), app.ProvisionTenantCommand{
+	provisioned, err := h.provision.Execute(r.Context(), app.ProvisionTenantCommand{
 		Slug:     req.Slug,
 		Name:     req.Name,
 		Locale:   req.DefaultLocale,
 		Timezone: req.Timezone,
+		Admin:    req.Admin.command(),
 	})
 	if err != nil {
 		return err
 	}
-	w.Header().Set("Location", "/platform/v1/tenants/"+tenant.ID().String())
-	return httpx.JSON(w, http.StatusCreated, toResponse(tenant))
+	w.Header().Set("Location", "/platform/v1/tenants/"+provisioned.Tenant.ID().String())
+	w.Header().Set("Cache-Control", "no-store") // the body carries a password
+	return httpx.JSON(w, http.StatusCreated, provisionedTenantResponse{
+		tenantResponse: toResponse(provisioned.Tenant),
+		Admin:          toAdminResponse(provisioned.Admin),
+	})
+}
+
+func (h *PlatformHandler) createAdmin(w http.ResponseWriter, r *http.Request) error {
+	id, err := tenantID(r)
+	if err != nil {
+		return err
+	}
+	var req adminRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	admin, err := h.addAdmin.Execute(r.Context(), id, req.command())
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store") // the body carries a password
+	return httpx.JSON(w, http.StatusCreated, toAdminResponse(admin))
 }
 
 func (h *PlatformHandler) get(w http.ResponseWriter, r *http.Request) error {

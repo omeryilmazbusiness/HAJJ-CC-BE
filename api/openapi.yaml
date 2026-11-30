@@ -1,0 +1,1451 @@
+openapi: 3.1.0
+info:
+  title: Hajj Command Center API
+  version: 0.2.0
+  summary: Multi-tenant backend for Hajj camp operations.
+  description: |
+    The API has two surfaces.
+
+    **Tenant plane** (`/api/v1`) is what the web and mobile apps of a company
+    use. Every request addresses one tenant: by its subdomain
+    (`{slug}.<base domain>`) or, where there is none, by the `X-Tenant`
+    header. Users sign in with `POST /api/v1/auth/login` and send the access
+    token as `Authorization: Bearer <token>`.
+
+    **Control plane** (`/platform/v1`) is for the platform's operators:
+    creating, suspending and archiving tenants. It is protected by a static
+    key and is not mounted when no key is configured.
+
+    ## Errors
+
+    Every refusal is an RFC 9457 problem document
+    (`application/problem+json`). `code` is stable and meant for programs;
+    `detail` is for people; `errors` maps request fields to what is wrong
+    with them; `request_id` is the value to quote when asking for support.
+
+    Any route can answer with `invalid_json` (400; unknown fields are
+    refused too, so that typos surface), `body_too_large` (413),
+    `route_not_found` (404), `method_not_allowed` (405), `rate_limited` (429)
+    and `internal_error` (500). The other codes are listed with the routes
+    that produce them.
+
+    ## Sessions
+
+    An access token is short-lived and says who the caller is, for which
+    tenant, and which `scope_version` of the user it was issued for. The
+    server checks each request against the current state, so signing out,
+    disabling a user or changing a role takes effect immediately:
+
+    * `401 invalid_token`: the token is missing, malformed, expired or its
+      session has ended. Use the refresh token; if that fails, sign in again.
+    * `401 token_stale`: the user's roles or permissions changed. Refresh the
+      token and reload `GET /api/v1/me`.
+    * `403 password_change_required`: the user signed in with a temporary
+      password. Only `/api/v1/me`, `/api/v1/auth/password/change` and the
+      sign-out routes work until it is replaced.
+
+    A refresh token is replaced on every use. Presenting one that was already
+    replaced ends the session on every device that shares it, except within a
+    short grace period that covers a lost response on a poor connection.
+
+    ## Limits
+
+    Requests are limited per client address. A throttled request is answered
+    with `429 rate_limited` and a `Retry-After` header. The routes that accept
+    passwords and tokens have a much lower limit than the rest.
+servers:
+  - url: http://localhost:8090
+    description: Local development
+tags:
+  - name: Authentication
+    description: Signing in and out, sessions and passwords.
+  - name: Profile
+    description: The signed-in user.
+  - name: Roles
+    description: |
+      Roles are each tenant's own data. The product only knows permissions;
+      which role grants which permission is up to the tenant.
+  - name: Tenant
+    description: The tenant a request addresses.
+  - name: Platform
+    description: Control plane, for platform operators.
+  - name: Operations
+    description: Health probes and this document.
+
+paths:
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: getHealth
+      summary: Liveness probe
+      description: Answers as long as the process serves HTTP. Never rate limited.
+      security: []
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+              example: { status: ok }
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: getReadiness
+      summary: Readiness probe
+      description: Answers 200 when the database is reachable. Never rate limited.
+      security: []
+      responses:
+        "200":
+          description: The instance can serve requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+              example: { status: ready }
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /openapi.yaml:
+    get:
+      tags: [Operations]
+      operationId: getOpenAPI
+      summary: This document
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI description of the running version.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /api/v1/tenant:
+    get:
+      tags: [Tenant]
+      operationId: getCurrentTenant
+      summary: The addressed tenant
+      description: |
+        Public: clients call it before sign-in to localise and brand the
+        sign-in screen.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The tenant the request addresses.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentTenant"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Sign in
+      description: |
+        Exchanges an e-mail address or phone number and a password for
+        tokens, and opens a session for the device.
+
+        Every failed sign-in gets the same answer, `401 invalid_credentials`:
+        an unknown identifier, a wrong password, a disabled and a locked
+        account cannot be told apart. After too many wrong passwords in a row
+        the account is locked for a while.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            examples:
+              email:
+                value: { identifier: aisha@acme.example, password: a password of my own, device_name: Office laptop }
+              phone:
+                value: { identifier: "+966501234567", password: a password of my own, remember_device: true }
+      responses:
+        "200":
+          $ref: "#/components/responses/Tokens"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`invalid_credentials`: the sign-in was refused."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/refresh:
+    post:
+      tags: [Authentication]
+      operationId: refreshSession
+      summary: Exchange a refresh token for new tokens
+      description: |
+        The refresh token is replaced on every use: store the new one and
+        discard the old. If the response is lost, retrying with the old token
+        within the grace period works. Outside it, an already replaced token
+        is taken for a stolen one and the session ends.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/Tokens"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`invalid_refresh_token`: sign in again."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: Sign out of this device
+      description: Ends the session the access token belongs to, immediately.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "204":
+          description: The session has ended.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/logout-all:
+    post:
+      tags: [Authentication]
+      operationId: logoutAll
+      summary: Sign out of every device
+      description: Ends all of the user's sessions, including this one.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "204":
+          description: Every session has ended.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/password/change:
+    post:
+      tags: [Authentication]
+      operationId: changePassword
+      summary: Change the own password
+      description: |
+        Also how a temporary password is replaced at the first sign-in, which
+        turns an `invited` account into an `active` one. The session making
+        the request continues; every other session of the user ends.
+
+        A wrong current password counts like a failed sign-in.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "204":
+          description: The password was changed.
+        "400":
+          description: |
+            `password_invalid` (see `errors.new_password`),
+            `current_password_incorrect`, or a malformed request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/password/forgot:
+    post:
+      tags: [Authentication]
+      operationId: requestPasswordReset
+      summary: Ask for a password reset
+      description: |
+        Always answers 202, whether or not the identifier belongs to a user,
+        so it cannot be used to find out who has an account. A known, enabled
+        user is sent a single-use token that expires after a short time.
+
+        This route exists only on deployments with a delivery channel for
+        reset tokens; elsewhere it answers `404 route_not_found` and passwords
+        are reset by an administrator.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgotPasswordRequest"
+      responses:
+        "202":
+          description: The request was accepted. Nothing is said about its outcome.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/password/reset:
+    post:
+      tags: [Authentication]
+      operationId: resetPassword
+      summary: Choose a new password with a reset token
+      description: |
+        Redeems the token, sets the password and ends every session of the
+        user. A refused password does not use the token up. Mounted under the
+        same condition as `POST /api/v1/auth/password/forgot`.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "204":
+          description: The password was replaced. Sign in with it.
+        "400":
+          description: "`invalid_reset_token`, `password_invalid` (see `errors.new_password`), or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/me:
+    get:
+      tags: [Profile]
+      operationId: getMe
+      summary: The signed-in user
+      description: |
+        Who the caller is, which roles they hold where, and what they may do.
+        Clients build their navigation from `permissions`, never from role
+        names. Available while a password change is pending.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The caller's profile.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/permissions:
+    get:
+      tags: [Roles]
+      operationId: listPermissions
+      summary: The permission catalog
+      description: |
+        Every permission the product knows. The catalog is fixed by the
+        product version and the same for all tenants. Requires `role.manage`
+        or `user.provision.child`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The catalog, in a stable order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PermissionList"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/roles:
+    get:
+      tags: [Roles]
+      operationId: listRoles
+      summary: The tenant's roles
+      description: Most senior first. Requires `role.manage` or `user.provision.child`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: Every role of the tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleList"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Roles]
+      operationId: createRole
+      summary: Create a role
+      description: |
+        Requires `role.manage`. Two rules keep role management from being a
+        way to gain access:
+
+        * the new role must not be senior to the caller's most senior role
+          (`403 role_outranks_actor`);
+        * the caller can only grant permissions they hold themselves
+          (`403 permission_not_held`).
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRoleRequest"
+      responses:
+        "201":
+          description: The role was created.
+          headers:
+            Location:
+              description: The new role's URL.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "400":
+          $ref: "#/components/responses/RoleInvalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/RoleForbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`role_name_taken`: role names are unique within a tenant, whatever their casing."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/roles/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/RoleID"
+    get:
+      tags: [Roles]
+      operationId: getRole
+      summary: One role
+      description: Requires `role.manage` or `user.provision.child`.
+      responses:
+        "200":
+          description: The role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/RoleNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Roles]
+      operationId: updateRole
+      summary: Change a role's name, description, level and scope type
+      description: |
+        Requires `role.manage`. The role must not be senior to the caller,
+        before and after the change. The scope type of a role that is
+        assigned to anyone cannot change (`409 role_in_use`), and the
+        administrator role keeps its level and scope type
+        (`409 role_protected`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleAttributes"
+      responses:
+        "200":
+          description: The changed role.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "400":
+          $ref: "#/components/responses/RoleInvalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/RoleForbidden"
+        "404":
+          $ref: "#/components/responses/RoleNotFound"
+        "409":
+          description: "`role_name_taken`, `role_in_use` or `role_protected`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Roles]
+      operationId: deleteRole
+      summary: Delete a role
+      description: |
+        Requires `role.manage`. A role that is assigned to anyone cannot be
+        deleted (`409 role_in_use`), and the administrator role never
+        (`409 role_protected`).
+      responses:
+        "204":
+          description: The role was deleted.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/RoleForbidden"
+        "404":
+          $ref: "#/components/responses/RoleNotFound"
+        "409":
+          description: "`role_in_use` or `role_protected`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/roles/{id}/permissions:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/RoleID"
+    put:
+      tags: [Roles]
+      operationId: setRolePermissions
+      summary: Replace a role's permissions
+      description: |
+        Requires `role.manage`. The caller must hold every permission the
+        change *adds*; removing permissions needs none of them. Everyone who
+        holds the role gets `401 token_stale` on their next request and picks
+        up the change by refreshing their token.
+
+        The administrator role always holds every permission; its set cannot
+        be edited (`409 role_protected`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetPermissionsRequest"
+      responses:
+        "200":
+          description: The role with its new permissions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        "400":
+          $ref: "#/components/responses/RoleInvalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/RoleForbidden"
+        "404":
+          $ref: "#/components/responses/RoleNotFound"
+        "409":
+          description: "`role_protected`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /platform/v1/tenants:
+    post:
+      tags: [Platform]
+      operationId: provisionTenant
+      summary: Create a tenant and its first administrator
+      description: |
+        Creates the tenant, its default role set and its first administrator
+        in one step: either all of it exists afterwards, or none.
+
+        The response carries the administrator's temporary password. It is
+        shown this once and stored nowhere in readable form; hand it to the
+        customer, who has to replace it at the first sign-in.
+      security:
+        - platformKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProvisionTenantRequest"
+      responses:
+        "201":
+          description: The tenant exists and its administrator can sign in.
+          headers:
+            Location:
+              description: The tenant's URL on the control plane.
+              schema:
+                type: string
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProvisionedTenant"
+        "400":
+          description: "`tenant_invalid` or `user_invalid` (see `errors`), or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/PlatformUnauthenticated"
+        "409":
+          description: "`tenant_slug_taken`. Slugs of archived tenants stay taken."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    get:
+      tags: [Platform]
+      operationId: listTenants
+      summary: List tenants
+      description: Oldest first, in pages.
+      security:
+        - platformKey: []
+      parameters:
+        - name: limit
+          in: query
+          description: Page size.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: after
+          in: query
+          description: The `next_cursor` of the previous page.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: One page of tenants.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantList"
+        "400":
+          description: "`invalid_query` (see `errors`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/PlatformUnauthenticated"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /platform/v1/tenants/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    get:
+      tags: [Platform]
+      operationId: getTenant
+      summary: One tenant
+      security:
+        - platformKey: []
+      responses:
+        "200":
+          description: The tenant, whatever its status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "401":
+          $ref: "#/components/responses/PlatformUnauthenticated"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /platform/v1/tenants/{id}/admins:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    post:
+      tags: [Platform]
+      operationId: addTenantAdministrator
+      summary: Add an administrator to a tenant
+      description: |
+        The way back in for a customer whose administrators are all gone. The
+        new user holds the tenant's administrator role and gets a temporary
+        password, shown this once. Works for suspended tenants; an archived
+        tenant is not found.
+      security:
+        - platformKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminRequest"
+      responses:
+        "201":
+          description: The administrator can sign in.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAccount"
+        "400":
+          description: "`user_invalid` (see `errors`), or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/PlatformUnauthenticated"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`user_identifier_taken`: the tenant already has a user with this e-mail address or phone number."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /platform/v1/tenants/{id}/suspend:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    post:
+      tags: [Platform]
+      operationId: suspendTenant
+      summary: Suspend a tenant
+      description: Keeps the data and refuses every tenant-plane request with `403 tenant_suspended`.
+      security:
+        - platformKey: []
+      responses:
+        "200":
+          $ref: "#/components/responses/TenantStatusChanged"
+        "401":
+          $ref: "#/components/responses/PlatformUnauthenticated"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          $ref: "#/components/responses/InvalidTransition"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /platform/v1/tenants/{id}/activate:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    post:
+      tags: [Platform]
+      operationId: activateTenant
+      summary: Reactivate a suspended tenant
+      security:
+        - platformKey: []
+      responses:
+        "200":
+          $ref: "#/components/responses/TenantStatusChanged"
+        "401":
+          $ref: "#/components/responses/PlatformUnauthenticated"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          $ref: "#/components/responses/InvalidTransition"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /platform/v1/tenants/{id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    post:
+      tags: [Platform]
+      operationId: archiveTenant
+      summary: Archive a tenant
+      description: |
+        Terminal. To the tenant plane the tenant looks as if it never
+        existed; its slug stays taken.
+      security:
+        - platformKey: []
+      responses:
+        "200":
+          $ref: "#/components/responses/TenantStatusChanged"
+        "401":
+          $ref: "#/components/responses/PlatformUnauthenticated"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          $ref: "#/components/responses/InvalidTransition"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+# Tenant-plane routes need a user's access token unless they say otherwise.
+security:
+  - accessToken: []
+
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: The `access_token` returned by sign-in and refresh.
+    platformKey:
+      type: http
+      scheme: bearer
+      description: The platform operators' static key (`PLATFORM_API_KEY`).
+
+  parameters:
+    Tenant:
+      name: X-Tenant
+      in: header
+      description: |
+        The tenant's slug. Required on hosts that are not a tenant's
+        subdomain; ignored on those that are.
+      schema:
+        type: string
+      example: acme
+    RoleID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TenantID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  headers:
+    NoStore:
+      description: "Always `no-store`: the body must not be cached."
+      schema:
+        type: string
+        const: no-store
+    RetryAfter:
+      description: Seconds to wait before the next attempt.
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    Tokens:
+      description: The session's tokens.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Tokens"
+    BadRequest:
+      description: "`invalid_json`, `body_too_large` (413), or `tenant_required`."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TenantRequired:
+      description: "`tenant_required`: the request does not say which tenant it addresses."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthenticated:
+      description: "`invalid_token` or `token_stale`. See *Sessions* in the introduction."
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PlatformUnauthenticated:
+      description: "`invalid_token`: the platform key is missing or wrong."
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TenantSuspended:
+      description: "`tenant_suspended`, or `password_change_required` on routes that need a usable account."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: "`permission_denied`, `password_change_required` or `tenant_suspended`."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RoleForbidden:
+      description: |
+        `permission_denied`, `role_outranks_actor`, `permission_not_held`,
+        `password_change_required` or `tenant_suspended`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RoleInvalid:
+      description: "`role_invalid` (see `errors`), or a malformed request."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: Role data is invalid.
+            code: role_invalid
+            request_id: 0198c5e2-7d4b-7c1e-9a55-2f6f0c1d3e4a
+            errors:
+              level: must be between 1 and 999
+    RoleNotFound:
+      description: "`role_not_found`, or `tenant_not_found`."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TenantNotFound:
+      description: "`tenant_not_found`. An archived tenant is not found either."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TenantStatusChanged:
+      description: The tenant in its new status.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Tenant"
+    InvalidTransition:
+      description: "`tenant_invalid_status_transition`: the tenant cannot go from its current status to the requested one."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RateLimited:
+      description: "`rate_limited`: too many requests from this address."
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InternalError:
+      description: "`internal_error`. The details are in the server's log, under the request id."
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Problem:
+      type: object
+      description: An RFC 9457 problem document.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          const: about:blank
+        title:
+          type: string
+          description: The HTTP status text.
+        status:
+          type: integer
+        detail:
+          type: string
+          description: What went wrong, for people.
+        code:
+          type: string
+          description: What went wrong, for programs. Stable across versions.
+        request_id:
+          type: string
+        errors:
+          type: object
+          description: Request fields and what is wrong with each.
+          additionalProperties:
+            type: string
+      example:
+        type: about:blank
+        title: Unauthorized
+        status: 401
+        detail: The identifier or password is incorrect.
+        code: invalid_credentials
+        request_id: 0198c5e2-7d4b-7c1e-9a55-2f6f0c1d3e4a
+
+    ProbeStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+
+    CurrentTenant:
+      type: object
+      required: [slug, name, default_locale, timezone]
+      properties:
+        slug:
+          type: string
+        name:
+          type: string
+        default_locale:
+          $ref: "#/components/schemas/Locale"
+        timezone:
+          type: string
+          description: IANA time zone.
+          example: Asia/Riyadh
+
+    Locale:
+      type: string
+      enum: [tr, ar, en]
+
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          description: |
+            An e-mail address, or a phone number with its country code.
+            Casing, surrounding spaces and phone separators do not matter.
+        password:
+          type: string
+          format: password
+        remember_device:
+          type: boolean
+          default: false
+          description: Ask for a session that survives longer without use.
+        device_name:
+          type: string
+          maxLength: 80
+          description: Shown to the user among their signed-in devices.
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+    Tokens:
+      type: object
+      required: [access_token, token_type, access_expires_at, refresh_token, refresh_expires_at, password_change_required]
+      properties:
+        access_token:
+          type: string
+          description: "Send as `Authorization: Bearer <access_token>`."
+        token_type:
+          type: string
+          const: Bearer
+        access_expires_at:
+          type: string
+          format: date-time
+        refresh_token:
+          type: string
+          description: Single use. Keep it in the platform's secure storage.
+        refresh_expires_at:
+          type: string
+          format: date-time
+          description: When the session ends unless it is refreshed before.
+        password_change_required:
+          type: boolean
+          description: |
+            The user signed in with a temporary password and has to call
+            `POST /api/v1/auth/password/change` before anything else.
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          format: password
+        new_password:
+          $ref: "#/components/schemas/NewPassword"
+    ForgotPasswordRequest:
+      type: object
+      required: [identifier]
+      properties:
+        identifier:
+          type: string
+          description: The e-mail address or phone number the user signs in with.
+    ResetPasswordRequest:
+      type: object
+      required: [token, new_password]
+      properties:
+        token:
+          type: string
+        new_password:
+          $ref: "#/components/schemas/NewPassword"
+    NewPassword:
+      type: string
+      format: password
+      minLength: 10
+      maxLength: 128
+      description: |
+        10 to 128 characters. There are no composition rules; commonly used
+        passwords and ones built from the user's e-mail address or phone
+        number are refused.
+
+    Profile:
+      type: object
+      required: [id, email, phone, full_name, status, password_change_required, scope_version, tenant, roles, permissions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: [string, "null"]
+          format: email
+        phone:
+          type: [string, "null"]
+          description: E.164.
+          example: "+966501234567"
+        full_name:
+          type: string
+        status:
+          $ref: "#/components/schemas/UserStatus"
+        password_change_required:
+          type: boolean
+        scope_version:
+          type: integer
+          format: int64
+          description: |
+            Grows whenever the user's roles or their permissions change.
+            Whatever a client cached about the user's access belongs to one
+            value of it.
+        tenant:
+          type: object
+          required: [slug, name]
+          properties:
+            slug:
+              type: string
+            name:
+              type: string
+        roles:
+          type: array
+          description: The roles the user holds, most senior first.
+          items:
+            $ref: "#/components/schemas/RoleGrant"
+        permissions:
+          type: array
+          description: Everything the user may do, the union of their roles' permissions.
+          items:
+            $ref: "#/components/schemas/Permission"
+    UserStatus:
+      type: string
+      enum: [invited, active, disabled]
+      description: |
+        `invited`: created by someone else and has not chosen a password yet.
+        `disabled`: cannot sign in.
+    RoleGrant:
+      type: object
+      required: [role_id, role_name, level, scope_type, scope_id]
+      properties:
+        role_id:
+          type: string
+          format: uuid
+        role_name:
+          type: string
+        level:
+          type: integer
+        scope_type:
+          $ref: "#/components/schemas/ScopeType"
+        scope_id:
+          type: [string, "null"]
+          format: uuid
+          description: The organization node the role is held on; null for the whole company.
+
+    Permission:
+      type: string
+      description: A permission code from `GET /api/v1/permissions`.
+      example: task.create
+    PermissionInfo:
+      type: object
+      required: [code, description]
+      properties:
+        code:
+          $ref: "#/components/schemas/Permission"
+        description:
+          type: string
+    PermissionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PermissionInfo"
+
+    ScopeType:
+      type: string
+      enum: [company, sector, region, camp, contractor]
+      description: The kind of organization node a role is held on.
+    RoleAttributes:
+      type: object
+      required: [name, level, scope_type]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 500
+        level:
+          type: integer
+          minimum: 1
+          maximum: 999
+          description: |
+            Seniority, growing downwards: a role with a smaller number is
+            senior to one with a larger. 0 is reserved for the administrator
+            role.
+        scope_type:
+          $ref: "#/components/schemas/ScopeType"
+    CreateRoleRequest:
+      allOf:
+        - $ref: "#/components/schemas/RoleAttributes"
+        - type: object
+          properties:
+            permissions:
+              type: array
+              items:
+                $ref: "#/components/schemas/Permission"
+    SetPermissionsRequest:
+      type: object
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          description: The complete new set. An empty list removes every permission.
+          items:
+            $ref: "#/components/schemas/Permission"
+    Role:
+      type: object
+      required: [id, name, description, level, scope_type, full_access, permissions, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        level:
+          type: integer
+          minimum: 0
+          maximum: 999
+        scope_type:
+          $ref: "#/components/schemas/ScopeType"
+        full_access:
+          type: boolean
+          description: |
+            True for the administrator role, which holds every permission,
+            including those added by later versions.
+        permissions:
+          type: array
+          description: The permissions the role grants, sorted. For the administrator role, the whole catalog.
+          items:
+            $ref: "#/components/schemas/Permission"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RoleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Role"
+
+    AdminRequest:
+      type: object
+      description: At least one of `email` and `phone` is required; the administrator signs in with either.
+      required: [full_name]
+      properties:
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          description: With its country code.
+          example: "+966501234567"
+    AdminAccount:
+      type: object
+      required: [id, temporary_password]
+      properties:
+        id:
+          type: string
+          format: uuid
+        temporary_password:
+          type: string
+          description: Shown this once. Has to be replaced at the first sign-in.
+    ProvisionTenantRequest:
+      type: object
+      required: [slug, name, default_locale, timezone, admin]
+      properties:
+        slug:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+          description: |
+            A DNS label: it becomes the tenant's subdomain. Some names (`www`,
+            `api`, ...) are reserved.
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        default_locale:
+          $ref: "#/components/schemas/Locale"
+        timezone:
+          type: string
+          description: IANA time zone.
+          example: Asia/Riyadh
+        admin:
+          $ref: "#/components/schemas/AdminRequest"
+    Tenant:
+      type: object
+      required: [id, slug, name, status, default_locale, timezone, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, suspended, archived]
+        default_locale:
+          $ref: "#/components/schemas/Locale"
+        timezone:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ProvisionedTenant:
+      allOf:
+        - $ref: "#/components/schemas/Tenant"
+        - type: object
+          required: [admin]
+          properties:
+            admin:
+              $ref: "#/components/schemas/AdminAccount"
+    TenantList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tenant"
+        next_cursor:
+          type: [string, "null"]
+          format: uuid
+          description: Pass as `after` to get the next page; null on the last page.

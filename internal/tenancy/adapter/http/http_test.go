@@ -19,6 +19,7 @@ import (
 const (
 	platformKey = "test-platform-key-0123456789abcdef"
 	baseDomain  = "hajj360.test"
+	adminJSON   = `"admin":{"full_name":"Aisha Admin","email":"admin@example.com"}`
 )
 
 // newAPI wires the tenancy module the way cmd/api does, on an in-memory store.
@@ -28,8 +29,10 @@ func newAPI() http.Handler {
 	cache := app.NewCachingSlugFinder(repo, time.Minute, time.Now)
 	mux := http.NewServeMux()
 
+	admins := &tenancytest.Admins{}
 	tenancyhttp.NewPlatformHandler(rsp,
-		app.NewProvisionTenant(repo, time.Now),
+		app.NewProvisionTenant(repo, repo, admins, time.Now),
+		app.NewAddTenantAdmin(repo, repo, admins),
 		app.NewChangeTenantStatus(repo, repo, cache, time.Now),
 		app.NewTenantQueries(repo),
 	).Register(mux, httpx.BearerAuth(rsp, platformKey))
@@ -86,7 +89,7 @@ func do(t *testing.T, api http.Handler, in request) response {
 func createTenant(t *testing.T, api http.Handler, slug string) response {
 	t.Helper()
 	res := do(t, api, request{method: http.MethodPost, path: "/platform/v1/tenants",
-		body: `{"slug":"` + slug + `","name":"Tenant ` + slug + `","default_locale":"tr","timezone":"Asia/Riyadh"}`})
+		body: `{"slug":"` + slug + `","name":"Tenant ` + slug + `","default_locale":"tr","timezone":"Asia/Riyadh",` + adminJSON + `}`})
 	if res.status != http.StatusCreated {
 		t.Fatalf("create tenant %s: status %d, body %v", slug, res.status, res.body)
 	}
@@ -99,6 +102,7 @@ func TestControlPlaneRequiresPlatformKey(t *testing.T) {
 		{method: http.MethodPost, path: "/platform/v1/tenants", body: `{}`},
 		{method: http.MethodGet, path: "/platform/v1/tenants"},
 		{method: http.MethodGet, path: "/platform/v1/tenants/0190a000-0000-7000-8000-000000000000"},
+		{method: http.MethodPost, path: "/platform/v1/tenants/0190a000-0000-7000-8000-000000000000/admins", body: `{}`},
 		{method: http.MethodPost, path: "/platform/v1/tenants/0190a000-0000-7000-8000-000000000000/suspend"},
 		{method: http.MethodPost, path: "/platform/v1/tenants/0190a000-0000-7000-8000-000000000000/activate"},
 		{method: http.MethodPost, path: "/platform/v1/tenants/0190a000-0000-7000-8000-000000000000/archive"},
@@ -142,7 +146,7 @@ func TestProvisionTenant(t *testing.T) {
 
 	t.Run("duplicate slug", func(t *testing.T) {
 		res := do(t, api, request{method: http.MethodPost, path: "/platform/v1/tenants",
-			body: `{"slug":"acme","name":"Other","default_locale":"en","timezone":"Asia/Riyadh"}`})
+			body: `{"slug":"acme","name":"Other","default_locale":"en","timezone":"Asia/Riyadh",` + adminJSON + `}`})
 		if res.status != http.StatusConflict || res.str("code") != "tenant_slug_taken" {
 			t.Errorf("status %d code %q, want 409 tenant_slug_taken", res.status, res.str("code"))
 		}
@@ -150,7 +154,7 @@ func TestProvisionTenant(t *testing.T) {
 
 	t.Run("invalid fields are all reported", func(t *testing.T) {
 		res := do(t, api, request{method: http.MethodPost, path: "/platform/v1/tenants",
-			body: `{"slug":"api","name":"","default_locale":"xx","timezone":"Nowhere"}`})
+			body: `{"slug":"api","name":"","default_locale":"xx","timezone":"Nowhere",` + adminJSON + `}`})
 		if res.status != http.StatusBadRequest || res.str("code") != "tenant_invalid" {
 			t.Fatalf("status %d code %q, want 400 tenant_invalid", res.status, res.str("code"))
 		}
@@ -178,6 +182,59 @@ func TestProvisionTenant(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestProvisionTenantReturnsItsFirstAdministrator(t *testing.T) {
+	api := newAPI()
+
+	created := createTenant(t, api, "acme")
+	admin, _ := created.body["admin"].(map[string]any)
+	if admin["id"] == "" || admin["id"] == nil || admin["temporary_password"] == "" || admin["temporary_password"] == nil {
+		t.Errorf("the response carries no administrator account: %v", created.body)
+	}
+	if got := created.header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q on a response that carries a password, want no-store", got)
+	}
+
+	// The password is shown once: reading the tenant back must not repeat it.
+	fetched := do(t, api, request{method: http.MethodGet, path: created.header.Get("Location")})
+	if _, ok := fetched.body["admin"]; ok {
+		t.Errorf("GET tenant exposes the administrator account: %v", fetched.body)
+	}
+
+	t.Run("an administrator who cannot sign in is refused with the tenant", func(t *testing.T) {
+		res := do(t, api, request{method: http.MethodPost, path: "/platform/v1/tenants",
+			body: `{"slug":"globex","name":"Globex","default_locale":"en","timezone":"Asia/Riyadh","admin":{"full_name":"Nobody"}}`})
+		if res.status != http.StatusBadRequest {
+			t.Fatalf("status %d, want 400 (%v)", res.status, res.body)
+		}
+		list := do(t, api, request{method: http.MethodGet, path: "/platform/v1/tenants"})
+		if items := list.body["items"].([]any); len(items) != 1 {
+			t.Errorf("%d tenants exist after a refused provisioning, want 1", len(items))
+		}
+	})
+}
+
+func TestAddTenantAdministrator(t *testing.T) {
+	api := newAPI()
+	id := createTenant(t, api, "acme").str("id")
+
+	res := do(t, api, request{method: http.MethodPost, path: "/platform/v1/tenants/" + id + "/admins",
+		body: `{"full_name":"Second Admin","phone":"+966500000001"}`})
+	if res.status != http.StatusCreated || res.str("id") == "" || res.str("temporary_password") == "" {
+		t.Fatalf("status %d, body %v; want 201 with an account", res.status, res.body)
+	}
+	if got := res.header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+
+	for _, unknown := range []string{"0190a000-0000-7000-8000-000000000000", "not-a-uuid"} {
+		res := do(t, api, request{method: http.MethodPost, path: "/platform/v1/tenants/" + unknown + "/admins",
+			body: `{"full_name":"Second Admin","phone":"+966500000001"}`})
+		if res.status != http.StatusNotFound || res.str("code") != "tenant_not_found" {
+			t.Errorf("tenant %s: status %d code %q, want 404 tenant_not_found", unknown, res.status, res.str("code"))
+		}
+	}
 }
 
 func TestListTenants(t *testing.T) {

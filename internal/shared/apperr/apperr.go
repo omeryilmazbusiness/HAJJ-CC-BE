@@ -21,6 +21,7 @@ const (
 	KindForbidden
 	KindNotFound
 	KindConflict
+	KindRateLimited
 )
 
 // Error is a classified error that is safe to show to API clients.
@@ -45,6 +46,7 @@ func Unauthenticated(code, message string) *Error { return New(KindUnauthenticat
 func Forbidden(code, message string) *Error       { return New(KindForbidden, code, message) }
 func NotFound(code, message string) *Error        { return New(KindNotFound, code, message) }
 func Conflict(code, message string) *Error        { return New(KindConflict, code, message) }
+func RateLimited(code, message string) *Error     { return New(KindRateLimited, code, message) }
 
 func (e *Error) Error() string {
 	if e.cause != nil {

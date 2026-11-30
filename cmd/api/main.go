@@ -15,8 +15,18 @@ import (
 	"time"
 	_ "time/tzdata" // tenants choose IANA zones; do not depend on the host's zoneinfo
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/omeryilmazbusiness/hajj-cc-be/api"
+	auditpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/audit/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/argon2id"
+	identityhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/http"
+	identityjwt "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/jwt"
+	identitypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/resetlog"
+	identityapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/app"
+	identitydomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
@@ -51,9 +61,13 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 		return err
 	}
 
+	handler, err := newHandler(cfg, log, pool)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           newHandler(cfg, log, pool),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -82,11 +96,26 @@ func run(ctx context.Context, getenv func(string) string, logOutput io.Writer) e
 	return nil
 }
 
+const (
+	// refreshReuseGrace is how long the previous refresh token is still
+	// honoured after a rotation. On a poor field connection the response to
+	// a refresh can be lost; the client then retries with the token it still
+	// has, and that must not be mistaken for theft.
+	refreshReuseGrace = 30 * time.Second
+	passwordResetTTL  = 30 * time.Minute
+)
+
 // newHandler wires the modules and returns the root HTTP handler.
-func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Handler {
+func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.Handler, error) {
 	db := pg.NewDB(pool)
 	rsp := httpx.NewResponder(log)
 	mux := http.NewServeMux()
+	auditLog := auditpg.NewRecorder(db)
+
+	cors, err := httpx.NewCORSPolicy(cfg.CORSAllowedOrigins)
+	if err != nil {
+		return nil, fmt.Errorf("CORS_ALLOWED_ORIGINS: %w", err)
+	}
 
 	// --- tenancy ---
 	tenants := tenancypg.NewRepository(db)
@@ -101,11 +130,75 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Ha
 	requireTenant := tenancyhttp.RequireTenant(rsp, tenancyapp.NewResolveTenant(cachedTenants), sources...)
 	tenancyhttp.NewTenantHandler(rsp).Register(mux, requireTenant)
 
+	// --- identity ---
+	users := identitypg.NewUserRepository(db)
+	sessions := identitypg.NewSessionRepository(db)
+	roles := identitypg.NewRoleRepository(db)
+	hasher := argon2id.New(argon2id.DefaultParams)
+	tokens, err := identityjwt.New(cfg.Auth.SigningKey, cfg.Auth.PreviousSigningKey, cfg.Auth.AccessTTL)
+	if err != nil {
+		return nil, err
+	}
+	policy := identityapp.Policy{
+		Lockout:  identitydomain.LockoutPolicy{MaxFailedLogins: cfg.Auth.MaxFailedLogins, LockDuration: cfg.Auth.LockoutDuration},
+		Session:  identitydomain.SessionPolicy{TTL: cfg.Auth.RefreshTTL, RememberTTL: cfg.Auth.RememberTTL, ReuseGrace: refreshReuseGrace},
+		ResetTTL: passwordResetTTL,
+	}
+	login, err := identityapp.NewLogin(db, users, sessions, hasher, tokens, auditLog, policy, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	authenticate := identityapp.NewAuthenticate(db, tokens, users, time.Now)
+
+	var credentialLimiter *httpx.RateLimiter
+	if cfg.RateLimitAuthPerMinute > 0 {
+		// A small burst: a person mistyping a password a few times in a row
+		// is not an attack, a sustained stream of attempts is.
+		credentialLimiter = httpx.NewRateLimiter(cfg.RateLimitAuthPerMinute, max(cfg.RateLimitAuthPerMinute/4, 5), time.Now)
+	}
+	guards := identityhttp.Guards{
+		Tenant:          requireTenant,
+		Authenticated:   identityhttp.Authenticate(rsp, authenticate, false),
+		Session:         identityhttp.Authenticate(rsp, authenticate, true),
+		CredentialLimit: httpx.RateLimit(rsp, credentialLimiter, httpx.ByClientIP),
+	}
+
+	identityhttp.NewAuthHandler(rsp,
+		login,
+		identityapp.NewRefreshSession(db, sessions, users, tokens, auditLog, policy, time.Now),
+		identityapp.NewLogout(db, sessions, auditLog, time.Now),
+		identityapp.NewLogoutAll(db, sessions, auditLog, time.Now),
+		identityapp.NewChangePassword(db, users, sessions, hasher, auditLog, policy, time.Now),
+	).Register(mux, guards)
+	identityhttp.NewProfileHandler(rsp, identityapp.NewGetProfile(db, users)).Register(mux, guards)
+	identityhttp.NewRoleHandler(rsp,
+		identityapp.NewCreateRole(db, roles, auditLog, time.Now),
+		identityapp.NewUpdateRole(db, roles, auditLog, time.Now),
+		identityapp.NewSetRolePermissions(db, roles, auditLog, time.Now),
+		identityapp.NewDeleteRole(db, roles, auditLog, time.Now),
+		identityapp.NewRoleQueries(db, roles),
+	).Register(mux, guards)
+
+	switch cfg.Auth.PasswordResetDelivery {
+	case config.ResetDeliveryLog:
+		log.Warn("password reset tokens are written to the log: development only")
+		resets := identitypg.NewResetRepository(db)
+		identityhttp.NewPasswordResetHandler(rsp,
+			identityapp.NewRequestPasswordReset(db, users, resets, resetlog.New(log), auditLog, policy, time.Now),
+			identityapp.NewResetPassword(db, users, resets, sessions, hasher, auditLog, time.Now),
+		).Register(mux, guards)
+	default:
+		log.Info("PASSWORD_RESET_DELIVERY is not set: self-service password reset is disabled")
+	}
+
+	// --- control plane ---
 	if cfg.PlatformAPIKey == "" {
 		log.Warn("PLATFORM_API_KEY is not set: the control-plane API is disabled")
 	} else {
+		admins := adminCreator{add: identityapp.NewAddAdministrator(db, users, roles, hasher, auditLog, time.Now)}
 		tenancyhttp.NewPlatformHandler(rsp,
-			tenancyapp.NewProvisionTenant(tenants, time.Now),
+			tenancyapp.NewProvisionTenant(db, tenants, admins, time.Now),
+			tenancyapp.NewAddTenantAdmin(db, tenants, admins),
 			tenancyapp.NewChangeTenantStatus(db, tenants, cachedTenants, time.Now),
 			tenancyapp.NewTenantQueries(tenants),
 		).Register(mux, httpx.BearerAuth(rsp, cfg.PlatformAPIKey))
@@ -123,10 +216,61 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Ha
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	}))
+	mux.Handle("GET /openapi.yaml", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write(api.OpenAPI)
+	}))
+
+	var apiLimiter *httpx.RateLimiter
+	if cfg.RateLimitAPIPerMinute > 0 {
+		// Generous on purpose: a whole camp office can sit behind one
+		// address. This limit stops runaway clients, not people.
+		apiLimiter = httpx.NewRateLimiter(cfg.RateLimitAPIPerMinute, max(cfg.RateLimitAPIPerMinute/4, 20), time.Now)
+	}
 
 	return httpx.Chain(rsp.Routes(mux),
 		httpx.RequestID(),
 		httpx.AccessLog(log),
 		httpx.Recover(log),
-	)
+		httpx.RequestInfo(httpx.NewClientIPResolver(cfg.TrustedProxies)),
+		// CORS runs before the limits so that a refusal still carries the
+		// headers a browser needs to show it to the calling page.
+		httpx.CORS(cors),
+		exceptProbes(httpx.RateLimit(rsp, apiLimiter, httpx.ByClientIP)),
+	), nil
+}
+
+// exceptProbes keeps a middleware away from the health endpoints: an
+// orchestrator that is throttled concludes the instance is dead.
+func exceptProbes(mw httpx.Middleware) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		wrapped := mw(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			wrapped.ServeHTTP(w, r)
+		})
+	}
+}
+
+// adminCreator lets the tenancy module create a tenant's administrator
+// without knowing the identity module: it adapts identity's use case to the
+// port tenancy declares.
+type adminCreator struct {
+	add *identityapp.AddAdministrator
+}
+
+func (a adminCreator) CreateAdmin(ctx context.Context, tenantID uuid.UUID, admin tenancyapp.AdminCommand) (tenancyapp.AdminAccount, error) {
+	created, err := a.add.Execute(ctx, identityapp.AddAdministratorCommand{
+		TenantID: tenantID,
+		FullName: admin.FullName,
+		Email:    admin.Email,
+		Phone:    admin.Phone,
+	})
+	if err != nil {
+		return tenancyapp.AdminAccount{}, err
+	}
+	return tenancyapp.AdminAccount{UserID: created.UserID, TemporaryPassword: created.TemporaryPassword}, nil
 }

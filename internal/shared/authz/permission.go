@@ -1,0 +1,53 @@
+// Package authz is the authorization vocabulary shared by every module: the
+// permission catalog and the authenticated principal of a request.
+//
+// Code only ever asks "may this principal do X?". Which roles grant X is each
+// tenant's own data, managed by the identity module.
+package authz
+
+import "slices"
+
+// Permission is one thing a principal may be allowed to do.
+type Permission string
+
+// The catalog is fixed in code and grows with each module. Codes are stored
+// in tenants' role definitions, so an existing code is never renamed.
+const (
+	TaskCreate           Permission = "task.create"
+	TaskAssign           Permission = "task.assign"
+	TaskReadSubtree      Permission = "task.read.subtree"
+	AnnouncementPublish  Permission = "announcement.publish"
+	QMSIssueCreate       Permission = "qms.issue.create"
+	ChecklistSubmit      Permission = "checklist.submit"
+	UserProvisionChild   Permission = "user.provision.child"
+	RoleManage           Permission = "role.manage"
+	ContractorSelfRead   Permission = "contractor.self.read"
+	PilgrimRequestCreate Permission = "pilgrim.request.create"
+)
+
+// PermissionInfo describes a catalog entry to role administrators.
+type PermissionInfo struct {
+	Code        Permission
+	Description string
+}
+
+var catalog = []PermissionInfo{
+	{TaskCreate, "Create tasks within the own scope."},
+	{TaskAssign, "Assign and reassign tasks."},
+	{TaskReadSubtree, "Read the tasks of the own subtree."},
+	{AnnouncementPublish, "Publish announcements to the own scope."},
+	{QMSIssueCreate, "Report quality issues."},
+	{ChecklistSubmit, "Submit checklist results."},
+	{UserProvisionChild, "Create users below the own level, within the own scope."},
+	{RoleManage, "Manage roles and their permissions."},
+	{ContractorSelfRead, "Read the own contractor's components and issues."},
+	{PilgrimRequestCreate, "Submit pilgrim requests."},
+}
+
+// Catalog returns every permission the product knows, in a stable order.
+func Catalog() []PermissionInfo { return slices.Clone(catalog) }
+
+// Known reports whether p is in the catalog.
+func Known(p Permission) bool {
+	return slices.ContainsFunc(catalog, func(info PermissionInfo) bool { return info.Code == p })
+}

@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 )
 
 // Middleware wraps an http.Handler.
@@ -178,8 +176,6 @@ func Recover(log *slog.Logger) Middleware {
 
 // --- static bearer token ----------------------------------------------------
 
-var errInvalidToken = apperr.Unauthenticated("invalid_token", "Missing or invalid bearer token.")
-
 // BearerAuth admits only requests carrying the given static bearer token. It
 // guards the control plane until operator identities exist; both sides are
 // hashed so the comparison is constant-time regardless of token length.
@@ -187,11 +183,11 @@ func BearerAuth(rs *Responder, token string) Middleware {
 	want := sha256.Sum256([]byte(token))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			presented, ok := bearerToken(r)
+			presented, ok := BearerToken(r)
 			got := sha256.Sum256([]byte(presented))
 			if !ok || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
 				w.Header().Set("WWW-Authenticate", "Bearer")
-				rs.Error(w, r, errInvalidToken)
+				rs.Error(w, r, ErrInvalidToken)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -199,7 +195,8 @@ func BearerAuth(rs *Responder, token string) Middleware {
 	}
 }
 
-func bearerToken(r *http.Request) (string, bool) {
+// BearerToken returns the token of an "Authorization: Bearer" header.
+func BearerToken(r *http.Request) (string, bool) {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
 		return "", false

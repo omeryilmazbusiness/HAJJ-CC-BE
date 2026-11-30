@@ -10,21 +10,55 @@ Requires Go 1.26+ and PostgreSQL 16 (Docker, or your own server with
 `scripts/dev-roles.sql` applied).
 
 ```sh
-cp .env.example .env      # then set PLATFORM_API_KEY: openssl rand -hex 32
+cp .env.example .env      # then set the two keys, each with: openssl rand -hex 32
+                          #   PLATFORM_API_KEY  control plane
+                          #   AUTH_SIGNING_KEY  access tokens
 make db-up
 make migrate
 make run                  # http://localhost:8090
 ```
 
+The API is described in [api/openapi.yaml](api/openapi.yaml), which the running
+server also serves at `/openapi.yaml`. A test keeps it in step with the routes
+and error codes in the code.
+
 ```sh
-# Provision a tenant (control plane)
+# Provision a tenant and its first administrator (control plane).
+# The response shows the administrator's temporary password, once.
 curl -H "Authorization: Bearer $PLATFORM_API_KEY" \
-     -d '{"slug":"peken","name":"Peken","default_locale":"tr","timezone":"Asia/Riyadh"}' \
+     -d '{"slug":"peken","name":"Peken","default_locale":"tr","timezone":"Asia/Riyadh",
+          "admin":{"full_name":"Aisha Admin","email":"aisha@peken.example"}}' \
      localhost:8090/platform/v1/tenants
 
-# Call the tenant plane as that tenant
-curl -H "X-Tenant: peken" localhost:8090/api/v1/tenant
+# Sign in as that administrator (tenant plane). Until the temporary password
+# is replaced, the token only opens /me, the password change and sign-out.
+curl -H "X-Tenant: peken" \
+     -d '{"identifier":"aisha@peken.example","password":"<temporary password>"}' \
+     localhost:8090/api/v1/auth/login
+
+curl -H "X-Tenant: peken" -H "Authorization: Bearer $ACCESS_TOKEN" \
+     -d '{"current_password":"<temporary password>","new_password":"<your own>"}' \
+     localhost:8090/api/v1/auth/password/change
+
+curl -H "X-Tenant: peken" -H "Authorization: Bearer $ACCESS_TOKEN" localhost:8090/api/v1/me
 ```
+
+## Configuration
+
+Everything is configured through the environment; [.env.example](.env.example)
+lists every variable with its default. What needs a decision per deployment:
+
+| Variable | Why it matters |
+|---|---|
+| `AUTH_SIGNING_KEY` | Required. Rotate by moving the old value to `AUTH_SIGNING_KEY_PREVIOUS` for one `AUTH_ACCESS_TTL`. |
+| `PLATFORM_API_KEY` | Empty leaves the control plane unmounted. |
+| `CORS_ALLOWED_ORIGINS` | Empty allows no browser origin. |
+| `TRUSTED_PROXIES` | Behind a load balancer, list it: rate limits and the audit log use the client address. |
+| `PASSWORD_RESET_DELIVERY` | Empty turns self-service reset off. `log` is for development only and refused elsewhere. |
+
+Rate limits are kept in the process: with several API instances each one
+counts on its own, so the effective limit is the configured one times the
+number of instances.
 
 ## Test
 
@@ -50,3 +84,27 @@ protected.
 
 Migrations are forward-only and immutable once applied: add a new file, never
 edit an old one.
+
+## Adding a route
+
+Register it with a `"METHOD /path"` pattern and describe it in
+`api/openapi.yaml`; `api/api_test.go` fails until both agree. Tenant-plane
+routes go behind `Guards.Tenant` and `Guards.Authenticated`, plus
+`httpx.RequirePermission` for what the caller must be allowed to do. Code asks
+for permissions (`internal/shared/authz`), never for role names: roles are each
+tenant's own data.
+
+Changes worth knowing about later are written to the audit log through
+`audit.Recorder`, inside the transaction that makes them.
+
+## Adding a route
+
+Register it with a `"METHOD /path"` pattern and describe it in
+`api/openapi.yaml`; `api/api_test.go` fails until both agree. Tenant-plane
+routes go behind `Guards.Tenant` and `Guards.Authenticated`, plus
+`httpx.RequirePermission` for what the caller must be allowed to do. Code asks
+for permissions (`internal/shared/authz`), never for role names: roles are each
+tenant's own data.
+
+Changes worth knowing about later are written to the audit log through
+`audit.Recorder`, inside the transaction that makes them.

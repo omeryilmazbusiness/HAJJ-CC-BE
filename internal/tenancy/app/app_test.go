@@ -24,15 +24,21 @@ func (c *clock) Advance(d time.Duration) { c.t = c.t.Add(d) }
 
 func newClock() *clock { return &clock{t: time.Date(2026, 5, 20, 6, 0, 0, 0, time.UTC)} }
 
+var admin = app.AdminCommand{FullName: "Aisha Admin", Email: "admin@example.com"}
+
+func provisioner(repo *tenancytest.Repository, admins *tenancytest.Admins) *app.ProvisionTenant {
+	return app.NewProvisionTenant(repo, repo, admins, time.Now)
+}
+
 func provision(t *testing.T, repo *tenancytest.Repository, slug string) *domain.Tenant {
 	t.Helper()
-	tenant, err := app.NewProvisionTenant(repo, time.Now).Execute(ctx, app.ProvisionTenantCommand{
-		Slug: slug, Name: "Tenant " + slug, Locale: "en", Timezone: "Asia/Riyadh",
+	provisioned, err := provisioner(repo, &tenancytest.Admins{}).Execute(ctx, app.ProvisionTenantCommand{
+		Slug: slug, Name: "Tenant " + slug, Locale: "en", Timezone: "Asia/Riyadh", Admin: admin,
 	})
 	if err != nil {
 		t.Fatalf("provision %s: %v", slug, err)
 	}
-	return tenant
+	return provisioned.Tenant
 }
 
 func TestProvisionTenant(t *testing.T) {
@@ -50,16 +56,88 @@ func TestProvisionTenant(t *testing.T) {
 		t.Errorf("tenant id is UUIDv%d, want v7", tenant.ID().Version())
 	}
 
-	_, err = app.NewProvisionTenant(repo, time.Now).Execute(ctx, app.ProvisionTenantCommand{
-		Slug: "acme", Name: "Another Acme", Locale: "ar", Timezone: "Asia/Riyadh",
+	admins := &tenancytest.Admins{}
+	_, err = provisioner(repo, admins).Execute(ctx, app.ProvisionTenantCommand{
+		Slug: "acme", Name: "Another Acme", Locale: "ar", Timezone: "Asia/Riyadh", Admin: admin,
 	})
 	if !errors.Is(err, domain.ErrSlugTaken) {
 		t.Errorf("duplicate slug: got %v, want ErrSlugTaken", err)
 	}
 
-	_, err = app.NewProvisionTenant(repo, time.Now).Execute(ctx, app.ProvisionTenantCommand{Slug: "x"})
+	_, err = provisioner(repo, admins).Execute(ctx, app.ProvisionTenantCommand{Slug: "x", Admin: admin})
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("invalid command: got %v, want ErrInvalid", err)
+	}
+	if n := admins.Total(); n != 0 {
+		t.Errorf("%d administrators were created for tenants that were refused", n)
+	}
+}
+
+func TestProvisionTenantCreatesItsFirstAdministrator(t *testing.T) {
+	repo := tenancytest.NewRepository()
+	admins := &tenancytest.Admins{}
+
+	provisioned, err := provisioner(repo, admins).Execute(ctx, app.ProvisionTenantCommand{
+		Slug: "acme", Name: "Acme", Locale: "en", Timezone: "Asia/Riyadh", Admin: admin,
+	})
+	if err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	if provisioned.Admin.UserID == uuid.Nil || provisioned.Admin.TemporaryPassword == "" {
+		t.Errorf("no administrator account was returned: %+v", provisioned.Admin)
+	}
+	if n := admins.CreatedFor(provisioned.Tenant.ID()); n != 1 {
+		t.Errorf("%d administrators created for the new tenant, want 1", n)
+	}
+}
+
+// A tenant nobody can sign in to must not be left behind.
+func TestProvisionTenantIsAtomicWithItsAdministrator(t *testing.T) {
+	repo := tenancytest.NewRepository()
+
+	_, err := provisioner(repo, &tenancytest.Admins{}).Execute(ctx, app.ProvisionTenantCommand{
+		Slug: "acme", Name: "Acme", Locale: "en", Timezone: "Asia/Riyadh",
+		Admin: app.AdminCommand{FullName: "Nobody Reachable"},
+	})
+	if err == nil {
+		t.Fatal("an administrator with no way to sign in was accepted")
+	}
+	if _, err := repo.FindBySlug(ctx, "acme"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("the tenant outlived the failed administrator: %v", err)
+	}
+}
+
+func TestAddTenantAdmin(t *testing.T) {
+	repo := tenancytest.NewRepository()
+	admins := &tenancytest.Admins{}
+	add := app.NewAddTenantAdmin(repo, repo, admins)
+	change := app.NewChangeTenantStatus(repo, repo, app.NewCachingSlugFinder(repo, 0, time.Now), time.Now)
+	tenant := provision(t, repo, "acme")
+
+	account, err := add.Execute(ctx, tenant.ID(), admin)
+	if err != nil || account.UserID == uuid.Nil || account.TemporaryPassword == "" {
+		t.Fatalf("add administrator: %+v, %v", account, err)
+	}
+	if n := admins.CreatedFor(tenant.ID()); n != 1 {
+		t.Errorf("%d administrators created, want 1", n)
+	}
+
+	if _, err := add.Execute(ctx, uuid.New(), admin); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown tenant: got %v, want ErrNotFound", err)
+	}
+
+	// A suspended tenant can be given an administrator ahead of its return.
+	if _, err := change.Execute(ctx, tenant.ID(), app.ActionSuspend); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add.Execute(ctx, tenant.ID(), admin); err != nil {
+		t.Errorf("suspended tenant: %v", err)
+	}
+	if _, err := change.Execute(ctx, tenant.ID(), app.ActionArchive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add.Execute(ctx, tenant.ID(), admin); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("archived tenant: got %v, want ErrNotFound", err)
 	}
 }
 
