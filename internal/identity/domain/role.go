@@ -10,17 +10,19 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
 // ScopeType is the kind of organization node a role is held on.
-type ScopeType string
+type ScopeType = scope.Kind
 
 const (
-	ScopeCompany    ScopeType = "company"
-	ScopeSector     ScopeType = "sector"
-	ScopeRegion     ScopeType = "region"
-	ScopeCamp       ScopeType = "camp"
-	ScopeContractor ScopeType = "contractor"
+	ScopeCompany    = scope.Company
+	ScopeSector     = scope.Sector
+	ScopeRegion     = scope.Region
+	ScopeCamp       = scope.Camp
+	ScopeTent       = scope.Tent
+	ScopeContractor = scope.Contractor
 )
 
 // Levels order roles by seniority and grow downwards.
@@ -142,21 +144,31 @@ func (r *Role) SetPermissions(permissions []string, now time.Time) (added, remov
 	return added, removed, nil
 }
 
-// EnsureManageableBy refuses actors who try to manage a role senior to their
-// own. Together with EnsureGrantable it keeps role management from being a
-// way to climb the hierarchy.
+// EnsureManageableBy refuses actors who may not change the role.
+//
+// A role is the whole company's definition: changing what "Camp Manager"
+// grants changes it in every camp. So managing roles takes role.manage held
+// company-wide; held on a sector or a camp it changes nothing. Beyond that,
+// nobody manages a role senior to their own. Together with EnsureGrantable
+// this keeps role management from being a way to climb the hierarchy.
 func (r *Role) EnsureManageableBy(actor authz.Principal) error {
-	if !actor.FullAccess && r.level < actor.Level {
+	authority, ok := actor.AuthorityIn(authz.RoleManage, scope.Path{})
+	if !ok {
+		return scope.ErrOutOfScope
+	}
+	if !authority.FullAccess && r.level < authority.Level {
 		return ErrRoleOutranksActor
 	}
 	return nil
 }
 
-// EnsureGrantable refuses to hand out permissions the actor does not hold.
+// EnsureGrantable refuses to put permissions into a role that the actor
+// does not hold company-wide: a role can be held anywhere, so what it
+// grants must be the actor's to give anywhere.
 func EnsureGrantable(actor authz.Principal, permissions []authz.Permission) error {
 	var missing []string
 	for _, p := range permissions {
-		if !actor.Can(p) {
+		if !actor.CanIn(p, scope.Path{}) {
 			missing = append(missing, string(p))
 		}
 	}
@@ -195,11 +207,10 @@ func (r *Role) apply(attrs RoleAttributes) map[string]string {
 }
 
 func parseScopeType(raw string) (ScopeType, error) {
-	switch s := ScopeType(raw); s {
-	case ScopeCompany, ScopeSector, ScopeRegion, ScopeCamp, ScopeContractor:
+	if s := ScopeType(raw); slices.Contains(scope.Kinds(), s) {
 		return s, nil
 	}
-	return "", errors.New("must be one of company, sector, region, camp, contractor")
+	return "", errors.New("must be one of company, sector, region, camp, tent, contractor")
 }
 
 // parsePermissions returns the codes sorted and without duplicates, or a
@@ -276,7 +287,10 @@ type RoleAssignment struct {
 	RoleID   uuid.UUID
 	// ScopeID is the node the role is held on; uuid.Nil means the whole
 	// company.
-	ScopeID   uuid.UUID
+	ScopeID uuid.UUID
+	// Path locates the node in the organization tree. It is the zero Path
+	// for the whole company; otherwise it ends at ScopeID.
+	Path      scope.Path
 	CreatedAt time.Time
 	// CreatedBy is the user who made the assignment; uuid.Nil when it was
 	// made through the control plane.
@@ -307,7 +321,8 @@ func DefaultRoles() []RoleTemplate {
 			Level: AdminLevel, ScopeType: ScopeCompany, FullAccess: true},
 		{Name: "GPM", Description: "General Project Manager: owns the whole operation.",
 			Level: 10, ScopeType: ScopeCompany,
-			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.RoleManage)},
+			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.RoleManage,
+				authz.TopologyManage, authz.SeasonManage)},
 		{Name: "Sector GM", Description: "General manager of one sector.",
 			Level: 20, ScopeType: ScopeSector,
 			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish)},
@@ -318,8 +333,10 @@ func DefaultRoles() []RoleTemplate {
 		{Name: "QMS Inspector", Description: "Inspects quality and reports issues.",
 			Level: 45, ScopeType: ScopeCamp,
 			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.ChecklistSubmit}},
-		{Name: "Amir", Description: "Field lead of a camp's assigned tents.",
-			Level: 50, ScopeType: ScopeCamp,
+		// Held once per tent: an amir leads the tents assigned to them and
+		// sees the camp around those tents, nothing else of it.
+		{Name: "Amir", Description: "Field lead of the tents assigned to them.",
+			Level: 50, ScopeType: ScopeTent,
 			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.ChecklistSubmit}},
 		{Name: "Contractor Admin", Description: "Follows the components and issues of one contractor.",
 			Level: 60, ScopeType: ScopeContractor,

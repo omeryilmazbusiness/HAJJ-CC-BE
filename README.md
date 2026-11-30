@@ -97,6 +97,11 @@ tenant's own data.
 Changes worth knowing about later are written to the audit log through
 `audit.Recorder`, inside the transaction that makes them.
 
+After Identity & Access, the tenant plane also exposes the organization tree
+(`/api/v1/seasons`, `/sectors`, `/regions`, `/camps`, `/tents`) and delegated
+staffing (`/api/v1/users`). Reads are narrowed to the caller's scope; writes
+need `season.manage`, `topology.manage` or `user.provision.child`.
+
 ## Adding a route
 
 Register it with a `"METHOD /path"` pattern and describe it in

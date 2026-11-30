@@ -52,15 +52,6 @@ type profileTenant struct {
 	Name string `json:"name"`
 }
 
-type grantResponse struct {
-	RoleID    uuid.UUID `json:"role_id"`
-	RoleName  string    `json:"role_name"`
-	Level     int       `json:"level"`
-	ScopeType string    `json:"scope_type"`
-	// ScopeID is null for a role held on the whole company.
-	ScopeID *uuid.UUID `json:"scope_id"`
-}
-
 func (h *ProfileHandler) handleMe(w http.ResponseWriter, r *http.Request) error {
 	profile, err := h.profile.Execute(r.Context())
 	if err != nil {
@@ -77,15 +68,8 @@ func (h *ProfileHandler) handleMe(w http.ResponseWriter, r *http.Request) error 
 		PasswordChangeRequired: u.MustChangePassword,
 		ScopeVersion:           u.ScopeVersion,
 		Tenant:                 profileTenant{Slug: tenant.Slug, Name: tenant.Name},
-		Roles:                  make([]grantResponse, 0, len(profile.Roles)),
+		Roles:                  toGrantResponses(profile.Roles),
 		Permissions:            permissionCodes(profile.Permissions),
-	}
-	for _, g := range profile.Roles {
-		grant := grantResponse{RoleID: g.RoleID, RoleName: g.RoleName, Level: g.Level, ScopeType: string(g.ScopeType)}
-		if g.ScopeID != uuid.Nil {
-			grant.ScopeID = &g.ScopeID
-		}
-		resp.Roles = append(resp.Roles, grant)
 	}
 	// The profile says what the user may do; it must not outlive a change.
 	w.Header().Set("Cache-Control", "no-store")

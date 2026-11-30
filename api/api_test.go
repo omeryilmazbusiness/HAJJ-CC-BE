@@ -410,9 +410,7 @@ var (
 
 // unreachableCodes are defined in the code but cannot reach a client yet.
 // An entry must say why, and goes away with its reason.
-var unreachableCodes = map[string]string{
-	"user_not_found": "no route addresses a user by id until user management (M3)",
-}
+var unreachableCodes = map[string]string{}
 
 // Clients program against error codes. Every code the API can answer with is
 // in the specification, and the specification promises no code the API does

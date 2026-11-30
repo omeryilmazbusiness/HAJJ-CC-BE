@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hajj Command Center API
-  version: 0.2.0
+  version: 0.3.0
   summary: Multi-tenant backend for Hajj camp operations.
   description: |
     The API has two surfaces.
@@ -69,6 +69,15 @@ tags:
     description: The tenant a request addresses.
   - name: Platform
     description: Control plane, for platform operators.
+  - name: Topology
+    description: |
+      Seasons and the organization tree: sectors, regions, camps and tents.
+      Reads are narrowed to the caller's scope; writes need `topology.manage`
+      or `season.manage`.
+  - name: Users
+    description: |
+      Delegated staffing: create people below the caller and assign roles
+      inside the caller's scope. Needs `user.provision.child`.
   - name: Operations
     description: Health probes and this document.
 
@@ -868,6 +877,1482 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/seasons:
+    get:
+      tags: [Topology]
+      operationId: listSeasons
+      summary: List seasons
+      description: Newest seasons first. Every signed-in user may list them.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: Every season of the tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeasonList"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Topology]
+      operationId: createSeason
+      summary: Create a season
+      description: |
+        Requires `season.manage`. Seasons start `planned`. Errors include
+        `season_invalid` and `season_year_taken`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSeasonRequest"
+      responses:
+        "201":
+          description: The season was created.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Season"
+        "400":
+          description: "`season_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`season_year_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/seasons/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    get:
+      tags: [Topology]
+      operationId: getSeason
+      summary: One season
+      responses:
+        "200":
+          description: The season.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Season"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`season_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Topology]
+      operationId: updateSeason
+      summary: Update a season
+      description: |
+        Requires `season.manage`. A closed season cannot change
+        (`season_closed`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeasonAttributes"
+      responses:
+        "200":
+          description: The changed season.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Season"
+        "400":
+          description: "`season_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`season_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Topology]
+      operationId: deleteSeason
+      summary: Delete a planned season
+      description: |
+        Requires `season.manage`. Only seasons without camps can be deleted
+        (`season_in_use`).
+      responses:
+        "204":
+          description: The season was deleted.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`season_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`season_in_use`, `season_closed` or `season_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/seasons/{id}/activate:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    post:
+      tags: [Topology]
+      operationId: activateSeason
+      summary: Activate a season
+      description: |
+        Requires `season.manage`. At most one season is active
+        (`season_already_active`). Invalid moves answer
+        `season_transition_invalid`.
+      responses:
+        "200":
+          description: The season is active.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Season"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`season_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`season_already_active`, `season_closed` or `season_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/seasons/{id}/close:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    post:
+      tags: [Topology]
+      operationId: closeSeason
+      summary: Close a season
+      description: |
+        Requires `season.manage`. Closed seasons are read-only history.
+      responses:
+        "200":
+          description: The season is closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Season"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`season_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`season_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/sectors:
+    get:
+      tags: [Topology]
+      operationId: listSectors
+      summary: List sectors
+      description: "Narrowed to the caller's scope. Ancestors outside it appear with `in_scope: false`."
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of sectors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SectorPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Topology]
+      operationId: createSector
+      summary: Create a sector
+      description: |
+        Requires `topology.manage`. Errors: `sector_invalid`, `sector_name_taken`,
+        `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameRequest"
+      responses:
+        "201":
+          description: The sector was created.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sector"
+        "400":
+          description: "`sector_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`sector_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/sectors/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    get:
+      tags: [Topology]
+      operationId: getSector
+      summary: One sector
+      responses:
+        "200":
+          description: The sector.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sector"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`sector_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Topology]
+      operationId: updateSector
+      summary: Rename a sector
+      description: Requires `topology.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameRequest"
+      responses:
+        "200":
+          description: The renamed sector.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sector"
+        "400":
+          description: "`sector_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`sector_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`sector_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Topology]
+      operationId: deleteSector
+      summary: Delete a sector
+      description: |
+        Requires `topology.manage`. Refused when regions or assignments remain
+        (`sector_in_use`).
+      responses:
+        "204":
+          description: The sector was deleted.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`sector_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`sector_in_use`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/regions:
+    get:
+      tags: [Topology]
+      operationId: listRegions
+      summary: List regions
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+        - name: sector_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: One page of regions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegionPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Topology]
+      operationId: createRegion
+      summary: Create a region
+      description: |
+        Requires `topology.manage`. Errors: `region_invalid`, `region_name_taken`,
+        `sector_not_found`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRegionRequest"
+      responses:
+        "201":
+          description: The region was created.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Region"
+        "400":
+          description: "`region_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`sector_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`region_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/regions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    get:
+      tags: [Topology]
+      operationId: getRegion
+      summary: One region
+      responses:
+        "200":
+          description: The region.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Region"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`region_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Topology]
+      operationId: updateRegion
+      summary: Update a region
+      description: Requires `topology.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegionAttributes"
+      responses:
+        "200":
+          description: The changed region.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Region"
+        "400":
+          description: "`region_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`region_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`region_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Topology]
+      operationId: deleteRegion
+      summary: Delete a region
+      description: Requires `topology.manage`. Refused when camps or assignments remain (`region_in_use`).
+      responses:
+        "204":
+          description: The region was deleted.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`region_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`region_in_use`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/camps:
+    get:
+      tags: [Topology]
+      operationId: listCamps
+      summary: List camps
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+        - name: season_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: sector_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: region_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: One page of camps.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Topology]
+      operationId: createCamp
+      summary: Create a camp
+      description: |
+        Requires `topology.manage`. Errors: `camp_invalid`, `camp_name_taken`,
+        `region_not_found`, `season_not_found`, `season_closed`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCampRequest"
+      responses:
+        "201":
+          description: The camp was created.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Camp"
+        "400":
+          description: "`camp_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`region_not_found`, `season_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`camp_name_taken` or `season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/camps/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    get:
+      tags: [Topology]
+      operationId: getCamp
+      summary: One camp
+      responses:
+        "200":
+          description: The camp.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Camp"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Topology]
+      operationId: updateCamp
+      summary: Rename a camp
+      description: Requires `topology.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NameRequest"
+      responses:
+        "200":
+          description: The renamed camp.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Camp"
+        "400":
+          description: "`camp_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`camp_name_taken` or `season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Topology]
+      operationId: deleteCamp
+      summary: Delete a camp
+      description: Requires `topology.manage`. Refused when tents or assignments remain (`camp_in_use`).
+      responses:
+        "204":
+          description: The camp was deleted.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`camp_in_use` or `season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/camps/{id}/tents/import:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    post:
+      tags: [Topology]
+      operationId: importTents
+      summary: Import tents into a camp
+      description: |
+        Requires `topology.manage`. All-or-nothing: one bad row stores nothing
+        (`tent_import_invalid`, with per-row details in `errors`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportTentsRequest"
+      responses:
+        "201":
+          description: How many tents were stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+        "400":
+          description: "`tent_import_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`tent_name_taken` or `season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/tents:
+    get:
+      tags: [Topology]
+      operationId: listTents
+      summary: List tents
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+        - name: sector_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: region_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: camp_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: type
+          in: query
+          schema: { type: string, enum: [hajj, public] }
+      responses:
+        "200":
+          description: One page of tents.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TentPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Topology]
+      operationId: createTent
+      summary: Create a tent
+      description: |
+        Requires `topology.manage`. Hajj tents carry a package (`tier` + `grade`);
+        public tents carry `public_kind` and `service_hours`. Errors:
+        `tent_invalid`, `tent_name_taken`, `camp_not_found`, `season_closed`,
+        `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTentRequest"
+      responses:
+        "201":
+          description: The tent was created.
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tent"
+        "400":
+          description: "`tent_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`tent_name_taken` or `season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/tents/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    get:
+      tags: [Topology]
+      operationId: getTent
+      summary: One tent
+      responses:
+        "200":
+          description: The tent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tent"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`tent_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Topology]
+      operationId: updateTent
+      summary: Update a tent
+      description: Requires `topology.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TentAttributes"
+      responses:
+        "200":
+          description: The changed tent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tent"
+        "400":
+          description: "`tent_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`tent_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`tent_name_taken` or `season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Topology]
+      operationId: deleteTent
+      summary: Delete a tent
+      description: Requires `topology.manage`. Refused when people are assigned (`tent_in_use`).
+      responses:
+        "204":
+          description: The tent was deleted.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`tent_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`tent_in_use` or `season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List staff in the caller's scope
+      description: |
+        Requires `user.provision.child`. Only people who hold a role inside
+        the caller's staffing scope are listed.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+        - name: q
+          in: query
+          description: Search by name, e-mail or phone.
+          schema: { type: string, maxLength: 100 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [invited, active, disabled] }
+        - name: role_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: scope_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: One page of users.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffUserPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Create a junior user
+      description: |
+        Requires `user.provision.child`. The caller may only assign roles
+        junior to their own (`role_not_junior`) inside their scope
+        (`out_of_scope`, `assignment_invalid`). The temporary password is
+        shown once.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStaffUserRequest"
+      responses:
+        "201":
+          description: The user was created.
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedStaffUser"
+        "400":
+          description: "`user_invalid`, `assignment_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied`, `role_not_junior` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`user_identifier_taken` or `assignment_exists`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [Users]
+      operationId: getUser
+      summary: One user in the caller's scope
+      description: Requires `user.provision.child`. Unknown or out-of-scope users answer `user_not_found`.
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffUser"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`user_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Users]
+      operationId: updateUser
+      summary: Update a user's profile
+      description: |
+        Requires `user.provision.child`. The user must be junior everywhere
+        they work (`user_not_manageable`). Self-edits are refused
+        (`cannot_manage_self`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffProfileRequest"
+      responses:
+        "200":
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffUser"
+        "400":
+          description: "`user_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied`, `user_not_manageable` or `cannot_manage_self`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`user_identifier_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/users/{id}/disable:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [Users]
+      operationId: disableUser
+      summary: Disable a user
+      description: |
+        Requires `user.provision.child`. The last active administrator cannot
+        be disabled (`last_admin`).
+      responses:
+        "200":
+          description: The user is disabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffUser"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied`, `user_not_manageable` or `cannot_manage_self`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`last_admin`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/users/{id}/enable:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [Users]
+      operationId: enableUser
+      summary: Re-enable a user
+      description: Requires `user.provision.child`.
+      responses:
+        "200":
+          description: The user is enabled (invited or active).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffUser"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied`, `user_not_manageable` or `cannot_manage_self`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/users/{id}/password-reset:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [Users]
+      operationId: adminResetUserPassword
+      summary: Issue a temporary password
+      description: |
+        Requires `user.provision.child`. Ends every session of the user and
+        returns a temporary password once. Shown only in this response.
+      responses:
+        "200":
+          description: The temporary password.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [temporary_password]
+                properties:
+                  temporary_password:
+                    type: string
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied`, `user_not_manageable` or `cannot_manage_self`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/users/{id}/assignments:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [Users]
+      operationId: assignRole
+      summary: Assign a role to a user
+      description: |
+        Requires `user.provision.child`. Bumps the user's `scope_version`.
+        Errors: `role_not_junior`, `out_of_scope`, `assignment_invalid`,
+        `assignment_exists`, `role_not_found`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignmentRequest"
+      responses:
+        "201":
+          description: The new assignment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleGrant"
+        "400":
+          description: "`assignment_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied`, `role_not_junior`, `out_of_scope` or `user_not_manageable`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found` or `role_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`assignment_exists`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/users/{id}/assignments/{assignmentId}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/UserID"
+      - name: assignmentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [Users]
+      operationId: unassignRole
+      summary: Remove a role assignment
+      description: |
+        Requires `user.provision.child`. Bumps the user's `scope_version`.
+        Removing the last administrator assignment is refused (`last_admin`).
+        Unknown assignments answer `assignment_not_found`.
+      responses:
+        "204":
+          description: The assignment was removed.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied`, `out_of_scope` or `user_not_manageable`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found` or `assignment_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`last_admin`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
 # Tenant-plane routes need a user's access token unless they say otherwise.
 security:
   - accessToken: []
@@ -908,6 +2393,36 @@ components:
       schema:
         type: string
         format: uuid
+    NodeID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    After:
+      name: after
+      in: query
+      description: The next_cursor of the previous page.
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
 
   headers:
     NoStore:
@@ -1237,8 +2752,12 @@ components:
         `disabled`: cannot sign in.
     RoleGrant:
       type: object
-      required: [role_id, role_name, level, scope_type, scope_id]
+      required: [id, role_id, role_name, level, scope_type, scope_id, sector_id, region_id, camp_id, tent_id]
       properties:
+        id:
+          type: string
+          format: uuid
+          description: The assignment id; remove it to take the role away.
         role_id:
           type: string
           format: uuid
@@ -1252,6 +2771,18 @@ components:
           type: [string, "null"]
           format: uuid
           description: The organization node the role is held on; null for the whole company.
+        sector_id:
+          type: [string, "null"]
+          format: uuid
+        region_id:
+          type: [string, "null"]
+          format: uuid
+        camp_id:
+          type: [string, "null"]
+          format: uuid
+        tent_id:
+          type: [string, "null"]
+          format: uuid
 
     Permission:
       type: string
@@ -1276,7 +2807,7 @@ components:
 
     ScopeType:
       type: string
-      enum: [company, sector, region, camp, contractor]
+      enum: [company, sector, region, camp, tent, contractor]
       description: The kind of organization node a role is held on.
     RoleAttributes:
       type: object
@@ -1449,3 +2980,281 @@ components:
           type: [string, "null"]
           format: uuid
           description: Pass as `after` to get the next page; null on the last page.
+    NameRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    SeasonAttributes:
+      type: object
+      required: [name, starts_on, ends_on, phase]
+      properties:
+        name:
+          type: string
+        starts_on:
+          type: string
+          format: date
+        ends_on:
+          type: string
+          format: date
+        phase:
+          type: string
+          enum: [pre, pro, post]
+    CreateSeasonRequest:
+      allOf:
+        - type: object
+          required: [year]
+          properties:
+            year:
+              type: integer
+        - $ref: "#/components/schemas/SeasonAttributes"
+    Season:
+      type: object
+      required: [id, year, name, starts_on, ends_on, phase, status, closed_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        year: { type: integer }
+        name: { type: string }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+        phase: { type: string, enum: [pre, pro, post] }
+        status: { type: string, enum: [planned, active, closed] }
+        closed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SeasonList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Season"
+    Sector:
+      type: object
+      required: [id, name, in_scope, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        in_scope:
+          type: boolean
+          description: False when the caller sees the node only as an ancestor of their own scope.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SectorPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Sector"
+        next_cursor: { type: [string, "null"], format: uuid }
+    RegionAttributes:
+      type: object
+      required: [name, country_code]
+      properties:
+        name: { type: string }
+        country_code:
+          type: string
+          description: ISO 3166-1 alpha-2.
+          example: TR
+    CreateRegionRequest:
+      allOf:
+        - type: object
+          required: [sector_id]
+          properties:
+            sector_id: { type: string, format: uuid }
+        - $ref: "#/components/schemas/RegionAttributes"
+    Region:
+      type: object
+      required: [id, sector_id, name, country_code, in_scope, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        sector_id: { type: string, format: uuid }
+        name: { type: string }
+        country_code: { type: string }
+        in_scope: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RegionPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Region"
+        next_cursor: { type: [string, "null"], format: uuid }
+    CreateCampRequest:
+      type: object
+      required: [region_id, season_id, name]
+      properties:
+        region_id: { type: string, format: uuid }
+        season_id: { type: string, format: uuid }
+        name: { type: string }
+    Camp:
+      type: object
+      required: [id, season_id, sector_id, region_id, name, in_scope, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        season_id: { type: string, format: uuid }
+        sector_id: { type: string, format: uuid }
+        region_id: { type: string, format: uuid }
+        name: { type: string }
+        in_scope: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CampPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Camp"
+        next_cursor: { type: [string, "null"], format: uuid }
+    PackageClass:
+      type: object
+      required: [tier, grade]
+      properties:
+        tier: { type: string, enum: [standard, vip] }
+        grade: { type: string, enum: [A, B, C, D, E] }
+    ServiceHours:
+      type: object
+      required: [opens_at, closes_at, around_the_clock]
+      properties:
+        opens_at: { type: string, example: "08:00" }
+        closes_at: { type: string, example: "22:00" }
+        around_the_clock: { type: boolean }
+    TentAttributes:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [hajj, public] }
+        package:
+          $ref: "#/components/schemas/PackageClass"
+        public_kind: { type: string }
+        capacity: { type: [integer, "null"] }
+        service_hours:
+          type: object
+          properties:
+            opens_at: { type: string }
+            closes_at: { type: string }
+    CreateTentRequest:
+      allOf:
+        - type: object
+          required: [camp_id]
+          properties:
+            camp_id: { type: string, format: uuid }
+        - $ref: "#/components/schemas/TentAttributes"
+    ImportTentsRequest:
+      type: object
+      required: [tents]
+      properties:
+        tents:
+          type: array
+          items:
+            $ref: "#/components/schemas/TentAttributes"
+    ImportResult:
+      type: object
+      required: [imported]
+      properties:
+        imported: { type: integer }
+    Tent:
+      type: object
+      required: [id, sector_id, region_id, camp_id, name, type, package, public_kind, capacity, service_hours, in_scope, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        sector_id: { type: string, format: uuid }
+        region_id: { type: string, format: uuid }
+        camp_id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, enum: [hajj, public] }
+        package:
+          oneOf:
+            - $ref: "#/components/schemas/PackageClass"
+            - type: "null"
+        public_kind: { type: [string, "null"] }
+        capacity: { type: [integer, "null"] }
+        service_hours:
+          oneOf:
+            - $ref: "#/components/schemas/ServiceHours"
+            - type: "null"
+        in_scope: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TentPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tent"
+        next_cursor: { type: [string, "null"], format: uuid }
+    AssignmentRequest:
+      type: object
+      required: [role_id]
+      properties:
+        role_id: { type: string, format: uuid }
+        scope_id:
+          type: [string, "null"]
+          format: uuid
+          description: Organization node; omit or null for a company-wide role.
+    StaffProfileRequest:
+      type: object
+      required: [full_name]
+      properties:
+        full_name: { type: string }
+        email: { type: string, format: email }
+        phone: { type: string }
+    CreateStaffUserRequest:
+      allOf:
+        - $ref: "#/components/schemas/StaffProfileRequest"
+        - type: object
+          properties:
+            assignments:
+              type: array
+              items:
+                $ref: "#/components/schemas/AssignmentRequest"
+    StaffUser:
+      type: object
+      required: [id, email, phone, full_name, status, password_change_required, last_login_at, assignments, manageable, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: [string, "null"], format: email }
+        phone: { type: [string, "null"] }
+        full_name: { type: string }
+        status: { $ref: "#/components/schemas/UserStatus" }
+        password_change_required: { type: boolean }
+        last_login_at: { type: [string, "null"], format: date-time }
+        assignments:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleGrant"
+        manageable:
+          type: boolean
+          description: Whether the caller may change the account itself.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    StaffUserPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StaffUser"
+        next_cursor: { type: [string, "null"], format: uuid }
+    CreatedStaffUser:
+      type: object
+      required: [user, temporary_password]
+      properties:
+        user:
+          $ref: "#/components/schemas/StaffUser"
+        temporary_password: { type: string }

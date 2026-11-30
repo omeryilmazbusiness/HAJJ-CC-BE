@@ -30,9 +30,14 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 	tenancyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/http"
 	tenancypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/postgres"
 	tenancyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/app"
+	topologyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/http"
+	topologypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/postgres"
+	topologyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
 )
 
 func main() {
@@ -179,10 +184,35 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		identityapp.NewRoleQueries(db, roles),
 	).Register(mux, guards)
 
+	// --- topology ---
+	seasons := topologypg.NewSeasonRepository(db)
+	sectors := topologypg.NewSectorRepository(db)
+	regions := topologypg.NewRegionRepository(db)
+	camps := topologypg.NewCampRepository(db)
+	tents := topologypg.NewTentRepository(db)
+	topologyhttp.NewHandler(rsp,
+		topologyapp.NewSeasons(db, seasons, auditLog, time.Now),
+		topologyapp.NewSectors(db, sectors, auditLog, time.Now),
+		topologyapp.NewRegions(db, sectors, regions, auditLog, time.Now),
+		topologyapp.NewCamps(db, regions, seasons, camps, auditLog, time.Now),
+		topologyapp.NewTents(db, camps, seasons, tents, auditLog, time.Now),
+	).Register(mux, guards.Tenant, guards.Authenticated)
+
+	// --- identity: user management, which needs to know the tree ---
+	resets := identitypg.NewResetRepository(db)
+	staff, err := identityapp.NewStaff(identityapp.StaffDeps{
+		Tx: db, Users: users, Roles: roles, Sessions: sessions, Resets: resets,
+		Directory: scopeDirectory{nodes: topologyapp.NewLocator(sectors, regions, camps, tents)},
+		Hasher:    hasher, Log: auditLog, Now: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	identityhttp.NewUserHandler(rsp, staff).Register(mux, guards)
+
 	switch cfg.Auth.PasswordResetDelivery {
 	case config.ResetDeliveryLog:
 		log.Warn("password reset tokens are written to the log: development only")
-		resets := identitypg.NewResetRepository(db)
 		identityhttp.NewPasswordResetHandler(rsp,
 			identityapp.NewRequestPasswordReset(db, users, resets, resetlog.New(log), auditLog, policy, time.Now),
 			identityapp.NewResetPassword(db, users, resets, sessions, hasher, auditLog, time.Now),
@@ -273,4 +303,19 @@ func (a adminCreator) CreateAdmin(ctx context.Context, tenantID uuid.UUID, admin
 		return tenancyapp.AdminAccount{}, err
 	}
 	return tenancyapp.AdminAccount{UserID: created.UserID, TemporaryPassword: created.TemporaryPassword}, nil
+}
+
+// scopeDirectory lets the identity module find out where an organization
+// node is without knowing the topology module: it adapts topology's locator
+// to the port identity declares.
+type scopeDirectory struct {
+	nodes *topologyapp.Locator
+}
+
+func (d scopeDirectory) Locate(ctx context.Context, kind scope.Kind, id uuid.UUID) (scope.Path, error) {
+	path, err := d.nodes.Locate(ctx, kind, id)
+	if apperr.KindOf(err) == apperr.KindNotFound {
+		return scope.Path{}, identitydomain.ErrScopeNotFound
+	}
+	return path, err
 }

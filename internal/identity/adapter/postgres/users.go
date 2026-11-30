@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +18,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
 const (
@@ -94,34 +97,130 @@ func (r *UserRepository) Update(ctx context.Context, u *domain.User) error {
 	return nil
 }
 
-// ListGrants returns the roles a user holds, most senior first.
-func (r *UserRepository) ListGrants(ctx context.Context, userID uuid.UUID) ([]app.RoleGrant, error) {
+// UpdateProfile persists the name and the identifiers.
+func (r *UserRepository) UpdateProfile(ctx context.Context, u *domain.User) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	s := u.Snapshot()
+	tag, err := q.Exec(ctx, "UPDATE users SET email = $2, phone = $3, full_name = $4, updated_at = $5 WHERE id = $1",
+		s.ID, nullText(s.Email), nullText(s.Phone), s.FullName, s.UpdatedAt)
+	if pg.IsUniqueViolation(err, userEmailConstraint) || pg.IsUniqueViolation(err, userPhoneConstraint) {
+		return domain.ErrIdentifierTaken
+	}
+	if err != nil {
+		return fmt.Errorf("update user profile: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrUserNotFound
+	}
+	return nil
+}
+
+// BumpScopeVersion makes the user's access tokens stale, so their client
+// reloads what the user may do and where.
+func (r *UserRepository) BumpScopeVersion(ctx context.Context, userID uuid.UUID) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := q.Exec(ctx, "UPDATE users SET scope_version = scope_version + 1 WHERE id = $1", userID)
+	if err != nil {
+		return fmt.Errorf("bump scope version: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrUserNotFound
+	}
+	return nil
+}
+
+// assignmentPath is where role_assignments keeps the path a role is held on.
+var assignmentPath = pg.ScopeColumns{Sector: "a.sector_id", Region: "a.region_id", Camp: "a.camp_id", Tent: "a.tent_id"}
+
+// List returns the users who hold a role inside f.Visible. Whoever staffs
+// the whole company also sees the users who hold no role at all.
+func (r *UserRepository) List(ctx context.Context, f app.UserFilter) ([]*domain.User, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `
-		SELECT r.id, r.name, r.level, r.scope_type, a.scope_id
-		FROM role_assignments a
-		JOIN roles r ON r.id = a.role_id
-		WHERE a.user_id = $1
-		ORDER BY r.level, r.name, a.id`, userID)
+	args := []any{f.After}
+	where := "u.id > $1"
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	if !f.Visible.Unrestricted() {
+		where += " AND EXISTS (SELECT 1 FROM role_assignments a WHERE a.user_id = u.id AND " +
+			pg.Covered(f.Visible, assignmentPath, &args) + ")"
+	}
+	if f.Status != "" {
+		where += " AND u.status = " + arg(string(f.Status))
+	}
+	if f.RoleID != uuid.Nil {
+		where += " AND EXISTS (SELECT 1 FROM role_assignments a WHERE a.user_id = u.id AND a.role_id = " + arg(f.RoleID) + ")"
+	}
+	if f.ScopeID != uuid.Nil {
+		// A node's id appears in the path of everything held on it or below.
+		n := arg(f.ScopeID)
+		where += " AND EXISTS (SELECT 1 FROM role_assignments a WHERE a.user_id = u.id AND (a.sector_id = " + n +
+			" OR a.region_id = " + n + " OR a.camp_id = " + n + " OR a.tent_id = " + n + "))"
+	}
+	if f.Search != "" {
+		n := arg("%" + likeEscaper.Replace(f.Search) + "%")
+		where += " AND (u.full_name ILIKE " + n + " OR u.email ILIKE " + n + " OR u.phone LIKE " + n + ")"
+	}
+	rows, err := q.Query(ctx, "SELECT "+userColumns+" FROM users u WHERE "+where+" ORDER BY u.id LIMIT "+arg(f.Limit), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.User, error) { return scanUser(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	return users, nil
+}
+
+// likeEscaper makes a search term match literally: what a person types is
+// text, not a pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+const grantSelect = `
+	SELECT a.id, a.user_id, r.id, r.name, r.level, r.full_access, r.scope_type, a.scope_id,
+	       a.sector_id, a.region_id, a.camp_id, a.tent_id, a.created_at
+	FROM role_assignments a
+	JOIN roles r ON r.id = a.role_id`
+
+// ListGrants returns the roles the given users hold, grouped by user, most
+// senior first.
+func (r *UserRepository) ListGrants(ctx context.Context, userIDs ...uuid.UUID) ([]app.RoleGrant, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, grantSelect+`
+		WHERE a.user_id = ANY($1)
+		ORDER BY a.user_id, r.level, r.name, a.id`, userIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list role grants: %w", err)
 	}
 	grants, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.RoleGrant, error) {
 		var (
-			g       app.RoleGrant
-			scope   string
-			scopeID *uuid.UUID
+			g                           app.RoleGrant
+			kind                        string
+			scopeID                     *uuid.UUID
+			sector, region, camp, tent_ *uuid.UUID
 		)
-		if err := row.Scan(&g.RoleID, &g.RoleName, &g.Level, &scope, &scopeID); err != nil {
+		err := row.Scan(&g.AssignmentID, &g.UserID, &g.RoleID, &g.RoleName, &g.Level, &g.FullAccess, &kind, &scopeID,
+			&sector, &region, &camp, &tent_, &g.CreatedAt)
+		if err != nil {
 			return g, err
 		}
-		g.ScopeType = domain.ScopeType(scope)
-		if scopeID != nil {
-			g.ScopeID = *scopeID
-		}
+		g.ScopeType = domain.ScopeType(kind)
+		g.ScopeID = uuidOrNil(scopeID)
+		g.Path = scope.Path{SectorID: uuidOrNil(sector), RegionID: uuidOrNil(region), CampID: uuidOrNil(camp), TentID: uuidOrNil(tent_)}
+		g.CreatedAt = g.CreatedAt.UTC()
 		return g, nil
 	})
 	if err != nil {
@@ -130,8 +229,9 @@ func (r *UserRepository) ListGrants(ctx context.Context, userID uuid.UUID) ([]ap
 	return grants, nil
 }
 
-// LoadPrincipal answers, in one statement, everything authentication needs
-// to know about a token's bearer.
+// LoadPrincipal answers everything authentication needs to know about a
+// token's bearer: the account, the session, and the roles with the places
+// they are held on.
 func (r *UserRepository) LoadPrincipal(ctx context.Context, userID, sessionID uuid.UUID, now time.Time) (app.PrincipalState, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
@@ -140,22 +240,14 @@ func (r *UserRepository) LoadPrincipal(ctx context.Context, userID, sessionID uu
 	var (
 		state  app.PrincipalState
 		status string
-		level  *int
-		perms  []string
 	)
 	err = q.QueryRow(ctx, `
 		SELECT u.status, u.scope_version, u.must_change_password,
 		       EXISTS (SELECT 1 FROM sessions s
-		               WHERE s.id = $2 AND s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > $3),
-		       (SELECT min(r.level) FROM role_assignments a JOIN roles r ON r.id = a.role_id WHERE a.user_id = u.id),
-		       EXISTS (SELECT 1 FROM role_assignments a JOIN roles r ON r.id = a.role_id
-		               WHERE a.user_id = u.id AND r.full_access),
-		       ARRAY(SELECT DISTINCT p.permission
-		             FROM role_assignments a JOIN role_permissions p ON p.role_id = a.role_id
-		             WHERE a.user_id = u.id ORDER BY p.permission)
+		               WHERE s.id = $2 AND s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > $3)
 		FROM users u
 		WHERE u.id = $1`, userID, sessionID, now).
-		Scan(&status, &state.ScopeVersion, &state.MustChangePassword, &state.SessionActive, &level, &state.FullAccess, &perms)
+		Scan(&status, &state.ScopeVersion, &state.MustChangePassword, &state.SessionActive)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.PrincipalState{}, domain.ErrUserNotFound
 	}
@@ -163,12 +255,36 @@ func (r *UserRepository) LoadPrincipal(ctx context.Context, userID, sessionID uu
 		return app.PrincipalState{}, fmt.Errorf("load principal: %w", err)
 	}
 	state.Status = domain.UserStatus(status)
-	state.Level = authz.Unranked
-	if level != nil {
-		state.Level = *level
+
+	rows, err := q.Query(ctx, `
+		SELECT r.id, r.level, r.full_access, r.scope_type, a.sector_id, a.region_id, a.camp_id, a.tent_id,
+		       ARRAY(SELECT p.permission FROM role_permissions p WHERE p.role_id = r.id ORDER BY p.permission)
+		FROM role_assignments a
+		JOIN roles r ON r.id = a.role_id
+		WHERE a.user_id = $1
+		ORDER BY r.level, a.id`, userID)
+	if err != nil {
+		return app.PrincipalState{}, fmt.Errorf("load principal grants: %w", err)
 	}
-	for _, p := range perms {
-		state.Permissions = append(state.Permissions, authz.Permission(p))
+	state.Grants, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (authz.Grant, error) {
+		var (
+			g                           authz.Grant
+			kind                        string
+			sector, region, camp, tent_ *uuid.UUID
+			perms                       []string
+		)
+		if err := row.Scan(&g.RoleID, &g.Level, &g.FullAccess, &kind, &sector, &region, &camp, &tent_, &perms); err != nil {
+			return g, err
+		}
+		g.Kind = scope.Kind(kind)
+		g.Path = scope.Path{SectorID: uuidOrNil(sector), RegionID: uuidOrNil(region), CampID: uuidOrNil(camp), TentID: uuidOrNil(tent_)}
+		for _, p := range perms {
+			g.Permissions = append(g.Permissions, authz.Permission(p))
+		}
+		return g, nil
+	})
+	if err != nil {
+		return app.PrincipalState{}, fmt.Errorf("load principal grants: %w", err)
 	}
 	return state, nil
 }
@@ -178,20 +294,28 @@ func (r *UserRepository) findOne(ctx context.Context, query string, arg any) (*d
 	if err != nil {
 		return nil, err
 	}
+	user, err := scanUser(q.QueryRow(ctx, query, arg))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find user: %w", err)
+	}
+	return user, nil
+}
+
+func scanUser(row pgx.Row) (*domain.User, error) {
 	var (
 		s                                       domain.UserSnapshot
 		status                                  string
 		email, phone                            *string
 		lockedUntil, passwordChangedAt, lastLog *time.Time
 	)
-	err = q.QueryRow(ctx, query, arg).Scan(&s.ID, &s.TenantID, &email, &phone, &s.FullName, &status, &s.PasswordHash,
+	err := row.Scan(&s.ID, &s.TenantID, &email, &phone, &s.FullName, &status, &s.PasswordHash,
 		&s.MustChangePassword, &s.FailedLogins, &lockedUntil, &s.ScopeVersion, &passwordChangedAt, &lastLog,
 		&s.CreatedAt, &s.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrUserNotFound
-	}
 	if err != nil {
-		return nil, fmt.Errorf("find user: %w", err)
+		return nil, err
 	}
 	s.Status = domain.UserStatus(status)
 	s.Email, s.Phone = textOrEmpty(email), textOrEmpty(phone)
@@ -234,4 +358,11 @@ func nullUUID(id uuid.UUID) *uuid.UUID {
 		return nil
 	}
 	return &id
+}
+
+func uuidOrNil(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
 }

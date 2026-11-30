@@ -6,13 +6,11 @@ package http
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/domain"
 )
@@ -221,30 +219,11 @@ func tenantID(r *http.Request) (uuid.UUID, error) {
 	return id, nil
 }
 
-var errInvalidQuery = apperr.Invalid("invalid_query", "Query parameters are invalid.")
-
 func parseListQuery(r *http.Request) (app.ListTenantsQuery, error) {
-	var (
-		query  app.ListTenantsQuery
-		fields = map[string]string{}
-		params = r.URL.Query()
-	)
-	if raw := params.Get("limit"); raw != "" {
-		limit, err := strconv.Atoi(raw)
-		if err != nil || limit < 1 || limit > app.MaxPageSize {
-			fields["limit"] = "must be an integer between 1 and " + strconv.Itoa(app.MaxPageSize)
-		}
-		query.Limit = limit
-	}
-	if raw := params.Get("after"); raw != "" {
-		after, err := uuid.Parse(raw)
-		if err != nil {
-			fields["after"] = "must be the next_cursor of a previous page"
-		}
-		query.After = after
-	}
-	if len(fields) > 0 {
-		return app.ListTenantsQuery{}, errInvalidQuery.WithFields(fields)
+	q := httpx.ParseQuery(r)
+	query := app.ListTenantsQuery{Limit: q.Limit(app.MaxPageSize), After: q.Cursor()}
+	if err := q.Err(); err != nil {
+		return app.ListTenantsQuery{}, err
 	}
 	return query, nil
 }

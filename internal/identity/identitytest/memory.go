@@ -7,6 +7,7 @@
 package identitytest
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/audit"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/reqinfo"
+	scopes "github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
 // ErrNoTenantScope is returned when a repository is used outside a tenant
@@ -46,6 +48,7 @@ type state struct {
 	roles       map[uuid.UUID]domain.RoleSnapshot
 	assignments []domain.RoleAssignment
 	audit       []AuditRecord
+	nodes       map[scopes.Path]bool
 }
 
 func (s state) clone() state {
@@ -56,6 +59,7 @@ func (s state) clone() state {
 		roles:       maps.Clone(s.roles),
 		assignments: slices.Clone(s.assignments),
 		audit:       slices.Clone(s.audit),
+		nodes:       maps.Clone(s.nodes),
 	}
 }
 
@@ -71,6 +75,7 @@ func NewStore() *Store {
 		sessions: map[uuid.UUID]domain.SessionSnapshot{},
 		resets:   map[uuid.UUID]domain.PasswordResetSnapshot{},
 		roles:    map[uuid.UUID]domain.RoleSnapshot{},
+		nodes:    map[scopes.Path]bool{},
 	}}
 }
 
@@ -112,11 +117,12 @@ func scope(ctx context.Context) (uuid.UUID, error) {
 	return tenantID, nil
 }
 
-func (s *Store) Users() *Users       { return &Users{s} }
-func (s *Store) Sessions() *Sessions { return &Sessions{s} }
-func (s *Store) Resets() *Resets     { return &Resets{s} }
-func (s *Store) Roles() *Roles       { return &Roles{s} }
-func (s *Store) Audit() *Audit       { return &Audit{s} }
+func (s *Store) Users() *Users         { return &Users{s} }
+func (s *Store) Sessions() *Sessions   { return &Sessions{s} }
+func (s *Store) Resets() *Resets       { return &Resets{s} }
+func (s *Store) Roles() *Roles         { return &Roles{s} }
+func (s *Store) Audit() *Audit         { return &Audit{s} }
+func (s *Store) Directory() *Directory { return &Directory{s} }
 
 // --- users ------------------------------------------------------------------
 
@@ -182,8 +188,8 @@ func (r *Users) LockByIdentifier(ctx context.Context, id domain.Identifier) (*do
 	return nil, domain.ErrUserNotFound
 }
 
-// Update persists what the real repository persists: everything except the
-// identifiers, the name and the scope version.
+// Update persists what the real repository's Update persists: everything
+// except the identifiers, the name and the scope version.
 func (r *Users) Update(ctx context.Context, u *domain.User) error {
 	tenantID, err := scope(ctx)
 	if err != nil {
@@ -201,7 +207,97 @@ func (r *Users) Update(ctx context.Context, u *domain.User) error {
 	return nil
 }
 
-func (r *Users) ListGrants(ctx context.Context, userID uuid.UUID) ([]app.RoleGrant, error) {
+// UpdateProfile persists the name and the identifiers.
+func (r *Users) UpdateProfile(ctx context.Context, u *domain.User) error {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	snap := u.Snapshot()
+	stored, ok := r.s.users[snap.ID]
+	if !ok || stored.TenantID != tenantID {
+		return domain.ErrUserNotFound
+	}
+	for id, other := range r.s.users {
+		if id == snap.ID || other.TenantID != tenantID {
+			continue
+		}
+		if (snap.Email != "" && other.Email == snap.Email) || (snap.Phone != "" && other.Phone == snap.Phone) {
+			return domain.ErrIdentifierTaken
+		}
+	}
+	stored.Email, stored.Phone, stored.FullName, stored.UpdatedAt = snap.Email, snap.Phone, snap.FullName, snap.UpdatedAt
+	r.s.users[snap.ID] = stored
+	return nil
+}
+
+func (r *Users) BumpScopeVersion(ctx context.Context, userID uuid.UUID) error {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	stored, ok := r.s.users[userID]
+	if !ok || stored.TenantID != tenantID {
+		return domain.ErrUserNotFound
+	}
+	stored.ScopeVersion++
+	r.s.users[userID] = stored
+	return nil
+}
+
+// List filters the way the real repository's query does.
+func (r *Users) List(ctx context.Context, f app.UserFilter) ([]*domain.User, error) {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	holds := func(userID uuid.UUID, match func(domain.RoleAssignment) bool) bool {
+		return slices.ContainsFunc(r.s.assignments, func(a domain.RoleAssignment) bool {
+			return a.UserID == userID && a.TenantID == tenantID && match(a)
+		})
+	}
+	search := strings.ToLower(f.Search)
+	var users []*domain.User
+	for id, snap := range r.s.users {
+		switch {
+		case snap.TenantID != tenantID, bytes.Compare(id[:], f.After[:]) <= 0:
+			continue
+		case !f.Visible.Unrestricted() && !holds(id, func(a domain.RoleAssignment) bool {
+			return a.Path.Kind() != scopes.Company && f.Visible.Covers(a.Path)
+		}):
+			continue
+		case f.Status != "" && snap.Status != f.Status:
+			continue
+		case f.RoleID != uuid.Nil && !holds(id, func(a domain.RoleAssignment) bool { return a.RoleID == f.RoleID }):
+			continue
+		case f.ScopeID != uuid.Nil && !holds(id, func(a domain.RoleAssignment) bool {
+			p := a.Path
+			return f.ScopeID == p.SectorID || f.ScopeID == p.RegionID || f.ScopeID == p.CampID || f.ScopeID == p.TentID
+		}):
+			continue
+		case search != "" && !strings.Contains(strings.ToLower(snap.FullName), search) &&
+			!strings.Contains(snap.Email, search) && !strings.Contains(snap.Phone, search):
+			continue
+		}
+		users = append(users, domain.RehydrateUser(snap))
+	}
+	slices.SortFunc(users, func(a, b *domain.User) int {
+		x, y := a.ID(), b.ID()
+		return bytes.Compare(x[:], y[:])
+	})
+	if len(users) > f.Limit {
+		users = users[:f.Limit]
+	}
+	return users, nil
+}
+
+func (r *Users) ListGrants(ctx context.Context, userIDs ...uuid.UUID) ([]app.RoleGrant, error) {
 	tenantID, err := scope(ctx)
 	if err != nil {
 		return nil, err
@@ -210,16 +306,17 @@ func (r *Users) ListGrants(ctx context.Context, userID uuid.UUID) ([]app.RoleGra
 	defer r.s.mu.Unlock()
 	var grants []app.RoleGrant
 	for _, a := range r.s.assignments {
-		if a.UserID != userID || a.TenantID != tenantID {
+		if !slices.Contains(userIDs, a.UserID) || a.TenantID != tenantID {
 			continue
 		}
 		role := r.s.roles[a.RoleID]
 		grants = append(grants, app.RoleGrant{
-			RoleID: role.ID, RoleName: role.Name, Level: role.Level, ScopeType: role.ScopeType, ScopeID: a.ScopeID,
+			AssignmentID: a.ID, UserID: a.UserID, RoleID: role.ID, RoleName: role.Name, Level: role.Level,
+			FullAccess: role.FullAccess, ScopeType: role.ScopeType, ScopeID: a.ScopeID, Path: a.Path, CreatedAt: a.CreatedAt,
 		})
 	}
 	slices.SortStableFunc(grants, func(a, b app.RoleGrant) int {
-		return cmp.Or(cmp.Compare(a.Level, b.Level), cmp.Compare(a.RoleName, b.RoleName))
+		return cmp.Or(bytes.Compare(a.UserID[:], b.UserID[:]), cmp.Compare(a.Level, b.Level), cmp.Compare(a.RoleName, b.RoleName))
 	})
 	return grants, nil
 }
@@ -239,7 +336,6 @@ func (r *Users) LoadPrincipal(ctx context.Context, userID, sessionID uuid.UUID, 
 		Status:             user.Status,
 		ScopeVersion:       user.ScopeVersion,
 		MustChangePassword: user.MustChangePassword,
-		Level:              authz.Unranked,
 	}
 	if session, ok := r.s.sessions[sessionID]; ok && session.UserID == userID && session.TenantID == tenantID {
 		state.SessionActive = domain.RehydrateSession(session).Active(now)
@@ -249,12 +345,11 @@ func (r *Users) LoadPrincipal(ctx context.Context, userID, sessionID uuid.UUID, 
 			continue
 		}
 		role := r.s.roles[a.RoleID]
-		state.Level = min(state.Level, role.Level)
-		state.FullAccess = state.FullAccess || role.FullAccess
-		state.Permissions = append(state.Permissions, role.Permissions...)
+		state.Grants = append(state.Grants, authz.Grant{
+			RoleID: role.ID, Level: role.Level, FullAccess: role.FullAccess,
+			Permissions: slices.Clone(role.Permissions), Kind: role.ScopeType, Path: a.Path,
+		})
 	}
-	slices.Sort(state.Permissions)
-	state.Permissions = slices.Compact(state.Permissions)
 	return state, nil
 }
 
@@ -557,8 +652,95 @@ func (r *Roles) Assign(ctx context.Context, a domain.RoleAssignment) error {
 			return nil
 		}
 	}
+	// The composite foreign keys of the real table: the user, the role and
+	// the node must exist.
+	if _, ok := r.s.users[a.UserID]; !ok {
+		return errors.New("identitytest: assignment refers to a user that does not exist")
+	}
+	if _, ok := r.s.roles[a.RoleID]; !ok {
+		return errors.New("identitytest: assignment refers to a role that does not exist")
+	}
+	if a.Path.Kind() != scopes.Company && !r.s.nodes[a.Path] {
+		return domain.ErrScopeNotFound
+	}
 	r.s.assignments = append(r.s.assignments, a)
 	return nil
+}
+
+func (r *Roles) Unassign(ctx context.Context, assignmentID uuid.UUID) error {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for i, a := range r.s.assignments {
+		if a.ID == assignmentID && a.TenantID == tenantID {
+			r.s.assignments = slices.Delete(slices.Clone(r.s.assignments), i, i+1)
+			return nil
+		}
+	}
+	return domain.ErrAssignmentNotFound
+}
+
+// LockAdministrators has nothing to lock: the tests that use this store
+// run their requests one after another.
+func (r *Roles) LockAdministrators(ctx context.Context) error {
+	_, err := scope(ctx)
+	return err
+}
+
+func (r *Roles) CountActiveAdministrators(ctx context.Context, except uuid.UUID) (int, error) {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return 0, err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	admins := map[uuid.UUID]bool{}
+	for _, a := range r.s.assignments {
+		user := r.s.users[a.UserID]
+		if a.TenantID == tenantID && a.UserID != except && r.s.roles[a.RoleID].FullAccess && user.Status != domain.UserDisabled {
+			admins[a.UserID] = true
+		}
+	}
+	return len(admins), nil
+}
+
+// --- the organization tree -----------------------------------------------------
+
+// Directory stands in for the topology module: it knows the nodes the tests
+// put into it and nothing else.
+type Directory struct{ s *Store }
+
+func (d *Directory) Locate(ctx context.Context, kind scopes.Kind, id uuid.UUID) (scopes.Path, error) {
+	if _, err := scope(ctx); err != nil {
+		return scopes.Path{}, err
+	}
+	d.s.mu.Lock()
+	defer d.s.mu.Unlock()
+	for path := range d.s.nodes {
+		if path.Kind() == kind && path.NodeID() == id {
+			return path, nil
+		}
+	}
+	return scopes.Path{}, domain.ErrScopeNotFound
+}
+
+// Put adds nodes to the tree. Tenants are not told apart: ids are unique.
+func (d *Directory) Put(paths ...scopes.Path) {
+	d.s.mu.Lock()
+	defer d.s.mu.Unlock()
+	for _, path := range paths {
+		d.s.nodes[path] = true
+	}
+}
+
+// Remove takes a node out of the tree, as deleting it would.
+func (d *Directory) Remove(path scopes.Path) {
+	d.s.mu.Lock()
+	defer d.s.mu.Unlock()
+	delete(d.s.nodes, path)
 }
 
 // --- audit ------------------------------------------------------------------

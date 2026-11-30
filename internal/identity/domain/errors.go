@@ -39,7 +39,26 @@ var (
 	ErrRoleProtected     = apperr.Conflict("role_protected", "The administrator role cannot be changed this way.")
 	ErrRoleOutranksActor = apperr.Forbidden("role_outranks_actor", "You cannot manage a role senior to your own.")
 	ErrPermissionNotHeld = apperr.Forbidden("permission_not_held", "You cannot grant a permission you do not hold.")
+
+	ErrAssignmentInvalid  = apperr.Invalid("assignment_invalid", "The role assignment is invalid.")
+	ErrAssignmentNotFound = apperr.NotFound("assignment_not_found", "The user does not hold this role assignment.")
+	ErrAssignmentExists   = apperr.Conflict("assignment_exists", "The user already holds this role there.")
+	// ErrRoleNotJunior keeps delegation pointing downwards: nobody can make
+	// a peer, let alone a superior.
+	ErrRoleNotJunior = apperr.Forbidden("role_not_junior", "You can only give roles junior to your own.")
+	// ErrUserNotManageable protects accounts the actor does not fully
+	// outrank: someone who also works elsewhere, or at the same level.
+	ErrUserNotManageable = apperr.Forbidden("user_not_manageable",
+		"You can only manage users who are junior to you everywhere they work.")
+	ErrCannotManageSelf = apperr.Forbidden("cannot_manage_self", "You cannot change your own account this way.")
+	// ErrLastAdmin keeps a company from locking itself out.
+	ErrLastAdmin = apperr.Conflict("last_admin", "The company must keep at least one active administrator.")
 )
+
+// ErrScopeNotFound is returned by the directory of organization nodes for an
+// id that names no node of the asked kind. Clients see it as an invalid
+// assignment.
+var ErrScopeNotFound = errors.New("identity: no such organization node")
 
 // Reasons a known account is refused at sign-in. They are for the audit log;
 // clients only ever see ErrInvalidCredentials.

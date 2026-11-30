@@ -151,7 +151,8 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 |-------|-------|
 | M1 Platform çekirdeği + Tenancy | tamamlandı |
 | M2 Identity & Access | tamamlandı |
-| M3 – M13 | sırada |
+| M3 Organization Topology | tamamlandı |
+| M4 – M13 | sırada |
 
 ### M2 — Identity & Access kararları
 
@@ -189,58 +190,30 @@ M2'de bilinçli olarak ertelenenler:
 
 - Parola sıfırlama bağlantısının gönderimi (SMS/e-posta) bildirim altyapısıyla (M4)
   gelir. O zamana dek self-servis sıfırlama yalnızca geliştirme ortamında açıktır.
-- "Son yönetici kaldırılamaz" kuralı M2'de yapısal olarak sağlanır (rol ataması
-  kaldırma ve kullanıcı kapatma uçları yoktur); bu uçlarla birlikte M3'te açık bir
-  kontrol olarak eklenir.
+- "Son yönetici kaldırılamaz" kuralı M3'te disable/unassign uçlarıyla uygulanır.
 - Audit log'u okuma ucu ve saklama süresi politikası.
 - Hız sınırı süreç içindedir; çok örnekli kurulumda ortak bir sayaç (Redis) gerekir.
 
-## 9. Durum ve modül kararları
+### M3 — Organization Topology kararları
 
-| Modül | Durum |
-|-------|-------|
-| M1 Platform çekirdeği + Tenancy | tamamlandı |
-| M2 Identity & Access | tamamlandı |
-| M3 – M13 | sırada |
-
-### M2 — Identity & Access kararları
-
-- **Hesap:** kullanıcı tek kiracıya aittir. Giriş e-posta *veya* telefonla (E.164)
-  yapılır; ikisi de kiracı içinde tekildir. Aynı adres başka bir kiracıda ayrı bir
-  hesaptır. Durumlar: `invited` → (ilk parola değişimi) → `active`, `disabled`.
-- **Token:** erişim token'ı kısa ömürlü HS256 JWT'dir ve yalnızca kullanıcı, kiracı,
-  oturum ve `scope_version` taşır; rol, izin ya da kamp listesi taşımaz. Yetki her
-  istekte veritabanından okunur: çıkış, hesabın kapatılması ve rol değişikliği
-  token'ın süresini beklemeden geçerli olur. İmza anahtarı, önceki anahtar da kabul
-  edilerek kesintisiz döndürülebilir.
-- **Oturum:** refresh token her kullanımda yenilenir, veritabanında yalnızca özeti
-  durur. Yenilenmiş bir token tekrar gelirse oturum tümüyle sonlandırılır; kötü
-  bağlantıda kaybolan yanıt için 30 saniyelik tolerans vardır. "Cihazı hatırla"
-  oturum süresini uzatır. Parola değişince diğer cihazların oturumu kapanır.
-- **Parola:** Argon2id. En az 10 karakter, bileşim kuralı yok; yaygın parolalar ve
-  hesabın e-postasını/telefonunu içerenler reddedilir. Art arda hatalı girişte hesap
-  geçici olarak kilitlenir. Giriş hataları tek bir yanıtla döner: hesabın var olup
-  olmadığı dışarıdan anlaşılamaz.
-- **Roller:** kiracının verisidir; kod yalnızca izin kataloğunu bilir. Her rolün bir
-  seviyesi (0 en üst) ve kapsam türü vardır. Yeni kiracı varsayılan rol setiyle
-  başlar. Korumalar: kimse kendinden üst seviyedeki rolü yönetemez, sahip olmadığı
-  izni veremez; kullanımdaki rol silinemez; yönetici rolü silinemez ve izinleri
-  değiştirilemez. Bir rolün izinleri değişince o roldeki herkesin `scope_version`
-  değeri artar ve eski token'lar `token_stale` yanıtı alır.
-- **İlk yönetici:** kiracı ile aynı transaction içinde oluşturulur; geçici parola
-  yalnızca bir kez, oluşturma yanıtında gösterilir ve ilk girişte değiştirilmesi
-  zorunludur. Yöneticisi kalmayan kiracıya kontrol düzleminden yönetici eklenebilir.
-- **Audit log:** yalnızca eklenir; API'nin veritabanı rolünün `UPDATE`/`DELETE`
-  yetkisi yoktur. Kayıt, anlattığı değişiklikle aynı transaction içinde yazılır.
-- **Kenar:** CORS izin listesi, istemci adresi başına hız sınırı (parola kabul eden
-  uçlarda daha sıkı), OpenAPI 3.1 belgesi ve onu kodla karşılaştıran test.
-
-M2'de bilinçli olarak ertelenenler:
-
-- Parola sıfırlama bağlantısının gönderimi (SMS/e-posta) bildirim altyapısıyla (M4)
-  gelir. O zamana dek self-servis sıfırlama yalnızca geliştirme ortamında açıktır.
-- "Son yönetici kaldırılamaz" kuralı M2'de yapısal olarak sağlanır (rol ataması
-  kaldırma ve kullanıcı kapatma uçları yoktur); bu uçlarla birlikte M3'te açık bir
-  kontrol olarak eklenir.
-- Audit log'u okuma ucu ve saklama süresi politikası.
-- Hız sınırı süreç içindedir; çok örnekli kurulumda ortak bir sayaç (Redis) gerekir.
+- **Ağaç:** sezon → sektör → bölge → kamp → çadır. Düğümler kiracı verisidir;
+  yol kimlikleri (sector/region/camp/tent) denormalize tutulur; kapsam kontrolü
+  ağacı yürümek zorunda kalmaz.
+- **Paket:** ayrı bir topoloji varlığı değil. Hac çadırının `package.tier`
+  (`standard`/`vip`) ve `package.grade` (`A`–`E`) alanlarıdır. Paket şartnamesi
+  M13'e aittir.
+- **Kapsam koruması:** principal'ın atamalarından bir `scope.Set` üretilir.
+  Okuma ve yazma bu kümenin içinde daralır; dışarıdaki düğümler `out_of_scope`
+  ile reddedilir. Liste cevaplarında ata düğümler `in_scope: false` ile
+  görünebilir.
+- **Yetki devri:** `user.provision.child` ile yalnızca kendinden junior roller
+  ve kendi kapsamı içinde kullanıcı oluşturulur/atanır. Hesabı yönetmek için
+  hedef kullanıcının her atamasında junior olmak gerekir (`user_not_manageable`).
+- **Son yönetici:** son aktif Company Admin disable veya unassign edilemez
+  (`last_admin`).
+- **Admin parola sıfırlama:** `POST /users/{id}/password-reset` geçici parola
+  üretir, tüm oturumları kapatır.
+- **scope_version:** atama ekleme/kaldırma kullanıcıyı anında `token_stale`
+  yapar.
+- **Varsayılan roller:** `topology.manage` ve `season.manage` stokta GPM'ye
+  (ve Company Admin'e full_access ile) verilir.

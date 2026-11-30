@@ -23,6 +23,8 @@ const (
 	RoleManage           Permission = "role.manage"
 	ContractorSelfRead   Permission = "contractor.self.read"
 	PilgrimRequestCreate Permission = "pilgrim.request.create"
+	TopologyManage       Permission = "topology.manage"
+	SeasonManage         Permission = "season.manage"
 )
 
 // PermissionInfo describes a catalog entry to role administrators.
@@ -42,6 +44,8 @@ var catalog = []PermissionInfo{
 	{RoleManage, "Manage roles and their permissions."},
 	{ContractorSelfRead, "Read the own contractor's components and issues."},
 	{PilgrimRequestCreate, "Submit pilgrim requests."},
+	{TopologyManage, "Create, change and remove the sectors, regions, camps and tents of the own scope."},
+	{SeasonManage, "Open, change and close seasons."},
 }
 
 // Catalog returns every permission the product knows, in a stable order.

@@ -20,7 +20,14 @@ var errInvalidJSON = apperr.Invalid("invalid_json", "Request body is not valid J
 // Unknown fields are rejected so that client typos surface instead of being
 // silently ignored.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+	return DecodeLargeJSON(w, r, dst, MaxBodyBytes)
+}
+
+// DecodeLargeJSON is DecodeJSON for the few routes that legitimately take
+// more than MaxBodyBytes, such as a bulk import. The route names its own
+// cap; there is no way to ask for none.
+func DecodeLargeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 

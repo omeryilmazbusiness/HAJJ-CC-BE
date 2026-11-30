@@ -1169,14 +1169,14 @@ func TestUpdateRole(t *testing.T) {
 	}
 	w.wantActions(w.acme, "role.updated")
 
-	_, err = w.updateRole.Execute(ctx, amir.ID(), domain.RoleAttributes{Name: "gpm", Level: 50, ScopeType: "camp"})
+	_, err = w.updateRole.Execute(ctx, amir.ID(), domain.RoleAttributes{Name: "gpm", Level: 50, ScopeType: "tent"})
 	wantErr(t, err, domain.ErrRoleNameTaken)
 
 	// Existing assignments point at nodes of the old kind.
 	_, err = w.updateRole.Execute(ctx, amir.ID(), domain.RoleAttributes{Name: "Amir", Level: 50, ScopeType: "region"})
 	wantErr(t, err, domain.ErrRoleInUse)
 	// Anything else about a role in use may change.
-	if _, err := w.updateRole.Execute(ctx, amir.ID(), domain.RoleAttributes{Name: "Emir", Level: 51, ScopeType: "camp"}); err != nil {
+	if _, err := w.updateRole.Execute(ctx, amir.ID(), domain.RoleAttributes{Name: "Emir", Level: 51, ScopeType: "tent"}); err != nil {
 		t.Errorf("renaming a role in use: %v", err)
 	}
 

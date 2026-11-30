@@ -12,6 +12,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
 var (
@@ -600,32 +601,54 @@ func TestAdminRoleIsProtected(t *testing.T) {
 	}
 }
 
+// companyWide is a principal holding one role on the whole company.
+func companyWide(level int, perms ...authz.Permission) authz.Principal {
+	return authz.NewPrincipal(uuid.New(), uuid.New(), uuid.New(), []authz.Grant{
+		{RoleID: uuid.New(), Level: level, Kind: scope.Company, Permissions: perms},
+	})
+}
+
+func administrator() authz.Principal {
+	return authz.NewPrincipal(uuid.New(), uuid.New(), uuid.New(), []authz.Grant{
+		{RoleID: uuid.New(), Level: domain.AdminLevel, FullAccess: true, Kind: scope.Company},
+	})
+}
+
+// on is a principal holding one role on a node of the tree.
+func on(level int, kind scope.Kind, path scope.Path, perms ...authz.Permission) authz.Principal {
+	return authz.NewPrincipal(uuid.New(), uuid.New(), uuid.New(), []authz.Grant{
+		{RoleID: uuid.New(), Level: level, Kind: kind, Path: path, Permissions: perms},
+	})
+}
+
 func TestRoleRankGuard(t *testing.T) {
 	role := newRole(t, 30)
 	tests := []struct {
 		name  string
 		actor authz.Principal
-		ok    bool
+		want  error
 	}{
-		{"a senior actor", authz.Principal{Level: 10}, true},
-		{"a peer", authz.Principal{Level: 30}, true},
-		{"a junior actor", authz.Principal{Level: 40}, false},
-		{"an actor without any role", authz.Principal{Level: authz.Unranked}, false},
-		{"an administrator", authz.Principal{Level: 0, FullAccess: true}, true},
+		{"a senior actor", companyWide(10, authz.RoleManage), nil},
+		{"a peer", companyWide(30, authz.RoleManage), nil},
+		{"a junior actor", companyWide(40, authz.RoleManage), domain.ErrRoleOutranksActor},
+		{"an administrator", administrator(), nil},
+		{"an actor without any role", authz.NewPrincipal(uuid.New(), uuid.New(), uuid.New(), nil), scope.ErrOutOfScope},
+		// A role is the whole company's definition. Managing roles in one
+		// camp would be managing them everywhere.
+		{"a senior actor who manages roles in one camp only",
+			on(10, scope.Camp, scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}, authz.RoleManage),
+			scope.ErrOutOfScope},
+		{"a company-wide actor without the permission", companyWide(10, authz.TaskCreate), scope.ErrOutOfScope},
 	}
 	for _, tt := range tests {
-		err := role.EnsureManageableBy(tt.actor)
-		if (err == nil) != tt.ok {
-			t.Errorf("%s: err = %v, want allowed = %t", tt.name, err, tt.ok)
-		}
-		if err != nil && !errors.Is(err, domain.ErrRoleOutranksActor) {
-			t.Errorf("%s: got %v, want ErrRoleOutranksActor", tt.name, err)
+		if err := role.EnsureManageableBy(tt.actor); !errors.Is(err, tt.want) {
+			t.Errorf("%s: got %v, want %v", tt.name, err, tt.want)
 		}
 	}
 }
 
 func TestGrantGuard(t *testing.T) {
-	actor := authz.Principal{Level: 10, Granted: []authz.Permission{authz.TaskCreate, authz.RoleManage}}
+	actor := companyWide(10, authz.TaskCreate, authz.RoleManage)
 
 	if err := domain.EnsureGrantable(actor, []authz.Permission{authz.TaskCreate}); err != nil {
 		t.Errorf("granting a held permission: %v", err)
@@ -642,12 +665,21 @@ func TestGrantGuard(t *testing.T) {
 		t.Errorf("the error must name exactly what is missing: %q", detail)
 	}
 
-	admin := authz.Principal{FullAccess: true}
+	// Held in one camp is not held everywhere a role may be given.
+	camp := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}
+	local := authz.NewPrincipal(uuid.New(), uuid.New(), uuid.New(), []authz.Grant{
+		{RoleID: uuid.New(), Level: 10, Kind: scope.Company, Permissions: []authz.Permission{authz.RoleManage}},
+		{RoleID: uuid.New(), Level: 40, Kind: scope.Camp, Path: camp, Permissions: []authz.Permission{authz.TaskCreate}},
+	})
+	if err := domain.EnsureGrantable(local, []authz.Permission{authz.TaskCreate}); !errors.Is(err, domain.ErrPermissionNotHeld) {
+		t.Errorf("a permission held in one camp was put into a role: %v", err)
+	}
+
 	var all []authz.Permission
 	for _, info := range authz.Catalog() {
 		all = append(all, info.Code)
 	}
-	if err := domain.EnsureGrantable(admin, all); err != nil {
+	if err := domain.EnsureGrantable(administrator(), all); err != nil {
 		t.Errorf("an administrator may grant everything: %v", err)
 	}
 }

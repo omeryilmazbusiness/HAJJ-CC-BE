@@ -18,6 +18,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg/pgtest"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
 var (
@@ -318,7 +319,8 @@ func TestTenantIsolation(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !state.SessionActive || state.ScopeVersion != 1 || !slices.Equal(state.Permissions, []authz.Permission{authz.TaskCreate}) {
+		if !state.SessionActive || state.ScopeVersion != 1 || len(state.Grants) != 1 ||
+			!slices.Equal(state.Grants[0].Permissions, []authz.Permission{authz.TaskCreate}) {
 			t.Errorf("the first tenant's data changed: %+v", state)
 		}
 		if _, err := f.resets.LockByHash(ctx, reset.Snapshot().TokenHash); err != nil {
@@ -673,8 +675,7 @@ func TestLoadPrincipal(t *testing.T) {
 	if bare.Status != domain.UserInvited || !bare.MustChangePassword || bare.ScopeVersion != 1 || !bare.SessionActive {
 		t.Errorf("unexpected state: %+v", bare)
 	}
-	// Junior to every role, holding nothing.
-	if bare.Level != authz.Unranked || bare.FullAccess || len(bare.Permissions) != 0 {
+	if len(bare.Grants) != 0 {
 		t.Errorf("a user without roles: %+v", bare)
 	}
 
@@ -683,20 +684,31 @@ func TestLoadPrincipal(t *testing.T) {
 	f.assign(tenantID, user, junior)
 	f.assign(tenantID, user, senior)
 
-	both := load(session.ID(), now)
-	if both.Level != 40 || both.FullAccess {
-		t.Errorf("level = %d, full access = %t; want the most senior role's level 40", both.Level, both.FullAccess)
+	// One grant per role held, most senior first, each with its own
+	// permissions: where a permission applies depends on which role it
+	// comes from.
+	both := load(session.ID(), now).Grants
+	if len(both) != 2 || both[0].RoleID != senior.ID() || both[0].Level != 40 || both[1].RoleID != junior.ID() || both[1].Level != 50 {
+		t.Fatalf("grants = %+v, want the camp manager's, then the amir's", both)
 	}
-	want := []authz.Permission{authz.ChecklistSubmit, authz.QMSIssueCreate, authz.TaskCreate}
-	if !slices.Equal(both.Permissions, want) {
-		t.Errorf("permissions = %v, want the union %v", both.Permissions, want)
+	if want := []authz.Permission{authz.ChecklistSubmit, authz.TaskCreate}; !slices.Equal(both[0].Permissions, want) {
+		t.Errorf("the senior role grants %v, want %v", both[0].Permissions, want)
+	}
+	if want := []authz.Permission{authz.ChecklistSubmit, authz.QMSIssueCreate}; !slices.Equal(both[1].Permissions, want) {
+		t.Errorf("the junior role grants %v, want %v", both[1].Permissions, want)
+	}
+	for _, g := range both {
+		if g.Kind != scope.Camp || g.Path != (scope.Path{}) || g.FullAccess {
+			t.Errorf("unexpected grant: %+v", g)
+		}
 	}
 
 	admin := domain.NewAdminRole(uuid.Must(uuid.NewV7()), tenantID, "Company Admin", "", now)
 	f.in(tenantID, func(ctx context.Context) error { return f.roles.Insert(ctx, admin) })
 	f.assign(tenantID, user, admin)
-	if state := load(session.ID(), now); !state.FullAccess || state.Level != 0 {
-		t.Errorf("an administrator: %+v", state)
+	grants := load(session.ID(), now).Grants
+	if len(grants) != 3 || !grants[0].FullAccess || grants[0].Level != 0 || grants[0].Kind != scope.Company {
+		t.Errorf("an administrator: %+v", grants)
 	}
 
 	// The session part of the answer.
@@ -735,6 +747,12 @@ func TestListGrants(t *testing.T) {
 		want := []app.RoleGrant{
 			{RoleID: senior.ID(), RoleName: "Camp Manager", Level: 40, ScopeType: domain.ScopeCamp},
 			{RoleID: junior.ID(), RoleName: "Amir", Level: 50, ScopeType: domain.ScopeCamp},
+		}
+		for i := range grants {
+			if grants[i].AssignmentID == uuid.Nil || grants[i].UserID != user.ID() || grants[i].CreatedAt.IsZero() {
+				t.Errorf("grant %d lacks its assignment: %+v", i, grants[i])
+			}
+			grants[i].AssignmentID, grants[i].UserID, grants[i].CreatedAt = uuid.Nil, uuid.Nil, time.Time{}
 		}
 		if !slices.Equal(grants, want) {
 			t.Errorf("grants = %+v\nwant %+v", grants, want)

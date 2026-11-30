@@ -18,10 +18,9 @@ type PrincipalState struct {
 	MustChangePassword bool
 	// SessionActive is false once the token's session was revoked or expired.
 	SessionActive bool
-	// Level is the level of the most senior role held, or authz.Unranked.
-	Level       int
-	FullAccess  bool
-	Permissions []authz.Permission
+	// Grants are the roles the user holds, each with the place it is held
+	// on. Everything the principal may do, and where, follows from them.
+	Grants []authz.Grant
 }
 
 type principalLoader interface {
@@ -78,28 +77,14 @@ func (uc *Authenticate) Execute(ctx context.Context, token string) (authz.Princi
 	case state.ScopeVersion != claims.ScopeVersion:
 		return authz.Principal{}, domain.ErrTokenStale
 	}
-	return authz.Principal{
-		UserID:                 claims.UserID,
-		TenantID:               claims.TenantID,
-		SessionID:              claims.SessionID,
-		ScopeVersion:           state.ScopeVersion,
-		Level:                  state.Level,
-		FullAccess:             state.FullAccess,
-		PasswordChangeRequired: state.MustChangePassword,
-		Granted:                state.Permissions,
-	}, nil
+	principal := authz.NewPrincipal(claims.UserID, claims.TenantID, claims.SessionID, state.Grants)
+	principal.ScopeVersion = state.ScopeVersion
+	principal.PasswordChangeRequired = state.MustChangePassword
+	return principal, nil
 }
 
 // RoleGrant is one role a user holds, and where.
-type RoleGrant struct {
-	RoleID    uuid.UUID
-	RoleName  string
-	Level     int
-	ScopeType domain.ScopeType
-	// ScopeID is the organization node the role is held on; uuid.Nil means
-	// the whole company.
-	ScopeID uuid.UUID
-}
+type RoleGrant = domain.HeldRole
 
 // Profile is what a signed-in user may know about themselves.
 type Profile struct {
@@ -110,8 +95,9 @@ type Profile struct {
 
 type profileStore interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.User, error)
-	// ListGrants returns the user's roles, most senior first.
-	ListGrants(ctx context.Context, userID uuid.UUID) ([]RoleGrant, error)
+	// ListGrants returns the roles of the given users, grouped by user,
+	// most senior first.
+	ListGrants(ctx context.Context, userIDs ...uuid.UUID) ([]RoleGrant, error)
 }
 
 // GetProfile serves GET /me.

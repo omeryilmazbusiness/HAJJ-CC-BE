@@ -152,14 +152,69 @@ func (r *RoleRepository) Assign(ctx context.Context, a domain.RoleAssignment) er
 		return err
 	}
 	_, err = q.Exec(ctx, `
-		INSERT INTO role_assignments (id, tenant_id, user_id, role_id, scope_id, created_at, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO role_assignments
+		    (id, tenant_id, user_id, role_id, scope_id, sector_id, region_id, camp_id, tent_id, created_at, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT ON CONSTRAINT role_assignments_key DO NOTHING`,
-		a.ID, a.TenantID, a.UserID, a.RoleID, nullUUID(a.ScopeID), a.CreatedAt, nullUUID(a.CreatedBy))
+		a.ID, a.TenantID, a.UserID, a.RoleID, nullUUID(a.ScopeID),
+		nullUUID(a.Path.SectorID), nullUUID(a.Path.RegionID), nullUUID(a.Path.CampID), nullUUID(a.Path.TentID),
+		a.CreatedAt, nullUUID(a.CreatedBy))
+	if pg.IsForeignKeyViolation(err) {
+		// The user and the role were just read under lock; what can have
+		// gone is the node, deleted between its lookup and this insert.
+		return domain.ErrScopeNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("assign role: %w", err)
 	}
 	return nil
+}
+
+func (r *RoleRepository) Unassign(ctx context.Context, assignmentID uuid.UUID) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := q.Exec(ctx, "DELETE FROM role_assignments WHERE id = $1", assignmentID)
+	if err != nil {
+		return fmt.Errorf("unassign role: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrAssignmentNotFound
+	}
+	return nil
+}
+
+// LockAdministrators takes the row lock on the tenant's administrator role.
+// Whoever is about to remove an administrator holds it while counting the
+// ones that remain, so two removals cannot both see the other as remaining.
+func (r *RoleRepository) LockAdministrators(ctx context.Context) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, "SELECT id FROM roles WHERE full_access FOR UPDATE"); err != nil {
+		return fmt.Errorf("lock administrator role: %w", err)
+	}
+	return nil
+}
+
+func (r *RoleRepository) CountActiveAdministrators(ctx context.Context, except uuid.UUID) (int, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var count int
+	err = q.QueryRow(ctx, `
+		SELECT count(DISTINCT u.id)
+		FROM users u
+		JOIN role_assignments a ON a.user_id = u.id
+		JOIN roles r ON r.id = a.role_id
+		WHERE r.full_access AND u.status <> 'disabled' AND u.id <> $1`, except).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count administrators: %w", err)
+	}
+	return count, nil
 }
 
 func (r *RoleRepository) findOne(ctx context.Context, query string, arg any) (*domain.Role, error) {

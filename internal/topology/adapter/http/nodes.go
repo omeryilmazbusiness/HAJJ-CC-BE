@@ -1,0 +1,288 @@
+package http
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/domain"
+)
+
+// --- sectors ----------------------------------------------------------------
+
+type nameRequest struct {
+	Name string `json:"name"`
+}
+
+type sectorResponse struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	// InScope is false when the caller sees the node only as the place
+	// their own part of the organization is in.
+	InScope   bool      `json:"in_scope"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func toSectorResponse(s app.Seen[*domain.Sector]) sectorResponse {
+	return sectorResponse{ID: s.Node.ID, Name: s.Node.Name, InScope: s.InScope, CreatedAt: s.Node.CreatedAt, UpdatedAt: s.Node.UpdatedAt}
+}
+
+func (h *Handler) listSectors(w http.ResponseWriter, r *http.Request) error {
+	q := httpx.ParseQuery(r)
+	in := pageRequest(q)
+	if err := q.Err(); err != nil {
+		return err
+	}
+	page, err := h.sectors.List(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	return writePage(w, page, toSectorResponse)
+}
+
+func (h *Handler) getSector(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrSectorNotFound)
+	if err != nil {
+		return err
+	}
+	sector, err := h.sectors.Get(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toSectorResponse(sector))
+}
+
+func (h *Handler) createSector(w http.ResponseWriter, r *http.Request) error {
+	var req nameRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	sector, err := h.sectors.Create(r.Context(), req.Name)
+	if err != nil {
+		return err
+	}
+	return created(w, "/api/v1/sectors/"+sector.Node.ID.String(), toSectorResponse(sector))
+}
+
+func (h *Handler) updateSector(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrSectorNotFound)
+	if err != nil {
+		return err
+	}
+	var req nameRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	sector, err := h.sectors.Rename(r.Context(), id, req.Name)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toSectorResponse(sector))
+}
+
+func (h *Handler) deleteSector(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrSectorNotFound)
+	if err != nil {
+		return err
+	}
+	if err := h.sectors.Delete(r.Context(), id); err != nil {
+		return err
+	}
+	return noContent(w)
+}
+
+// --- regions ----------------------------------------------------------------
+
+type regionRequest struct {
+	Name        string `json:"name"`
+	CountryCode string `json:"country_code"`
+}
+
+type createRegionRequest struct {
+	SectorID uuid.UUID `json:"sector_id"`
+	regionRequest
+}
+
+func (r regionRequest) attributes() domain.RegionAttributes {
+	return domain.RegionAttributes{Name: r.Name, CountryCode: r.CountryCode}
+}
+
+type regionResponse struct {
+	ID          uuid.UUID `json:"id"`
+	SectorID    uuid.UUID `json:"sector_id"`
+	Name        string    `json:"name"`
+	CountryCode string    `json:"country_code"`
+	InScope     bool      `json:"in_scope"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func toRegionResponse(s app.Seen[*domain.Region]) regionResponse {
+	n := s.Node
+	return regionResponse{
+		ID: n.ID, SectorID: n.SectorID, Name: n.Name, CountryCode: n.CountryCode, InScope: s.InScope,
+		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
+	}
+}
+
+func (h *Handler) listRegions(w http.ResponseWriter, r *http.Request) error {
+	q := httpx.ParseQuery(r)
+	in := app.ListRegions{PageRequest: pageRequest(q), SectorID: q.UUID("sector_id")}
+	if err := q.Err(); err != nil {
+		return err
+	}
+	page, err := h.regions.List(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	return writePage(w, page, toRegionResponse)
+}
+
+func (h *Handler) getRegion(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrRegionNotFound)
+	if err != nil {
+		return err
+	}
+	region, err := h.regions.Get(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toRegionResponse(region))
+}
+
+func (h *Handler) createRegion(w http.ResponseWriter, r *http.Request) error {
+	var req createRegionRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	region, err := h.regions.Create(r.Context(), req.SectorID, req.attributes())
+	if err != nil {
+		return err
+	}
+	return created(w, "/api/v1/regions/"+region.Node.ID.String(), toRegionResponse(region))
+}
+
+func (h *Handler) updateRegion(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrRegionNotFound)
+	if err != nil {
+		return err
+	}
+	var req regionRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	region, err := h.regions.Update(r.Context(), id, req.attributes())
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toRegionResponse(region))
+}
+
+func (h *Handler) deleteRegion(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrRegionNotFound)
+	if err != nil {
+		return err
+	}
+	if err := h.regions.Delete(r.Context(), id); err != nil {
+		return err
+	}
+	return noContent(w)
+}
+
+// --- camps ------------------------------------------------------------------
+
+type createCampRequest struct {
+	RegionID uuid.UUID `json:"region_id"`
+	SeasonID uuid.UUID `json:"season_id"`
+	Name     string    `json:"name"`
+}
+
+type campResponse struct {
+	ID        uuid.UUID `json:"id"`
+	SeasonID  uuid.UUID `json:"season_id"`
+	SectorID  uuid.UUID `json:"sector_id"`
+	RegionID  uuid.UUID `json:"region_id"`
+	Name      string    `json:"name"`
+	InScope   bool      `json:"in_scope"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func toCampResponse(s app.Seen[*domain.Camp]) campResponse {
+	n := s.Node
+	return campResponse{
+		ID: n.ID, SeasonID: n.SeasonID, SectorID: n.SectorID, RegionID: n.RegionID, Name: n.Name, InScope: s.InScope,
+		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
+	}
+}
+
+func (h *Handler) listCamps(w http.ResponseWriter, r *http.Request) error {
+	q := httpx.ParseQuery(r)
+	in := app.ListCamps{
+		PageRequest: pageRequest(q),
+		SeasonID:    q.UUID("season_id"), SectorID: q.UUID("sector_id"), RegionID: q.UUID("region_id"),
+	}
+	if err := q.Err(); err != nil {
+		return err
+	}
+	page, err := h.camps.List(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	return writePage(w, page, toCampResponse)
+}
+
+func (h *Handler) getCamp(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrCampNotFound)
+	if err != nil {
+		return err
+	}
+	camp, err := h.camps.Get(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toCampResponse(camp))
+}
+
+func (h *Handler) createCamp(w http.ResponseWriter, r *http.Request) error {
+	var req createCampRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	camp, err := h.camps.Create(r.Context(), app.NewCamp{RegionID: req.RegionID, SeasonID: req.SeasonID, Name: req.Name})
+	if err != nil {
+		return err
+	}
+	return created(w, "/api/v1/camps/"+camp.Node.ID.String(), toCampResponse(camp))
+}
+
+func (h *Handler) updateCamp(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrCampNotFound)
+	if err != nil {
+		return err
+	}
+	var req nameRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	camp, err := h.camps.Rename(r.Context(), id, req.Name)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toCampResponse(camp))
+}
+
+func (h *Handler) deleteCamp(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrCampNotFound)
+	if err != nil {
+		return err
+	}
+	if err := h.camps.Delete(r.Context(), id); err != nil {
+		return err
+	}
+	return noContent(w)
+}

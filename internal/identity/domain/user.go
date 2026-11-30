@@ -72,6 +72,45 @@ func NewUser(p NewUserParams) (*User, error) {
 	if p.ID == uuid.Nil || p.TenantID == uuid.Nil || p.PasswordHash == "" {
 		return nil, errors.New("identity: user id, tenant id and password hash are required")
 	}
+	now := storable(p.Now)
+	user := &User{
+		id:                 p.ID,
+		tenantID:           p.TenantID,
+		status:             UserInvited,
+		passwordHash:       p.PasswordHash,
+		mustChangePassword: true,
+		scopeVersion:       1,
+		createdAt:          now,
+		updatedAt:          now,
+	}
+	if fields := user.applyProfile(Profile{Email: p.Email, Phone: p.Phone, FullName: p.FullName}); len(fields) > 0 {
+		return nil, ErrUserInvalid.WithFields(fields)
+	}
+	return user, nil
+}
+
+// Profile is what identifies a person: their name and how they sign in.
+type Profile struct {
+	Email    string
+	Phone    string
+	FullName string
+}
+
+// UpdateProfile replaces the name and the identifiers. All invalid fields
+// are reported together.
+func (u *User) UpdateProfile(p Profile, now time.Time) error {
+	changed := *u
+	if fields := changed.applyProfile(p); len(fields) > 0 {
+		return ErrUserInvalid.WithFields(fields)
+	}
+	changed.updatedAt = storable(now)
+	*u = changed
+	return nil
+}
+
+// applyProfile validates p and, if it is valid, stores it. It returns the
+// invalid fields keyed by their API name.
+func (u *User) applyProfile(p Profile) map[string]string {
 	fields := map[string]string{}
 
 	var email, phone string
@@ -93,24 +132,10 @@ func NewUser(p NewUserParams) (*User, error) {
 	if n := utf8.RuneCountInString(fullName); n < minFullNameLength || n > maxFullNameLength {
 		fields["full_name"] = "must be between 2 and 120 characters"
 	}
-	if len(fields) > 0 {
-		return nil, ErrUserInvalid.WithFields(fields)
+	if len(fields) == 0 {
+		u.email, u.phone, u.fullName = email, phone, fullName
 	}
-
-	now := storable(p.Now)
-	return &User{
-		id:                 p.ID,
-		tenantID:           p.TenantID,
-		email:              email,
-		phone:              phone,
-		fullName:           fullName,
-		status:             UserInvited,
-		passwordHash:       p.PasswordHash,
-		mustChangePassword: true,
-		scopeVersion:       1,
-		createdAt:          now,
-		updatedAt:          now,
-	}, nil
+	return fields
 }
 
 func (u *User) ID() uuid.UUID            { return u.id }
@@ -167,6 +192,43 @@ func (u *User) SetPassword(hash string, now time.Time) {
 	}
 	u.passwordChangedAt = storable(now)
 	u.updatedAt = u.passwordChangedAt
+}
+
+// SetTemporaryPassword stores a password someone else chose for the user,
+// who has to replace it at the next sign-in. It also lifts a lock: whoever
+// resets a password has decided that the person may try again.
+func (u *User) SetTemporaryPassword(hash string, now time.Time) {
+	u.passwordHash = hash
+	u.mustChangePassword = true
+	u.failedLogins = 0
+	u.lockedUntil = time.Time{}
+	u.updatedAt = storable(now)
+}
+
+// Disable keeps the account and its history but ends its use. It reports
+// whether anything changed.
+func (u *User) Disable(now time.Time) bool {
+	if u.status == UserDisabled {
+		return false
+	}
+	u.status = UserDisabled
+	u.updatedAt = storable(now)
+	return true
+}
+
+// Enable puts a disabled account back where it was: active if its user
+// ever chose a password, invited otherwise. It reports whether anything
+// changed.
+func (u *User) Enable(now time.Time) bool {
+	if u.status != UserDisabled {
+		return false
+	}
+	u.status = UserInvited
+	if !u.passwordChangedAt.IsZero() {
+		u.status = UserActive
+	}
+	u.updatedAt = storable(now)
+	return true
 }
 
 // UserSnapshot is the plain-data form of a User, for persistence and DTOs.

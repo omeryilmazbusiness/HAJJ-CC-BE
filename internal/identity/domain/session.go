@@ -70,6 +70,7 @@ const (
 	RevokedPasswordChanged RevokeReason = "password_changed"
 	RevokedPasswordReset   RevokeReason = "password_reset"
 	RevokedReuseDetected   RevokeReason = "reuse_detected"
+	RevokedUserDisabled    RevokeReason = "user_disabled"
 )
 
 // ErrRefreshTokenReused means a refresh token that had already been replaced

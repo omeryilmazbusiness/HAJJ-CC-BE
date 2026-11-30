@@ -1,0 +1,157 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
+)
+
+// The nodes of the tree are plain records. What makes one valid is checked
+// where it is made and where it is changed; a node cannot move: its place in
+// the tree is fixed when it is created, because everything that belongs to
+// it stores that place.
+
+var errNodeIDs = errors.New("topology: node id and tenant id are required")
+
+// Sector is the top level of a company's organization.
+type Sector struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func NewSector(id, tenantID uuid.UUID, name string, now time.Time) (*Sector, error) {
+	if id == uuid.Nil || tenantID == uuid.Nil {
+		return nil, errNodeIDs
+	}
+	clean, problem := cleanName(name)
+	if problem != "" {
+		return nil, ErrSectorInvalid.WithFields(map[string]string{"name": problem})
+	}
+	now = storable(now)
+	return &Sector{ID: id, TenantID: tenantID, Name: clean, CreatedAt: now, UpdatedAt: now}, nil
+}
+
+func (s *Sector) Rename(name string, now time.Time) error {
+	clean, problem := cleanName(name)
+	if problem != "" {
+		return ErrSectorInvalid.WithFields(map[string]string{"name": problem})
+	}
+	s.Name, s.UpdatedAt = clean, storable(now)
+	return nil
+}
+
+func (s *Sector) Path() scope.Path { return scope.Path{SectorID: s.ID} }
+
+// RegionAttributes are the editable properties of a region.
+type RegionAttributes struct {
+	Name string
+	// CountryCode is the ISO 3166-1 alpha-2 code of the country whose
+	// pilgrims the region serves.
+	CountryCode string
+}
+
+// Region groups the camps of one country's pilgrims within a sector.
+type Region struct {
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	SectorID    uuid.UUID
+	Name        string
+	CountryCode string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+func NewRegion(id uuid.UUID, sector *Sector, attrs RegionAttributes, now time.Time) (*Region, error) {
+	if id == uuid.Nil || sector == nil {
+		return nil, errNodeIDs
+	}
+	region := &Region{ID: id, TenantID: sector.TenantID, SectorID: sector.ID, CreatedAt: storable(now)}
+	if err := region.Update(attrs, now); err != nil {
+		return nil, err
+	}
+	return region, nil
+}
+
+func (r *Region) Update(attrs RegionAttributes, now time.Time) error {
+	fields := map[string]string{}
+	name, problem := cleanName(attrs.Name)
+	if problem != "" {
+		fields["name"] = problem
+	}
+	country := strings.ToUpper(strings.TrimSpace(attrs.CountryCode))
+	if !isCountryCode(country) {
+		fields["country_code"] = "must be a two-letter ISO 3166-1 country code such as TR"
+	}
+	if len(fields) > 0 {
+		return ErrRegionInvalid.WithFields(fields)
+	}
+	r.Name, r.CountryCode, r.UpdatedAt = name, country, storable(now)
+	return nil
+}
+
+func (r *Region) Path() scope.Path { return scope.Path{SectorID: r.SectorID, RegionID: r.ID} }
+
+// isCountryCode checks the form only. Which codes are assigned changes over
+// time, and a company knows the countries it serves better than a table
+// compiled into the binary would.
+func isCountryCode(code string) bool {
+	if len(code) != 2 {
+		return false
+	}
+	for _, c := range []byte(code) {
+		if c < 'A' || c > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// Camp is a site allocated to the company for one season.
+type Camp struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	SeasonID  uuid.UUID
+	SectorID  uuid.UUID
+	RegionID  uuid.UUID
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func NewCamp(id uuid.UUID, region *Region, season *Season, name string, now time.Time) (*Camp, error) {
+	if id == uuid.Nil || region == nil || season == nil {
+		return nil, errNodeIDs
+	}
+	if err := season.EnsureOpen(); err != nil {
+		return nil, err
+	}
+	clean, problem := cleanName(name)
+	if problem != "" {
+		return nil, ErrCampInvalid.WithFields(map[string]string{"name": problem})
+	}
+	now = storable(now)
+	return &Camp{
+		ID: id, TenantID: region.TenantID, SeasonID: season.ID(), SectorID: region.SectorID, RegionID: region.ID,
+		Name: clean, CreatedAt: now, UpdatedAt: now,
+	}, nil
+}
+
+func (c *Camp) Rename(name string, now time.Time) error {
+	clean, problem := cleanName(name)
+	if problem != "" {
+		return ErrCampInvalid.WithFields(map[string]string{"name": problem})
+	}
+	c.Name, c.UpdatedAt = clean, storable(now)
+	return nil
+}
+
+func (c *Camp) Path() scope.Path {
+	return scope.Path{SectorID: c.SectorID, RegionID: c.RegionID, CampID: c.ID}
+}

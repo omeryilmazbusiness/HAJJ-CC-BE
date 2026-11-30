@@ -175,14 +175,19 @@ func (uc *AddAdministrator) seedDefaultRoles(ctx context.Context, tenantID uuid.
 
 // underAdmin moves validation messages under the "admin" object of the
 // request, where the control-plane client sent the fields.
-func underAdmin(err error) error {
+func underAdmin(err error) error { return under("admin", err) }
+
+// under prefixes the field names of an error that carries per-field
+// messages, so that a client can tell which part of the request a message
+// is about. Other errors pass through.
+func under(prefix string, err error) error {
 	e, ok := apperr.As(err)
 	if !ok || len(e.Fields) == 0 {
 		return err
 	}
 	fields := make(map[string]string, len(e.Fields))
 	for name, message := range e.Fields {
-		fields["admin."+name] = message
+		fields[prefix+"."+name] = message
 	}
 	return e.WithFields(fields)
 }

@@ -7,6 +7,7 @@ package pgtest
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
@@ -135,7 +137,10 @@ func removeTenant(ctx context.Context, owner *pgx.Conn, tenantID uuid.UUID) erro
 					_, err := sp.Exec(ctx, "DELETE FROM "+pgx.Identifier{table}.Sanitize()+" WHERE tenant_id = $1", tenantID)
 					return err
 				})
-				if err != nil {
+				// Other packages' tests create and drop tables of their
+				// own while this runs; one that is gone has nothing left
+				// to delete.
+				if err != nil && !isUndefinedTable(err) {
 					blocked, lastErr = append(blocked, table), err
 				}
 			}
@@ -174,4 +179,9 @@ func migrate(t *testing.T) {
 	if migrateErr != nil {
 		t.Fatalf("migrate test database: %v", migrateErr)
 	}
+}
+
+func isUndefinedTable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42P01"
 }
