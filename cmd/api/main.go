@@ -39,6 +39,10 @@ import (
 	topologypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/postgres"
 	topologyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
 	mediahttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/http"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/placedir"
+	mediapg "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/qrpng"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
 	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
 	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
@@ -208,8 +212,8 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
-	// --- media / object storage (Railway Buckets) ---
-	var store objectstore.Store
+	// --- media / object storage (Railway Buckets) + QR ---
+	var mediaStore mediaapp.Store
 	if cfg.ObjectStore.Enabled() {
 		s3, err := objectstore.NewS3(objectstore.Config{
 			Endpoint:        cfg.ObjectStore.Endpoint,
@@ -222,7 +226,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		if err != nil {
 			return nil, fmt.Errorf("object store: %w", err)
 		}
-		store = s3
+		mediaStore = storebridge.Bridge{Inner: s3}
 		log.Info("object store enabled",
 			slog.String("bucket", cfg.ObjectStore.Bucket),
 			slog.String("endpoint", cfg.ObjectStore.Endpoint),
@@ -230,8 +234,16 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	} else {
 		log.Warn("object store is not configured: media uploads return media_store_disabled")
 	}
-	mediaUploads := mediaapp.NewUploads(store, cfg.ObjectStore.UploadTTL, cfg.ObjectStore.DownloadTTL, time.Now)
+	mediaUploads := mediaapp.NewUploads(mediaStore, cfg.ObjectStore.UploadTTL, cfg.ObjectStore.DownloadTTL, time.Now)
 	mediahttp.NewHandler(rsp, mediaUploads).Register(mux, guards.Tenant, guards.Authenticated)
+
+	qrLabels := mediapg.NewLabelRepository(db)
+	qrAssets := mediapg.NewAssetRepository(db)
+	qrPlaces := placedir.New(tents, camps, regions, sectors)
+	qrSvc := mediaapp.NewQRService(db, qrLabels, qrAssets, qrPlaces, mediaStore, qrpng.Renderer{}, cfg.QRPublicBaseURL, cfg.ObjectStore.DownloadTTL, time.Now)
+	qrHTTP := mediahttp.NewQRHandler(rsp, qrSvc)
+	qrHTTP.Register(mux, guards.Tenant, guards.Authenticated)
+	qrHTTP.RegisterResolve(mux) // public scan: token is the capability
 
 	// --- work management (M4 engine + M5 programs + multi-site units) ---
 	slaProfiles := workpg.NewSLARepository(db)
@@ -242,7 +254,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	outbox := workpg.NewOutboxRepository(db)
 	places := tentPlaceEnumerator{tents: tents}
 	tasksUC := workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now)
-	if store != nil {
+	if mediaStore != nil {
 		tasksUC.WithObjectStore(mediaUploads, mediadomain.CheckEvidenceKey)
 	}
 	workhttp.NewHandler(rsp,

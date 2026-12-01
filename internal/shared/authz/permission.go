@@ -30,6 +30,7 @@ const (
 	SeasonManage         Permission = "season.manage"
 	SLAManage            Permission = "sla.manage"
 	MediaUpload          Permission = "media.upload"
+	QRManage             Permission = "qr.manage"
 )
 
 // PermissionInfo describes a catalog entry to role administrators.
@@ -56,6 +57,7 @@ var catalog = []PermissionInfo{
 	{SeasonManage, "Open, change and close seasons."},
 	{SLAManage, "Manage SLA profiles for the company."},
 	{MediaUpload, "Request presigned uploads for photos, documents and labels."},
+	{QRManage, "Issue and revoke location-aware QR labels and site assets."},
 }
 
 // Catalog returns every permission the product knows, in a stable order.

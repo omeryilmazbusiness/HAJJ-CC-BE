@@ -52,6 +52,10 @@ type Config struct {
 	// without it so evidence never lands as client-invented keys only.
 	ObjectStore ObjectStore
 
+	// QRPublicBaseURL is encoded into QR images as {base}/q/{token}.
+	// Empty encodes the bare token (API-only scanners).
+	QRPublicBaseURL string
+
 	// CORSAllowedOrigins lists the browser origins that may call the API,
 	// exactly or as "https://*.example.com". Empty allows none.
 	CORSAllowedOrigins []string
@@ -117,6 +121,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL:      getenv("DATABASE_URL"),
 		PlatformAPIKey:   getenv("PLATFORM_API_KEY"),
 		TenantBaseDomain: strings.ToLower(strings.Trim(strings.TrimSpace(getenv("TENANT_BASE_DOMAIN")), ".")),
+		QRPublicBaseURL:  strings.TrimRight(strings.TrimSpace(getenv("QR_PUBLIC_BASE_URL")), "/"),
 		Auth: Auth{
 			SigningKey:            getenv("AUTH_SIGNING_KEY"),
 			PreviousSigningKey:    getenv("AUTH_SIGNING_KEY_PREVIOUS"),

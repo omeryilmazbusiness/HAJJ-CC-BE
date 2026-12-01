@@ -13,7 +13,7 @@ tenants/{tenant_uuid}/
   work/evidence/{task_id}/{unit_id}/{evidence_id}.{ext}   # RTT photos / field docs
   media/photos/{yyyy}/{mm}/{object_id}.{ext}              # general photos
   media/documents/{yyyy}/{mm}/{object_id}.{ext}           # PDFs, scans, plans
-  qr/labels/{label_id}.png                                # QR labels (M6+)
+    qr/labels/{label_id}.png                                # QR label PNGs
   exports/{yyyy}/{mm}/{job_id}/{filename}                 # generated reports
 
 tenants/_layout/.../.keep   # empty markers so the file browser shows the tree

@@ -154,8 +154,8 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M3 Organization Topology | tamamlandı |
 | M4 Work Management | ilk dilim tamamlandı (görev, atama, SLA, outbox, worker) |
 | M5 Operational Programs | ilk dilim tamamlandı (3 program, batch, RTT, kanıt, STE) |
-| M6 Media (bucket + presign) | ilk dilim: Railway bucket, key layout, `/media/uploads|downloads` |
-| M6 QR / M7 – M13 | sırada |
+| M6 Media & QR | tamamlandı: bucket/presign + place/asset QR + resolve (`docs/m6-qr.md`) |
+| M7 – M13 | sırada |
 
 ### M5 — Operational Programs kararları
 

@@ -1,0 +1,414 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
+)
+
+// Transactor runs tenant-scoped work.
+type Transactor interface {
+	WithinTenantTx(ctx context.Context, tenantID uuid.UUID, fn func(ctx context.Context) error) error
+}
+
+// LabelStore persists QR labels.
+type LabelStore interface {
+	Insert(ctx context.Context, l *domain.QRLabel) error
+	Update(ctx context.Context, l *domain.QRLabel) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.QRLabel, error)
+	FindActive(ctx context.Context, purpose string, subjectID uuid.UUID) (*domain.QRLabel, error)
+	ListByTent(ctx context.Context, tentID uuid.UUID) ([]*domain.QRLabel, error)
+	PeekByToken(ctx context.Context, token string) (*domain.QRLabel, error)
+}
+
+// AssetStore persists site assets.
+type AssetStore interface {
+	Insert(ctx context.Context, a *domain.SiteAsset) error
+	Update(ctx context.Context, a *domain.SiteAsset) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.SiteAsset, error)
+	ListByTent(ctx context.Context, tentID uuid.UUID) ([]*domain.SiteAsset, error)
+}
+
+// PlaceDirectory loads coded place snapshots for QR issuance (ported from topology).
+type PlaceDirectory interface {
+	TentPlace(ctx context.Context, tentID uuid.UUID) (domain.PlaceRef, scope.Path, error)
+	CampPlace(ctx context.Context, campID uuid.UUID) (domain.PlaceRef, scope.Path, error)
+	RegionPlace(ctx context.Context, regionID uuid.UUID) (domain.PlaceRef, scope.Path, error)
+	SectorPlace(ctx context.Context, sectorID uuid.UUID) (domain.PlaceRef, scope.Path, error)
+}
+
+// QRRenderer turns a payload string into a PNG label image.
+type QRRenderer interface {
+	PNG(payload string) ([]byte, error)
+}
+
+// QRService issues, revokes and resolves location-aware QR labels.
+type QRService struct {
+	tx          Transactor
+	labels      LabelStore
+	assets      AssetStore
+	places      PlaceDirectory
+	store       Store
+	render      QRRenderer
+	publicBase  string
+	downloadTTL time.Duration
+	now         func() time.Time
+	newID       func() (uuid.UUID, error)
+}
+
+// NewQRService wires QR use cases.
+func NewQRService(
+	tx Transactor, labels LabelStore, assets AssetStore, places PlaceDirectory,
+	store Store, render QRRenderer, publicBase string, downloadTTL time.Duration,
+	now func() time.Time,
+) *QRService {
+	if now == nil {
+		now = time.Now
+	}
+	if downloadTTL <= 0 {
+		downloadTTL = 15 * time.Minute
+	}
+	return &QRService{
+		tx: tx, labels: labels, assets: assets, places: places, store: store, render: render,
+		publicBase: publicBase, downloadTTL: downloadTTL, now: now, newID: uuid.NewV7,
+	}
+}
+
+// EnsureTentLabels creates tent_entry (+ tent_sofa when applicable) if missing.
+func (s *QRService) EnsureTentLabels(ctx context.Context, tentID uuid.UUID) ([]*domain.QRLabel, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*domain.QRLabel
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		place, path, err := s.places.TentPlace(ctx, tentID)
+		if err != nil {
+			return err
+		}
+		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
+			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
+		}
+		for _, purpose := range domain.DefaultTentPurposes(place.Audience, place.Category) {
+			label, err := s.ensureOne(ctx, actor, purpose, place, uuid.Nil)
+			if err != nil {
+				return err
+			}
+			out = append(out, label)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// EnsureCampLabel creates camp_ops if missing.
+func (s *QRService) EnsureCampLabel(ctx context.Context, campID uuid.UUID) (*domain.QRLabel, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out *domain.QRLabel
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		place, path, err := s.places.CampPlace(ctx, campID)
+		if err != nil {
+			return err
+		}
+		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
+			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
+		}
+		out, err = s.ensureOne(ctx, actor, domain.PurposeCampOps, place, uuid.Nil)
+		return err
+	})
+	return out, err
+}
+
+// IssuePlaceLabel issues region_ops or sector_ops on demand (never auto).
+func (s *QRService) IssuePlaceLabel(ctx context.Context, purpose string, subjectID uuid.UUID) (*domain.QRLabel, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out *domain.QRLabel
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		var place domain.PlaceRef
+		var path scope.Path
+		switch purpose {
+		case domain.PurposeRegionOps:
+			place, path, err = s.places.RegionPlace(ctx, subjectID)
+		case domain.PurposeSectorOps:
+			place, path, err = s.places.SectorPlace(ctx, subjectID)
+		case domain.PurposeCampOps:
+			place, path, err = s.places.CampPlace(ctx, subjectID)
+		default:
+			return domain.ErrQRInvalid.WithFields(map[string]string{"purpose": "use ensure endpoints for tent/asset"})
+		}
+		if err != nil {
+			return err
+		}
+		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
+			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
+		}
+		out, err = s.ensureOne(ctx, actor, purpose, place, uuid.Nil)
+		return err
+	})
+	return out, err
+}
+
+// CreateAsset registers equipment under a tent and issues its QR.
+func (s *QRService) CreateAsset(ctx context.Context, tentID uuid.UUID, kind, localCode, name, notes string) (*domain.SiteAsset, *domain.QRLabel, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	assetID, err := s.newID()
+	if err != nil {
+		return nil, nil, err
+	}
+	var asset *domain.SiteAsset
+	var label *domain.QRLabel
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		place, path, err := s.places.TentPlace(ctx, tentID)
+		if err != nil {
+			return err
+		}
+		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
+			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
+		}
+		asset, err = domain.NewSiteAsset(assetID, actor.TenantID, place, kind, localCode, name, notes, s.now())
+		if err != nil {
+			return err
+		}
+		if err := s.assets.Insert(ctx, asset); err != nil {
+			return err
+		}
+		label, err = s.ensureOne(ctx, actor, domain.PurposeAsset, place, asset.ID)
+		return err
+	})
+	return asset, label, err
+}
+
+// ListAssets returns equipment in a tent the caller can see.
+func (s *QRService) ListAssets(ctx context.Context, tentID uuid.UUID) ([]*domain.SiteAsset, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []*domain.SiteAsset
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		place, path, err := s.places.TentPlace(ctx, tentID)
+		if err != nil {
+			return err
+		}
+		_ = place
+		if !actor.CanIn(authz.TopologyManage, path) && !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TaskReadSubtree, path) {
+			return scope.ErrOutOfScope
+		}
+		rows, err = s.assets.ListByTent(ctx, tentID)
+		return err
+	})
+	return rows, err
+}
+
+// ListTentLabels returns QR labels for a tent (entry/sofa/assets).
+func (s *QRService) ListTentLabels(ctx context.Context, tentID uuid.UUID) ([]*domain.QRLabel, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []*domain.QRLabel
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		_, path, err := s.places.TentPlace(ctx, tentID)
+		if err != nil {
+			return err
+		}
+		if !actor.CanIn(authz.TopologyManage, path) && !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TaskReadSubtree, path) {
+			return scope.ErrOutOfScope
+		}
+		rows, err = s.labels.ListByTent(ctx, tentID)
+		return err
+	})
+	return rows, err
+}
+
+// GetLabel returns one label in the caller's tenant.
+func (s *QRService) GetLabel(ctx context.Context, id uuid.UUID) (*domain.QRLabel, string, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	var label *domain.QRLabel
+	var download string
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		l, err := s.labels.FindByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		label = l
+		if s.store != nil && l.ObjectKey != "" {
+			get, err := s.store.PresignGetURL(ctx, l.ObjectKey, s.downloadTTL)
+			if err != nil {
+				return err
+			}
+			download = get.URL
+		}
+		return nil
+	})
+	return label, download, err
+}
+
+// RevokeLabel marks a label revoked (sticker remains but resolve reports revoked).
+func (s *QRService) RevokeLabel(ctx context.Context, id uuid.UUID) (*domain.QRLabel, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out *domain.QRLabel
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		l, err := s.labels.FindByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !l.Active() {
+			out = l
+			return nil
+		}
+		now := s.now().UTC()
+		l.RevokedAt = &now
+		if err := s.labels.Update(ctx, l); err != nil {
+			return err
+		}
+		out = l
+		return nil
+	})
+	return out, err
+}
+
+// ResolvedQR is the public scan response.
+type ResolvedQR struct {
+	Label     *domain.QRLabel
+	Asset     *domain.SiteAsset
+	Revoked   bool
+	Breadcrumb []string
+}
+
+// Resolve looks up a scan token without requiring X-Tenant.
+func (s *QRService) Resolve(ctx context.Context, token string) (*ResolvedQR, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil, domain.ErrQRNotFound
+	}
+	label, err := s.labels.PeekByToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	out := &ResolvedQR{Label: label, Revoked: !label.Active(), Breadcrumb: breadcrumb(label)}
+	if label.Active() && label.AssetID != uuid.Nil {
+		_ = s.tx.WithinTenantTx(ctx, label.TenantID, func(ctx context.Context) error {
+			a, err := s.assets.FindByID(ctx, label.AssetID)
+			if err != nil {
+				return nil
+			}
+			out.Asset = a
+			return nil
+		})
+	}
+	return out, nil
+}
+
+func (s *QRService) ensureOne(ctx context.Context, actor authz.Principal, purpose string, place domain.PlaceRef, assetID uuid.UUID) (*domain.QRLabel, error) {
+	subjectID := domain.SubjectIDForPurpose(purpose, place, assetID)
+	if subjectID == uuid.Nil {
+		return nil, domain.ErrQRInvalid
+	}
+	if existing, err := s.labels.FindActive(ctx, purpose, subjectID); err == nil {
+		return existing, nil
+	} else if apperr.KindOf(err) != apperr.KindNotFound {
+		return nil, err
+	}
+
+	assetPlace := ""
+	if purpose == domain.PurposeAsset {
+		asset, err := s.assets.FindByID(ctx, assetID)
+		if err != nil {
+			return nil, err
+		}
+		assetPlace = asset.PlaceCode
+		place.TentID = asset.TentID
+		place.CampID = asset.CampID
+		place.RegionID = asset.RegionID
+		place.SectorID = asset.SectorID
+	}
+
+	id, err := s.newID()
+	if err != nil {
+		return nil, err
+	}
+	token, err := domain.NewScanToken()
+	if err != nil {
+		return nil, err
+	}
+	placeCode := domain.PlaceCodeForPurpose(purpose, place, assetPlace)
+	labelText := domain.LabelTextFor(purpose, placeCode, place.Name)
+	if purpose == domain.PurposeAsset {
+		if asset, err := s.assets.FindByID(ctx, assetID); err == nil {
+			labelText = domain.LabelTextFor(purpose, placeCode, asset.Name)
+		}
+	}
+	label, err := domain.BuildQRLabel(id, actor.TenantID, subjectID, actor.UserID, purpose, place, assetID, token, placeCode, labelText, s.now())
+	if err != nil {
+		return nil, err
+	}
+	label.PayloadURL = domain.PayloadURL(s.publicBase, token)
+	label.ObjectKey = domain.QRLabelKey(actor.TenantID, id)
+
+	if s.render == nil {
+		return nil, fmt.Errorf("qr renderer is not configured")
+	}
+	png, err := s.render.PNG(label.PayloadURL)
+	if err != nil {
+		return nil, fmt.Errorf("render qr: %w", err)
+	}
+	if s.store != nil {
+		if err := s.store.Put(ctx, PutRequest{
+			Key: label.ObjectKey, ContentType: "image/png",
+			Body: bytes.NewReader(png), Size: int64(len(png)),
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.labels.Insert(ctx, label); err != nil {
+		return nil, err
+	}
+	return label, nil
+}
+
+func breadcrumb(l *domain.QRLabel) []string {
+	parts := strings.Split(l.PlaceCode, "/")
+	head := strings.Split(parts[0], "-")
+	out := make([]string, 0, len(head)+1)
+	out = append(out, head...)
+	if len(parts) > 1 {
+		out = append(out, parts[1])
+	}
+	return out
+}
+
+func requireQRManager(ctx context.Context) (authz.Principal, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return authz.Principal{}, err
+	}
+	if actor.Can(authz.QRManage) || actor.Can(authz.TopologyManage) {
+		return actor, nil
+	}
+	return authz.Principal{}, apperr.Forbidden("forbidden", "Missing permission qr.manage.")
+}

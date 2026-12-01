@@ -101,6 +101,12 @@ tags:
       for a time-limited GET URL. Key layout:
       `tenants/{tenant_id}/work/evidence/...`, `media/photos/...`,
       `media/documents/...`, `qr/labels/...`, `exports/...`.
+  - name: QR
+    description: |
+      Location-aware QR labels (`qr.manage` or `topology.manage`).
+      Tent ensure → entry (+ sofa for private pilgrim tents). Camp ensure →
+      camp ops. Region/sector labels only on demand. Site assets (e.g. AC-01)
+      live under a tent and get `ARF-IRQ-C01-T010/AC-01` codes.       Public scan: `GET /q/{token}` (no tenant header). See `docs/m6-qr.md`.
   - name: Operations
     description: Health probes and this document.
 
@@ -2270,6 +2276,320 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tents/{id}/qr/ensure:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [QR]
+      operationId: ensureTentQRLabels
+      summary: Ensure tent entry (and sofa) QR labels
+      description: |
+        Idempotent. Creates `tent_entry` for every tent; also `tent_sofa` for
+        private pilgrim accommodation. Requires `qr.manage` or `topology.manage`.
+      responses:
+        "200":
+          description: Active labels for the tent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/QRLabel" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`tent_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/camps/{id}/qr/ensure:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [QR]
+      operationId: ensureCampQRLabel
+      summary: Ensure camp ops QR label
+      description: Idempotent `camp_ops` label. Not auto-created with the camp.
+      responses:
+        "200":
+          description: Camp label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QRLabel" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`camp_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qr/labels:
+    post:
+      tags: [QR]
+      operationId: issuePlaceQRLabel
+      summary: Issue region/sector/camp QR on demand
+      description: |
+        `purpose` must be `region_ops`, `sector_ops`, or `camp_ops`. Region and
+        sector are never auto-issued. Errors: `qr_label_invalid`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose, subject_id]
+              properties:
+                purpose: { type: string, enum: [camp_ops, region_ops, sector_ops] }
+                subject_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Issued (or existing active) label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QRLabel" }
+        "400":
+          description: "`qr_label_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qr/labels/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [QR]
+      operationId: getQRLabel
+      summary: Get a QR label (includes optional PNG download URL)
+      responses:
+        "200":
+          description: Label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QRLabel" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qr/labels/{id}/revoke:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [QR]
+      operationId: revokeQRLabel
+      summary: Revoke a QR label
+      description: Idempotent. Scan later returns `revoked=true` (`qr_label_revoked` is reserved for conflict paths).
+      responses:
+        "200":
+          description: Revoked label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QRLabel" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`qr_label_not_found` or unknown tenant."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tents/{id}/assets:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [QR]
+      operationId: listTentSiteAssets
+      summary: List site assets in a tent
+      responses:
+        "200":
+          description: Assets.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SiteAsset" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [QR]
+      operationId: createTentSiteAsset
+      summary: Create a site asset and issue its QR
+      description: |
+        Example: HVAC unit `AC-01` under tent `ARF-IRQ-C01-T010` → place code
+        `ARF-IRQ-C01-T010/AC-01`. Errors: `site_asset_invalid`, `site_asset_exists`,
+        `site_asset_not_found`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, local_code, name]
+              properties:
+                kind:
+                  type: string
+                  enum: [ac_unit, electrical_panel, fire_extinguisher, water_point, restroom_fixture, furniture_unit, other]
+                local_code: { type: string, example: AC-01 }
+                name: { type: string }
+                notes: { type: string }
+      responses:
+        "201":
+          description: Asset and QR label.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [asset, label]
+                properties:
+                  asset: { $ref: "#/components/schemas/SiteAsset" }
+                  label: { $ref: "#/components/schemas/QRLabel" }
+        "400":
+          description: "`site_asset_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`tent_not_found` / `site_asset_not_found` or unknown tenant."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`site_asset_exists`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tents/{id}/qr:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [QR]
+      operationId: listTentQRLabels
+      summary: List QR labels for a tent (entry/sofa/assets)
+      responses:
+        "200":
+          description: Labels.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/QRLabel" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /q/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string, minLength: 20 }
+    get:
+      tags: [QR]
+      operationId: resolveQRToken
+      summary: Resolve a scanned QR token
+      description: |
+        Public capability URL (also what QR PNGs encode when
+        `QR_PUBLIC_BASE_URL` is set). No `X-Tenant`. Revoked labels set
+        `revoked=true`. Errors: `qr_label_not_found`.
+      security: []
+      responses:
+        "200":
+          description: Resolved label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QRResolveResponse" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -4925,6 +5245,64 @@ components:
         object_key: { type: string }
         url: { type: string, format: uri }
         expires_at: { type: string, format: date-time }
+    QRLabel:
+      type: object
+      required: [id, purpose, subject_kind, subject_id, place_code, label_text, payload_url, object_key, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        purpose:
+          type: string
+          enum: [tent_entry, tent_sofa, camp_ops, region_ops, sector_ops, asset]
+        subject_kind: { type: string, enum: [sector, region, camp, tent, asset] }
+        subject_id: { type: string, format: uuid }
+        place_code: { type: string, example: ARF-IRQ-C01-T010/AC-01 }
+        label_text: { type: string }
+        payload_url: { type: string }
+        object_key: { type: string }
+        download_url: { type: string, format: uri }
+        sector_id: { type: [string, "null"], format: uuid }
+        region_id: { type: [string, "null"], format: uuid }
+        camp_id: { type: [string, "null"], format: uuid }
+        tent_id: { type: [string, "null"], format: uuid }
+        asset_id: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+    SiteAsset:
+      type: object
+      required: [id, tent_id, kind, local_code, name, place_code, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        tent_id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [ac_unit, electrical_panel, fire_extinguisher, water_point, restroom_fixture, furniture_unit, other]
+        local_code: { type: string, example: AC-01 }
+        name: { type: string }
+        place_code: { type: string, example: ARF-IRQ-C01-T010/AC-01 }
+        status: { type: string, enum: [active, retired] }
+        notes: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    QRResolveResponse:
+      type: object
+      required: [revoked, purpose, subject_kind, subject_id, place_code, label_text, breadcrumb, tenant_id]
+      properties:
+        revoked: { type: boolean }
+        purpose: { type: string }
+        subject_kind: { type: string }
+        subject_id: { type: string, format: uuid }
+        place_code: { type: string }
+        label_text: { type: string }
+        breadcrumb:
+          type: array
+          items: { type: string }
+        tenant_id: { type: string, format: uuid }
+        sector_id: { type: [string, "null"], format: uuid }
+        region_id: { type: [string, "null"], format: uuid }
+        camp_id: { type: [string, "null"], format: uuid }
+        tent_id: { type: [string, "null"], format: uuid }
+        asset_id: { type: [string, "null"], format: uuid }
+        asset: { $ref: "#/components/schemas/SiteAsset" }
     TaskEvidenceRequest:
       type: object
       required: [object_key]

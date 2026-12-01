@@ -3,19 +3,46 @@ package app
 
 import (
 	"context"
+	"io"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
 )
 
-// Store is the object-storage port.
-type Store = objectstore.Store
+// PresignPut is a time-limited upload URL.
+type PresignPut struct {
+	URL       string
+	Headers   map[string]string
+	ExpiresAt time.Time
+}
+
+// PresignGet is a time-limited download URL.
+type PresignGet struct {
+	URL       string
+	ExpiresAt time.Time
+}
+
+// PutRequest is a server-side object write.
+type PutRequest struct {
+	Key         string
+	ContentType string
+	Body        io.Reader
+	Size        int64
+}
+
+// Store is the object-storage port for media use cases.
+type Store interface {
+	PresignPutURL(ctx context.Context, key, contentType string, ttl time.Duration) (PresignPut, error)
+	PresignGetURL(ctx context.Context, key string, ttl time.Duration) (PresignGet, error)
+	Head(ctx context.Context, key string) (exists bool, contentType string, size int64, err error)
+	Put(ctx context.Context, req PutRequest) error
+	Delete(ctx context.Context, key string) error
+}
 
 // Uploads issues presigned URLs and validates object keys.
 type Uploads struct {
