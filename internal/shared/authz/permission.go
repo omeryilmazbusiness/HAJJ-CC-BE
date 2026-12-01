@@ -21,6 +21,8 @@ const (
 	ProgramImport        Permission = "program.import"
 	AnnouncementPublish  Permission = "announcement.publish"
 	QMSIssueCreate       Permission = "qms.issue.create"
+	QMSIssueReadSubtree  Permission = "qms.issue.read.subtree"
+	QMSIssueManage       Permission = "qms.issue.manage"
 	ChecklistSubmit      Permission = "checklist.submit"
 	UserProvisionChild   Permission = "user.provision.child"
 	RoleManage           Permission = "role.manage"
@@ -47,7 +49,9 @@ var catalog = []PermissionInfo{
 	{TaskVerify, "Verify a ready-to-test task in the field and mark it done."},
 	{ProgramImport, "Import Cahiziye plans and spawn Imtithal checklists."},
 	{AnnouncementPublish, "Publish announcements to the own scope."},
-	{QMSIssueCreate, "Report quality issues."},
+	{QMSIssueCreate, "Open a QMS issue with photo evidence."},
+	{QMSIssueReadSubtree, "Read QMS issues in the own subtree."},
+	{QMSIssueManage, "Acknowledge, progress, resolve, reject or close QMS issues."},
 	{ChecklistSubmit, "Submit checklist results."},
 	{UserProvisionChild, "Create users below the own level, within the own scope."},
 	{RoleManage, "Manage roles and their permissions."},

@@ -122,7 +122,7 @@ ve özellik yetkilendirmesi
 | M4 | Work Management | görev, atama, SLA profilleri, eskalasyon worker'ı, outbox | M3 |
 | M5 | Operational Programs | Cahiziye / İmtihal / Quality&Quantity; batch import; RTT+kanıt; STE verify | M4 |
 | M6 | Media & QR | Railway private bucket + presigned yükleme; QR etiketleri sırada | M3, M5 |
-| M7 | QMS & Issues | denetim, issue durum makinesi, yüklenici çekirdeği, issue → görev | M4, M6 |
+| M7 | QMS & Issues | ortak issue: foto ile aç, manager+supervisor inbox; issue→görev / yüklenici dilimleri sonra | M4, M6 |
 | M8 | AI Classification | `ai_jobs` worker'ı, kategori/önem, düşük güvende insan onayı | M7 |
 | M9 | Contractor Profiles | profil, sözleşme, belge, portföy, KPI, portal | M7 |
 | M10 | Announcements | hedefleme, okundu bilgisi | M3 |
@@ -155,7 +155,8 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M4 Work Management | ilk dilim tamamlandı (görev, atama, SLA, outbox, worker) |
 | M5 Operational Programs | ilk dilim tamamlandı (3 program, batch, RTT, kanıt, STE) |
 | M6 Media & QR | tamamlandı: bucket/presign + place/asset QR + resolve (`docs/m6-qr.md`) |
-| M7 – M13 | sırada |
+| M7 QMS Issues | tamamlandı: ortak issue modülü, foto + routing (`docs/m7-qms.md`) |
+| M8 – M13 | sırada |
 
 ### M5 — Operational Programs kararları
 

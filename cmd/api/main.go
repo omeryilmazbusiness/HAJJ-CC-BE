@@ -46,6 +46,10 @@ import (
 	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
 	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
+	qmshttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/http"
+	qmsplaces "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/places"
+	qmspg "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/postgres"
+	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	workhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/http"
 	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
 	workapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/app"
@@ -262,6 +266,15 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		tasksUC,
 		workapp.NewPrograms(db, workBatches, workTasks, workUnits, slaProfiles, outbox, locator, places, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
+
+	// --- QMS issues (shared: report = issue) ---
+	qmsIssues := qmsapp.NewIssues(
+		db, qmspg.NewIssueRepository(db),
+		qmsplaces.New(locator, tents, camps, regions, sectors),
+		qmspg.NewStaffRouter(db),
+		mediaUploads, qmspg.NewOutbox(db), auditLog, time.Now,
+	)
+	qmshttp.NewHandler(rsp, qmsIssues).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- identity: user management, which needs to know the tree ---
 	resets := identitypg.NewResetRepository(db)

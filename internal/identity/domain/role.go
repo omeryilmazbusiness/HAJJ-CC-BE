@@ -315,7 +315,7 @@ func DefaultRoles() []RoleTemplate {
 	// Field leads execute and submit; only GPM opens/assigns tasks.
 	ops := []authz.Permission{
 		authz.TaskReadSubtree, authz.TaskSubmitTest, authz.MediaUpload,
-		authz.QMSIssueCreate, authz.ChecklistSubmit, authz.UserProvisionChild,
+		authz.QMSIssueCreate, authz.QMSIssueReadSubtree, authz.ChecklistSubmit, authz.UserProvisionChild,
 	}
 	return []RoleTemplate{
 		{Name: "Company Admin", Description: "Administers the company's account: users, roles and settings.",
@@ -324,25 +324,25 @@ func DefaultRoles() []RoleTemplate {
 			Level: 10, ScopeType: ScopeCompany,
 			Permissions: append(slices.Clone(ops), authz.TaskCreate, authz.TaskAssign,
 				authz.AnnouncementPublish, authz.RoleManage, authz.TopologyManage, authz.SeasonManage,
-				authz.SLAManage, authz.ProgramImport, authz.TaskVerify, authz.QRManage)},
+				authz.SLAManage, authz.ProgramImport, authz.TaskVerify, authz.QRManage, authz.QMSIssueManage)},
 		{Name: "Sector GM", Description: "General manager of one sector.",
 			Level: 20, ScopeType: ScopeSector,
-			Permissions: append(slices.Clone(ops), authz.AnnouncementPublish, authz.TaskVerify, authz.QRManage)},
+			Permissions: append(slices.Clone(ops), authz.AnnouncementPublish, authz.TaskVerify, authz.QRManage, authz.QMSIssueManage)},
 		{Name: "Region Supervisor", Description: "Supervises the camps of one region.",
-			Level: 30, ScopeType: ScopeRegion, Permissions: append(slices.Clone(ops), authz.TaskVerify, authz.QRManage)},
+			Level: 30, ScopeType: ScopeRegion, Permissions: append(slices.Clone(ops), authz.TaskVerify, authz.QRManage, authz.QMSIssueManage)},
 		{Name: "Field Test Engineer", Description: "Verifies ready-to-test field work in the field.",
 			Level: 35, ScopeType: ScopeRegion,
 			Permissions: []authz.Permission{authz.TaskReadSubtree, authz.TaskVerify, authz.ChecklistSubmit}},
 		{Name: "Camp Manager", Description: "Manages one camp, its tents and its amirs.",
-			Level: 40, ScopeType: ScopeCamp, Permissions: append(slices.Clone(ops), authz.QRManage)},
+			Level: 40, ScopeType: ScopeCamp, Permissions: append(slices.Clone(ops), authz.QRManage, authz.QMSIssueManage)},
 		{Name: "QMS Inspector", Description: "Inspects quality and reports issues.",
 			Level: 45, ScopeType: ScopeCamp,
-			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.ChecklistSubmit}},
+			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.QMSIssueReadSubtree, authz.ChecklistSubmit, authz.MediaUpload}},
 		// Held once per tent: an amir leads the tents assigned to them and
 		// sees the camp around those tents, nothing else of it.
 		{Name: "Amir", Description: "Field lead of the tents assigned to them.",
 			Level: 50, ScopeType: ScopeTent,
-			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.ChecklistSubmit}},
+			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.ChecklistSubmit, authz.MediaUpload}},
 		{Name: "Contractor Admin", Description: "Follows the components and issues of one contractor.",
 			Level: 60, ScopeType: ScopeContractor,
 			Permissions: []authz.Permission{authz.ContractorSelfRead}},
