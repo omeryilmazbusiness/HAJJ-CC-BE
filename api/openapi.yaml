@@ -78,6 +78,11 @@ tags:
     description: |
       Delegated staffing: create people below the caller and assign roles
       inside the caller's scope. Needs `user.provision.child`.
+  - name: Work
+    description: |
+      Tasks, assignment, SLA profiles and transactional outbox events.
+      Creates need `task.create`; assignment needs `task.assign`; SLA
+      profiles need `sla.manage` company-wide. Reads need `task.read.subtree`.
   - name: Operations
     description: Health probes and this document.
 
@@ -2159,6 +2164,479 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/sla-profiles:
+    get:
+      tags: [Work]
+      operationId: listSLAProfiles
+      summary: List SLA profiles
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of SLA profiles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SLAProfilePage"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Work]
+      operationId: createSLAProfile
+      summary: Create an SLA profile
+      description: |
+        Requires `sla.manage` company-wide. Errors: `sla_profile_invalid`,
+        `sla_profile_name_taken`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SLAProfileRequest"
+      responses:
+        "201":
+          description: The profile was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SLAProfile"
+        "400":
+          description: "`sla_profile_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`sla_profile_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/sla-profiles/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Work]
+      operationId: getSLAProfile
+      summary: One SLA profile
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SLAProfile"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`sla_profile_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Work]
+      operationId: updateSLAProfile
+      summary: Update an SLA profile
+      description: "Requires `sla.manage`. Errors: `sla_profile_invalid`, `sla_profile_name_taken`, `sla_profile_not_found`, `out_of_scope`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SLAProfileRequest"
+      responses:
+        "200":
+          description: The updated profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SLAProfile"
+        "400":
+          description: "`sla_profile_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`sla_profile_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`sla_profile_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Work]
+      operationId: deleteSLAProfile
+      summary: Delete an SLA profile
+      description: "Requires `sla.manage`. Refused when tasks still use it (`sla_profile_in_use`)."
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`sla_profile_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`sla_profile_in_use`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks:
+    get:
+      tags: [Work]
+      operationId: listTasks
+      summary: List tasks in the caller's scope
+      description: Requires `task.read.subtree`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, in_progress, done, cancelled] }
+        - name: assignee_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: One page of tasks.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Work]
+      operationId: createTask
+      summary: Create a task
+      description: |
+        Requires `task.create` on the task's scope. Client may supply `id`
+        for idempotent retries (`task_exists` if reused). Errors: `task_invalid`,
+        `task_scope_invalid`, `sla_profile_not_found`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskRequest"
+      responses:
+        "201":
+          description: The task was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          description: "`task_invalid`, `task_scope_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`sla_profile_not_found`, `camp_not_found`, `tent_not_found` or similar scope miss."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_exists`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Work]
+      operationId: getTask
+      summary: One task
+      description: Requires `task.read.subtree` on the task's place.
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/assign:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: assignTask
+      summary: Assign or unassign a task
+      description: |
+        Requires `task.assign`. Pass `assignee_id` null to clear. Errors:
+        `task_not_found`, `task_closed`, `assignee_not_found`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                assignee_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: The updated task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `assignee_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/start:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: startTask
+      summary: Start a task
+      description: "Requires `task.create`. Errors: `task_not_found`, `task_transition_invalid`, `out_of_scope`."
+      responses:
+        "200":
+          description: The task is in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: completeTask
+      summary: Complete a task
+      description: "Requires `task.create`. Errors: `task_not_found`, `task_transition_invalid`, `out_of_scope`."
+      responses:
+        "200":
+          description: The task is done.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: cancelTask
+      summary: Cancel a task
+      description: "Requires `task.create`. Errors: `task_not_found`, `task_transition_invalid`, `out_of_scope`."
+      responses:
+        "200":
+          description: The task is cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/users:
     get:
       tags: [Users]
@@ -3601,3 +4079,95 @@ components:
         user:
           $ref: "#/components/schemas/StaffUser"
         temporary_password: { type: string }
+
+    EscalationStep:
+      type: object
+      required: [after_minutes, label]
+      properties:
+        after_minutes: { type: integer, minimum: 1 }
+        label: { type: string, minLength: 1, maxLength: 80 }
+    SLAProfileRequest:
+      type: object
+      required: [name, warn_after_minutes, breach_after_minutes]
+      properties:
+        id: { type: string, format: uuid, description: Optional client-supplied id. }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        warn_after_minutes: { type: integer, minimum: 1 }
+        breach_after_minutes: { type: integer, minimum: 2 }
+        escalation_ladder:
+          type: array
+          items:
+            $ref: "#/components/schemas/EscalationStep"
+    SLAProfile:
+      type: object
+      required: [id, name, warn_after_minutes, breach_after_minutes, escalation_ladder, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        warn_after_minutes: { type: integer }
+        breach_after_minutes: { type: integer }
+        escalation_ladder:
+          type: array
+          items:
+            $ref: "#/components/schemas/EscalationStep"
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SLAProfilePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SLAProfile"
+        next_cursor: { type: [string, "null"], format: uuid }
+
+    TaskRequest:
+      type: object
+      required: [title]
+      properties:
+        id: { type: string, format: uuid, description: Optional client-supplied id for idempotent create. }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 4000 }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        scope_kind: { type: string, enum: [company, sector, region, camp, tent], default: company }
+        scope_id: { type: [string, "null"], format: uuid }
+        sla_profile_id: { type: [string, "null"], format: uuid }
+        assignee_id: { type: [string, "null"], format: uuid }
+    Task:
+      type: object
+      required: [id, title, description, status, priority, scope_kind, created_by, warn_sent, breached_handled, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [open, in_progress, done, cancelled] }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        scope_kind: { type: string, enum: [company, sector, region, camp, tent] }
+        scope_id: { type: [string, "null"], format: uuid }
+        sector_id: { type: [string, "null"], format: uuid }
+        region_id: { type: [string, "null"], format: uuid }
+        camp_id: { type: [string, "null"], format: uuid }
+        tent_id: { type: [string, "null"], format: uuid }
+        assignee_id: { type: [string, "null"], format: uuid }
+        created_by: { type: string, format: uuid }
+        sla_profile_id: { type: [string, "null"], format: uuid }
+        due_at: { type: [string, "null"], format: date-time }
+        warn_at: { type: [string, "null"], format: date-time }
+        breach_at: { type: [string, "null"], format: date-time }
+        warn_sent: { type: boolean }
+        breached_handled: { type: boolean }
+        last_escalation_at: { type: [string, "null"], format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TaskPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+        next_cursor: { type: [string, "null"], format: uuid }

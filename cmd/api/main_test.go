@@ -1049,3 +1049,63 @@ func TestOrganizationTopologyJourney(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkManagementJourney(t *testing.T) {
+	s := newServer(t, nil)
+	account, tok := s.signedInAdmin("work@acme.example")
+	tenant, bearer := account.Slug, tok.AccessToken
+	admin := request{tenant: tenant, bearer: bearer}
+
+	var season, sector, region, camp struct {
+		ID uuid.UUID `json:"id"`
+	}
+	s.do("POST", "/api/v1/seasons", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"year": 2032, "name": "Hajj 1453", "starts_on": "2032-05-01", "ends_on": "2032-06-20", "phase": "pre",
+	}}).want(http.StatusCreated, "").decode(&season)
+	s.do("POST", "/api/v1/seasons/"+season.ID.String()+"/activate", admin).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/sectors", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"code": "MNA", "name": "Mina",
+	}}).want(http.StatusCreated, "").decode(&sector)
+	s.do("POST", "/api/v1/regions", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"sector_id": sector.ID, "code": "TUR", "name": "Türkiye", "country_code": "TR",
+	}}).want(http.StatusCreated, "").decode(&region)
+	s.do("POST", "/api/v1/camps", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"season_id": season.ID, "region_id": region.ID, "number": 1, "name": "Camp 1",
+	}}).want(http.StatusCreated, "").decode(&camp)
+
+	var profile struct {
+		ID uuid.UUID `json:"id"`
+	}
+	s.do("POST", "/api/v1/sla-profiles", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"name": "Standard", "warn_after_minutes": 30, "breach_after_minutes": 120,
+		"escalation_ladder": []map[string]any{{"after_minutes": 60, "label": "sector_gm"}},
+	}}).want(http.StatusCreated, "").decode(&profile)
+
+	var task struct {
+		ID     uuid.UUID `json:"id"`
+		Status string    `json:"status"`
+	}
+	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"title": "Repair HVAC", "priority": "high",
+		"scope_kind": "camp", "scope_id": camp.ID, "sla_profile_id": profile.ID,
+	}}).want(http.StatusCreated, "").decode(&task)
+
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/assign", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"assignee_id": account.Admin.ID,
+	}}).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/start", admin).want(http.StatusOK, "").decode(&task)
+	if task.Status != "in_progress" {
+		t.Fatalf("status %q", task.Status)
+	}
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/complete", admin).want(http.StatusOK, "").decode(&task)
+	if task.Status != "done" {
+		t.Fatalf("status %q", task.Status)
+	}
+
+	trail := actions(s.auditTrail(account.ID))
+	for _, want := range []string{"sla_profile.created", "task.created", "task.assigned", "task.started", "task.completed"} {
+		if !slices.Contains(trail, want) {
+			t.Errorf("audit missing %s in %v", want, trail)
+		}
+	}
+}

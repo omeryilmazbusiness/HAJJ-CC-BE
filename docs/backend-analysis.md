@@ -152,7 +152,21 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M1 Platform çekirdeği + Tenancy | tamamlandı |
 | M2 Identity & Access | tamamlandı |
 | M3 Organization Topology | tamamlandı |
-| M4 – M13 | sırada |
+| M4 Work Management | ilk dilim tamamlandı (görev, atama, SLA, outbox, worker) |
+| M5 – M13 | sırada |
+
+### M4 — Work Management kararları
+
+- **Görev:** bir yere (şirket / sektör / bölge / kamp / çadır) asılır; kapsam
+  koruması M3 ile aynı `scope.Set` kurallarını kullanır. İstemci id verebilir
+  (`task_exists` ile idempotent create).
+- **SLA profili:** kiracı verisidir (`sla.manage`, şirket geneli). Warn/breach
+  dakikaları ve eskalasyon basamakları profilde; görev satırında
+  `warn_sent` / `breached_handled` / `last_escalation_at` tutulur.
+- **Outbox:** görev değişikliği ile aynı transaction içinde yazılır; `cmd/worker`
+  kiracı kiracı işler ve şimdilik log’a düşürür (bildirim kanalı sonra).
+- **Parola sıfırlama teslimi:** hâlâ M2’deki `PASSWORD_RESET_DELIVERY`; outbox
+  tabanlı gönderici sonraki dilimde `PasswordResetSender` portuna bağlanır.
 
 ### M2 — Identity & Access kararları
 

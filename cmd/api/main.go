@@ -38,6 +38,9 @@ import (
 	topologyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/http"
 	topologypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/postgres"
 	topologyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
+	workhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/http"
+	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
+	workapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/app"
 )
 
 func main() {
@@ -191,6 +194,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	camps := topologypg.NewCampRepository(db)
 	tents := topologypg.NewTentRepository(db)
 	contractors := topologypg.NewContractorRepository(db)
+	locator := topologyapp.NewLocator(sectors, regions, camps, tents)
 	topologyhttp.NewHandler(rsp,
 		topologyapp.NewSeasons(db, seasons, auditLog, time.Now),
 		topologyapp.NewSectors(db, sectors, tents, auditLog, time.Now),
@@ -200,11 +204,20 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
+	// --- work management ---
+	slaProfiles := workpg.NewSLARepository(db)
+	workTasks := workpg.NewTaskRepository(db)
+	outbox := workpg.NewOutboxRepository(db)
+	workhttp.NewHandler(rsp,
+		workapp.NewSLAProfiles(db, slaProfiles, auditLog, time.Now),
+		workapp.NewTasks(db, workTasks, slaProfiles, outbox, locator, auditLog, time.Now),
+	).Register(mux, guards.Tenant, guards.Authenticated)
+
 	// --- identity: user management, which needs to know the tree ---
 	resets := identitypg.NewResetRepository(db)
 	staff, err := identityapp.NewStaff(identityapp.StaffDeps{
 		Tx: db, Users: users, Roles: roles, Sessions: sessions, Resets: resets,
-		Directory: scopeDirectory{nodes: topologyapp.NewLocator(sectors, regions, camps, tents)},
+		Directory: scopeDirectory{nodes: locator},
 		Hasher:    hasher, Log: auditLog, Now: time.Now,
 	})
 	if err != nil {

@@ -1,0 +1,78 @@
+package domain_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/work/domain"
+)
+
+func TestSLAProfileValidation(t *testing.T) {
+	id, tenant := uuid.New(), uuid.New()
+	now := time.Now().UTC()
+	_, err := domain.NewSLAProfile(id, tenant, "Standard", 30, 30, nil, now)
+	if !errors.Is(err, domain.ErrSLAProfileInvalid) {
+		t.Fatalf("equal warn/breach: %v", err)
+	}
+	p, err := domain.NewSLAProfile(id, tenant, "Standard", 30, 120, []domain.EscalationStep{
+		{AfterMinutes: 60, Label: "sector_gm"},
+		{AfterMinutes: 180, Label: "gpm"},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warn, breach := p.DeadlinesFrom(now)
+	if !warn.Equal(now.UTC().Truncate(time.Microsecond).Add(30*time.Minute)) ||
+		!breach.Equal(now.UTC().Truncate(time.Microsecond).Add(120*time.Minute)) {
+		t.Fatalf("deadlines %v %v", warn, breach)
+	}
+}
+
+func TestTaskLifecycleAndSLA(t *testing.T) {
+	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	id, tenant, user := uuid.New(), uuid.New(), uuid.New()
+	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}
+	profile, err := domain.NewSLAProfile(uuid.New(), tenant, "Fast", 15, 60, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := domain.NewTask(id, tenant, user, path, domain.TaskAttributes{
+		Title: "Fix AC", Priority: "high", SLAProfileID: profile.ID,
+	}, profile, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Status != domain.StatusOpen || task.WarnAt.IsZero() || task.BreachAt.IsZero() {
+		t.Fatalf("task %+v", task)
+	}
+	if err := task.Start(now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Assign(uuid.New(), now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Complete(now.Add(3 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Assign(uuid.New(), now.Add(4*time.Minute)); !errors.Is(err, domain.ErrTaskClosed) {
+		t.Fatalf("assign after complete: %v", err)
+	}
+}
+
+func TestClientIDRequiredForIdempotencyPath(t *testing.T) {
+	now := time.Now().UTC()
+	id := uuid.Must(uuid.NewV7())
+	task, err := domain.NewTask(id, uuid.New(), uuid.New(), scope.Path{}, domain.TaskAttributes{
+		Title: "Company-wide briefing",
+	}, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Path.Kind() != scope.Company {
+		t.Fatalf("kind %s", task.Path.Kind())
+	}
+}

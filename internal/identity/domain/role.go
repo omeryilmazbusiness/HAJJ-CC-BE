@@ -322,7 +322,7 @@ func DefaultRoles() []RoleTemplate {
 		{Name: "GPM", Description: "General Project Manager: owns the whole operation.",
 			Level: 10, ScopeType: ScopeCompany,
 			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.RoleManage,
-				authz.TopologyManage, authz.SeasonManage)},
+				authz.TopologyManage, authz.SeasonManage, authz.SLAManage)},
 		{Name: "Sector GM", Description: "General manager of one sector.",
 			Level: 20, ScopeType: ScopeSector,
 			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish)},
