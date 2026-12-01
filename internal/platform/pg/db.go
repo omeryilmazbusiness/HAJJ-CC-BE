@@ -22,7 +22,13 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Connect opens a pool and verifies that the database is reachable.
+// appRole is the NOLOGIN group role migrations grant to. The API must run as
+// this role (or a LOGIN member of it) so row-level security applies.
+const appRole = "hajjcc_app"
+
+// Connect opens a pool and verifies that the database is reachable. Hosted
+// Postgres often hands out a superuser DSN; each connection then assumes
+// appRole so tenant RLS is not silently skipped.
 func Connect(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -31,6 +37,7 @@ func Connect(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, er
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
 	}
+	cfg.AfterConnect = assumeAppRole
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create database pool: %w", err)
@@ -42,6 +49,40 @@ func Connect(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, er
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 	return pool, nil
+}
+
+// assumeAppRole leaves a non-exempt session alone. When the DSN user bypasses
+// RLS, it ensures appRole exists and SET ROLEs to it for the life of the
+// connection. Prefer a real restricted LOGIN role in production; this path
+// exists so managed Postgres URLs (user=postgres) still enforce tenant RLS.
+func assumeAppRole(ctx context.Context, conn *pgx.Conn) error {
+	var role string
+	var superuser, bypass bool
+	err := conn.QueryRow(ctx,
+		"SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+	).Scan(&role, &superuser, &bypass)
+	if err != nil {
+		return fmt.Errorf("inspect database role: %w", err)
+	}
+	if !superuser && !bypass {
+		return nil
+	}
+	if _, err := conn.Exec(ctx, `
+		DO $$
+		BEGIN
+		    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '`+appRole+`') THEN
+		        CREATE ROLE `+appRole+` NOLOGIN;
+		    END IF;
+		END
+		$$;
+		GRANT USAGE ON SCHEMA public TO `+appRole+`;
+	`); err != nil {
+		return fmt.Errorf("ensure %s role: %w", appRole, err)
+	}
+	if _, err := conn.Exec(ctx, "SET ROLE "+appRole); err != nil {
+		return fmt.Errorf("assume %s (connected as %q which bypasses RLS): %w", appRole, role, err)
+	}
+	return nil
 }
 
 // ErrNoTenantScope means a tenant-owned repository ran outside WithinTenantTx.

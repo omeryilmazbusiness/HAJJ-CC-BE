@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -209,6 +210,40 @@ func TestAssertRLSEnforced(t *testing.T) {
 	}
 	if err := pg.AssertRLSEnforced(ctx, owner); err == nil {
 		t.Error("a role that bypasses RLS was accepted")
+	}
+}
+
+func TestConnectAssumesAppRoleWhenDSNBypassesRLS(t *testing.T) {
+	ctx := context.Background()
+	ownerURL := os.Getenv("TEST_MIGRATE_DATABASE_URL")
+	if ownerURL == "" {
+		t.Skip("TEST_MIGRATE_DATABASE_URL not set")
+	}
+
+	owner := pgtest.Owner(t)
+	var exempt bool
+	if err := owner.QueryRow(ctx, "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user").Scan(&exempt); err != nil {
+		t.Fatalf("inspect owner role: %v", err)
+	}
+	if !exempt {
+		t.Skip("schema owner is not exempt from RLS in this environment")
+	}
+
+	pool, err := pg.Connect(ctx, ownerURL, 2)
+	if err != nil {
+		t.Fatalf("Connect with bypassing DSN: %v", err)
+	}
+	defer pool.Close()
+
+	if err := pg.AssertRLSEnforced(ctx, pool); err != nil {
+		t.Fatalf("pool after Connect should enforce RLS: %v", err)
+	}
+	var current string
+	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&current); err != nil {
+		t.Fatalf("current_user: %v", err)
+	}
+	if current != "hajjcc_app" {
+		t.Fatalf("current_user = %q, want hajjcc_app", current)
 	}
 }
 
