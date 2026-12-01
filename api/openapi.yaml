@@ -84,10 +84,11 @@ tags:
       operational programs (Cahiziye, Imtithal, Quality & Quantity).
       Creates need `task.create`; assignment needs `task.assign`; SLA
       profiles need `sla.manage` company-wide. Reads need `task.read.subtree`.
-      A task has an assignee and an impact area. Multi-site work expands into
-      units (e.g. one per tent). Each unit closes with photo → `ready_to_test`
-      → Field Test Engineer `verify`; `progress_percent` is units_done/units_total
-      under the task SLA. Plan imports need `program.import`.
+      Only GPM (or full-access admin) creates/assigns tasks (`task.create` /
+      `task.assign`). Kinds: `cahiziye`, `imtithal`, `quality_quantity`, `custom`,
+      `announcement`. Field kinds use photo → RTT → STE verify on units;
+      announcements use per-recipient `acknowledge` ("okudum anladım") with
+      `progress_percent` = acknowledged/total. Plan imports need `program.import`.
   - name: Operations
     description: Health probes and this document.
 
@@ -2362,7 +2363,7 @@ paths:
           schema: { type: string, enum: [open, in_progress, ready_to_test, done, cancelled] }
         - name: program
           in: query
-          schema: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+          schema: { type: string, enum: [cahiziye, imtithal, quality_quantity, custom, announcement] }
         - name: assignee_id
           in: query
           schema: { type: string, format: uuid }
@@ -2391,10 +2392,10 @@ paths:
       operationId: createTask
       summary: Create a task
       description: |
-        Requires `task.create` on the task's scope. Defaults to program
-        `quality_quantity`. Client may supply `id` for idempotent retries
-        (`task_exists` if reused). Errors: `task_invalid`, `task_scope_invalid`,
-        `sla_profile_not_found`, `out_of_scope`.
+        Requires `task.create` (GPM). `program` is required. Announcements need
+        `recipient_ids`. Client may supply `id` for idempotent retries
+        (`task_exists`). Errors: `task_invalid`, `task_recipients_required`,
+        `task_scope_invalid`, `sla_profile_not_found`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:
@@ -2988,7 +2989,7 @@ paths:
       description: |
         Requires `task.verify`. Increments parent `units_done` / `progress_percent`.
         Errors: `task_not_found`, `task_unit_not_found`, `task_transition_invalid`,
-        `out_of_scope`.
+        `task_ack_invalid`, `out_of_scope`.
       responses:
         "200":
           description: The unit is done.
@@ -3011,7 +3012,57 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "`task_transition_invalid`."
+          description: "`task_transition_invalid` or `task_ack_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/units/{unitId}/acknowledge:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: unitId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: acknowledgeTaskUnit
+      summary: Okudum anladım (announcement)
+      description: |
+        The recipient marks their announcement unit done. GPM reads progress via
+        `units_done` / unit list (`open` = not yet acknowledged). Errors:
+        `task_not_found`, `task_unit_not_found`, `task_ack_forbidden`,
+        `task_ack_invalid`, `task_transition_invalid`.
+      responses:
+        "200":
+          description: Acknowledged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskUnit"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`task_ack_forbidden`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `task_unit_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_ack_invalid` or `task_transition_invalid`."
           content:
             application/problem+json:
               schema:
@@ -3125,7 +3176,7 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - name: program
           in: query
-          schema: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+          schema: { type: string, enum: [cahiziye, imtithal, quality_quantity, custom, announcement] }
       responses:
         "200":
           description: One page of batches.
@@ -4662,22 +4713,28 @@ components:
 
     TaskRequest:
       type: object
-      required: [title]
+      required: [title, program]
       properties:
         id: { type: string, format: uuid, description: Optional client-supplied id for idempotent create. }
         title: { type: string, minLength: 1, maxLength: 200 }
         description: { type: string, maxLength: 4000 }
         priority: { type: string, enum: [low, normal, high, urgent] }
-        program: { type: string, enum: [cahiziye, imtithal, quality_quantity], default: quality_quantity }
+        program:
+          type: string
+          enum: [cahiziye, imtithal, quality_quantity, custom, announcement]
         external_code: { type: string, maxLength: 80 }
         scope_kind: { type: string, enum: [company, sector, region, camp, tent], default: company }
         scope_id: { type: [string, "null"], format: uuid }
         sla_profile_id: { type: [string, "null"], format: uuid }
-        assignee_id: { type: [string, "null"], format: uuid, description: Who owns the work (e.g. Camp Manager for tent coverage). }
+        assignee_id: { type: [string, "null"], format: uuid, description: Who owns field work (e.g. Camp Manager). }
         expand_units:
           type: string
           enum: [tent]
           description: Under a camp scope, open one unit per tent (impact area).
+        recipient_ids:
+          type: array
+          items: { type: string, format: uuid }
+          description: Required for `announcement` — who must tap "okudum anladım".
     Task:
       type: object
       required: [id, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, units_total, units_done, progress_percent, created_at, updated_at]
@@ -4687,7 +4744,7 @@ components:
         description: { type: string }
         status: { type: string, enum: [open, in_progress, ready_to_test, done, cancelled] }
         priority: { type: string, enum: [low, normal, high, urgent] }
-        program: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+        program: { type: string, enum: [cahiziye, imtithal, quality_quantity, custom, announcement] }
         external_code: { type: string }
         batch_id: { type: [string, "null"], format: uuid }
         scope_kind: { type: string, enum: [company, sector, region, camp, tent] }
@@ -4753,6 +4810,7 @@ components:
         region_id: { type: [string, "null"], format: uuid }
         camp_id: { type: [string, "null"], format: uuid }
         tent_id: { type: [string, "null"], format: uuid }
+        recipient_id: { type: [string, "null"], format: uuid, description: Announcement recipient. }
         started_at: { type: [string, "null"], format: date-time }
         submitted_at: { type: [string, "null"], format: date-time }
         completed_at: { type: [string, "null"], format: date-time }
@@ -4822,7 +4880,7 @@ components:
       required: [id, program, name, source, item_count, created_by, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
-        program: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+        program: { type: string, enum: [cahiziye, imtithal, quality_quantity, custom, announcement] }
         name: { type: string }
         season_id: { type: [string, "null"], format: uuid }
         source: { type: string, enum: [excel, checklist, manual] }

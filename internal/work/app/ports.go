@@ -133,6 +133,7 @@ const (
 	didCancel     = ".cancelled"
 	didSubmitTest = ".submitted_for_test"
 	didVerify     = ".verified"
+	didAcknowledge = ".acknowledged"
 	didImport     = ".imported"
 	didWarn       = ".sla_warned"
 	didBreach     = ".sla_breached"

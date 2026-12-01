@@ -38,8 +38,8 @@ type PermissionInfo struct {
 }
 
 var catalog = []PermissionInfo{
-	{TaskCreate, "Create tasks within the own scope."},
-	{TaskAssign, "Assign and reassign tasks."},
+	{TaskCreate, "Create classified tasks (GPM): Cahiziye, Imtithal, Q&Q, custom, announcement."},
+	{TaskAssign, "Assign and reassign tasks (GPM)."},
 	{TaskReadSubtree, "Read the tasks of the own subtree."},
 	{TaskSubmitTest, "Attach evidence and mark a task ready to test."},
 	{TaskVerify, "Verify a ready-to-test task in the field and mark it done."},

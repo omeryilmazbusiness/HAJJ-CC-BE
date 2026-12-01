@@ -51,6 +51,8 @@ type CreateTask struct {
 	SLAProfileID uuid.UUID
 	AssigneeID   uuid.UUID
 	ExpandUnits  string
+	// RecipientIDs are required for announcement tasks (who must ack).
+	RecipientIDs []uuid.UUID
 }
 
 func (s *Tasks) Create(ctx context.Context, in CreateTask) (*domain.Task, error) {
@@ -87,22 +89,39 @@ func (s *Tasks) Create(ctx context.Context, in CreateTask) (*domain.Task, error)
 		if task, err = domain.NewTask(id, actor.TenantID, actor.UserID, path, attrs, profile, s.now()); err != nil {
 			return err
 		}
-		unitPaths, err := s.unitPathsFor(ctx, path, in.ExpandUnits)
-		if err != nil {
-			return err
-		}
-		task.UnitsTotal = len(unitPaths)
-		if err := s.tasks.Insert(ctx, task); err != nil {
-			return err
-		}
-		if err := s.insertUnits(ctx, task, unitPaths); err != nil {
-			return err
+		if domain.PolicyFor(task.Program).IsAnnouncement() {
+			recipients := uniqueIDs(in.RecipientIDs)
+			if len(recipients) == 0 {
+				return domain.ErrRecipientsRequired
+			}
+			if len(recipients) > domain.MaxUnitsPerTask {
+				return domain.ErrUnitInvalid.WithFields(map[string]string{"recipient_ids": "too many recipients"})
+			}
+			task.UnitsTotal = len(recipients)
+			if err := s.tasks.Insert(ctx, task); err != nil {
+				return err
+			}
+			if err := s.insertRecipientUnits(ctx, task, recipients); err != nil {
+				return err
+			}
+		} else {
+			unitPaths, err := s.unitPathsFor(ctx, path, in.ExpandUnits)
+			if err != nil {
+				return err
+			}
+			task.UnitsTotal = len(unitPaths)
+			if err := s.tasks.Insert(ctx, task); err != nil {
+				return err
+			}
+			if err := s.insertUnits(ctx, task, unitPaths); err != nil {
+				return err
+			}
 		}
 		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskCreated, taskPayload(task), s.now()); err != nil {
 			return err
 		}
 		return s.record(ctx, actor, entityTask, didCreate, task.ID, nil, taskRecord(task), map[string]any{
-			"units_total": task.UnitsTotal, "assignee_id": nullID(task.AssigneeID),
+			"units_total": task.UnitsTotal, "assignee_id": nullID(task.AssigneeID), "program": task.Program,
 		})
 	})
 	if err != nil {
@@ -274,6 +293,9 @@ func (s *Tasks) SubmitUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 		if err != nil {
 			return err
 		}
+		if !domain.PolicyFor(task.Program).AllowsReadyToTest() {
+			return domain.ErrAckInvalid
+		}
 		if err := ensureSubmitTest(actor, task.Path); err != nil {
 			return err
 		}
@@ -314,6 +336,9 @@ func (s *Tasks) VerifyUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 		task, u, err := s.lockTaskUnit(ctx, taskID, unitID)
 		if err != nil {
 			return err
+		}
+		if !domain.PolicyFor(task.Program).RequiresVerification() {
+			return domain.ErrAckInvalid
 		}
 		if err := ensureVerify(actor, task.Path); err != nil {
 			return err
@@ -486,6 +511,77 @@ func (s *Tasks) insertUnits(ctx context.Context, task *domain.Task, paths []scop
 	return s.units.InsertMany(ctx, units)
 }
 
+func (s *Tasks) insertRecipientUnits(ctx context.Context, task *domain.Task, recipients []uuid.UUID) error {
+	units := make([]*domain.TaskUnit, 0, len(recipients))
+	for _, recipientID := range recipients {
+		id, err := newID()
+		if err != nil {
+			return err
+		}
+		u, err := domain.NewRecipientUnit(id, task.TenantID, task.ID, recipientID, s.now())
+		if err != nil {
+			return err
+		}
+		units = append(units, u)
+	}
+	return s.units.InsertMany(ctx, units)
+}
+
+func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	out := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// Acknowledge records that the caller read and understood an announcement unit.
+func (s *Tasks) Acknowledge(ctx context.Context, taskID, unitID uuid.UUID) (*domain.TaskUnit, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var unit *domain.TaskUnit
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		task, u, err := s.lockTaskUnit(ctx, taskID, unitID)
+		if err != nil {
+			return err
+		}
+		if !domain.PolicyFor(task.Program).IsAnnouncement() {
+			return domain.ErrAckInvalid
+		}
+		before := unitRecord(u)
+		if err := u.Acknowledge(actor.UserID, s.now()); err != nil {
+			return err
+		}
+		if err := s.units.Update(ctx, u); err != nil {
+			return err
+		}
+		if err := s.resyncTask(ctx, task); err != nil {
+			return err
+		}
+		unit = u
+		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAcknowledged, map[string]any{
+			"task_id": taskID, "unit_id": unitID, "status": u.Status,
+			"progress_percent": task.ProgressPercent(),
+		}, s.now()); err != nil {
+			return err
+		}
+		return s.record(ctx, actor, entityUnit, didAcknowledge, unitID, before, unitRecord(u), map[string]any{
+			"task_id": taskID, "progress_percent": task.ProgressPercent(), "task_status": task.Status,
+		})
+	})
+	return unit, err
+}
+
 func (s *Tasks) soleUnit(ctx context.Context, taskID uuid.UUID) (*domain.TaskUnit, error) {
 	actor, err := caller(ctx)
 	if err != nil {
@@ -558,7 +654,7 @@ func taskPayload(t *domain.Task) map[string]any {
 
 func unitRecord(u *domain.TaskUnit) map[string]any {
 	return map[string]any{
-		"status": u.Status, "task_id": u.TaskID,
+		"status": u.Status, "task_id": u.TaskID, "recipient_id": nullID(u.RecipientID),
 		"sector_id": nullID(u.Path.SectorID), "region_id": nullID(u.Path.RegionID),
 		"camp_id": nullID(u.Path.CampID), "tent_id": nullID(u.Path.TentID),
 	}

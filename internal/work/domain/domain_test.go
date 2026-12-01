@@ -41,7 +41,7 @@ func TestTaskLifecycleAndSLA(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := domain.NewTask(id, tenant, user, path, domain.TaskAttributes{
-		Title: "Fix AC", Priority: "high", SLAProfileID: profile.ID,
+		Title: "Fix AC", Priority: "high", Program: domain.ProgramCustom, SLAProfileID: profile.ID,
 	}, profile, now)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestClientIDRequiredForIdempotencyPath(t *testing.T) {
 	now := time.Now().UTC()
 	id := uuid.Must(uuid.NewV7())
 	task, err := domain.NewTask(id, uuid.New(), uuid.New(), scope.Path{}, domain.TaskAttributes{
-		Title: "Company-wide briefing",
+		Title: "Company-wide briefing", Program: domain.ProgramCustom,
 	}, nil, now)
 	if err != nil {
 		t.Fatal(err)
@@ -81,8 +81,30 @@ func TestClientIDRequiredForIdempotencyPath(t *testing.T) {
 	if task.Path.Kind() != scope.Company {
 		t.Fatalf("kind %s", task.Path.Kind())
 	}
-	if task.Program != domain.ProgramQualityQuantity {
+	if task.Program != domain.ProgramCustom {
 		t.Fatalf("program %s", task.Program)
+	}
+}
+
+func TestAnnouncementAcknowledge(t *testing.T) {
+	now := time.Now().UTC()
+	recipient := uuid.New()
+	other := uuid.New()
+	u, err := domain.NewRecipientUnit(uuid.New(), uuid.New(), uuid.New(), recipient, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.SubmitForTest(1, now); !errors.Is(err, domain.ErrAckInvalid) {
+		t.Fatalf("submit: %v", err)
+	}
+	if err := u.Acknowledge(other, now); !errors.Is(err, domain.ErrAckForbidden) {
+		t.Fatalf("other: %v", err)
+	}
+	if err := u.Acknowledge(recipient, now); err != nil {
+		t.Fatal(err)
+	}
+	if u.Status != domain.StatusDone {
+		t.Fatalf("status %s", u.Status)
 	}
 }
 
@@ -158,7 +180,7 @@ func TestTaskProgressFromUnits(t *testing.T) {
 
 func TestAllProgramsRequirePhotoAndVerify(t *testing.T) {
 	now := time.Now().UTC()
-	for _, program := range []string{domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity} {
+	for _, program := range []string{domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity, domain.ProgramCustom} {
 		task, err := domain.NewTask(uuid.New(), uuid.New(), uuid.New(), scope.Path{}, domain.TaskAttributes{
 			Title: "Check item", Program: program,
 		}, nil, now)

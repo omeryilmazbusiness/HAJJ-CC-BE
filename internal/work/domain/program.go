@@ -1,11 +1,12 @@
 package domain
 
-// Operational programs that share the task engine but differ in provenance
-// and lifecycle policy (Open/Closed: new programs add a policy, not a table).
+// Task programs / kinds that share the task engine but differ in policy.
 const (
 	ProgramCahiziye        = "cahiziye"
 	ProgramImtithal        = "imtithal"
 	ProgramQualityQuantity = "quality_quantity"
+	ProgramCustom          = "custom"
+	ProgramAnnouncement    = "announcement"
 )
 
 // Batch sources explain how a work_batch was produced.
@@ -15,38 +16,52 @@ const (
 	BatchSourceManual    = "manual"
 )
 
-// ProgramPolicy is the strategy for one operational program.
-// All three programs close the same way: evidence → ready_to_test → STE verify → done.
+// ProgramPolicy is the strategy for one task kind (Open/Closed).
 type ProgramPolicy interface {
 	Code() string
-	// RequiresVerification means done is reached only via ready_to_test → verify.
+	// RequiresVerification: done only via ready_to_test → STE verify (with photo).
 	RequiresVerification() bool
-	// AllowsReadyToTest whether submit-for-test is a legal transition.
+	// AllowsReadyToTest whether submit-for-test is legal.
 	AllowsReadyToTest() bool
+	// IsAnnouncement: recipients acknowledge "read & understood" instead of RTT.
+	IsAnnouncement() bool
 }
 
-type verificationPolicy struct{ code string }
+type fieldWorkPolicy struct{ code string }
+type announcementPolicy struct{}
 
-func (p verificationPolicy) Code() string               { return p.code }
-func (p verificationPolicy) RequiresVerification() bool { return true }
-func (p verificationPolicy) AllowsReadyToTest() bool    { return true }
+func (p fieldWorkPolicy) Code() string               { return p.code }
+func (p fieldWorkPolicy) RequiresVerification() bool { return true }
+func (p fieldWorkPolicy) AllowsReadyToTest() bool    { return true }
+func (p fieldWorkPolicy) IsAnnouncement() bool       { return false }
+
+func (announcementPolicy) Code() string               { return ProgramAnnouncement }
+func (announcementPolicy) RequiresVerification() bool { return false }
+func (announcementPolicy) AllowsReadyToTest() bool    { return false }
+func (announcementPolicy) IsAnnouncement() bool       { return true }
 
 // PolicyFor returns the strategy for a program code.
-// Unknown codes still get the shared field-verification gate.
 func PolicyFor(program string) ProgramPolicy {
 	switch program {
-	case ProgramCahiziye, ProgramImtithal, ProgramQualityQuantity:
-		return verificationPolicy{code: program}
+	case ProgramCahiziye, ProgramImtithal, ProgramQualityQuantity, ProgramCustom:
+		return fieldWorkPolicy{code: program}
+	case ProgramAnnouncement:
+		return announcementPolicy{}
 	default:
-		return verificationPolicy{code: ProgramQualityQuantity}
+		return fieldWorkPolicy{code: ProgramCustom}
 	}
 }
 
-// ValidProgram reports whether program is one of the three operational programs.
+// ValidProgram reports whether program is a known task kind.
 func ValidProgram(program string) bool {
 	switch program {
-	case ProgramCahiziye, ProgramImtithal, ProgramQualityQuantity:
+	case ProgramCahiziye, ProgramImtithal, ProgramQualityQuantity, ProgramCustom, ProgramAnnouncement:
 		return true
 	}
 	return false
+}
+
+// FieldPrograms are the typed operational + custom field-work kinds.
+func FieldPrograms() []string {
+	return []string{ProgramCahiziye, ProgramImtithal, ProgramQualityQuantity, ProgramCustom}
 }

@@ -122,8 +122,7 @@ func NewTask(id, tenantID, createdBy uuid.UUID, path scope.Path, attrs TaskAttri
 	}
 	t := &Task{
 		ID: id, TenantID: tenantID, CreatedBy: createdBy, Path: path,
-		Status: StatusOpen, Program: ProgramQualityQuantity,
-		CreatedAt: storable(now), UpdatedAt: storable(now),
+		Status: StatusOpen, CreatedAt: storable(now), UpdatedAt: storable(now),
 	}
 	if err := t.applyAttrs(attrs, profile, now, true); err != nil {
 		return nil, err
@@ -149,14 +148,13 @@ func (t *Task) applyAttrs(attrs TaskAttributes, profile *SLAProfile, now time.Ti
 		fields["priority"] = "must be low, normal, high or urgent"
 	}
 	program := attrs.Program
-	if program == "" && creating {
-		program = ProgramQualityQuantity
-	}
 	if program == "" {
 		program = t.Program
 	}
-	if !ValidProgram(program) {
-		fields["program"] = "must be cahiziye, imtithal or quality_quantity"
+	if creating && program == "" {
+		fields["program"] = "must be cahiziye, imtithal, quality_quantity, custom or announcement"
+	} else if program != "" && !ValidProgram(program) {
+		fields["program"] = "must be cahiziye, imtithal, quality_quantity, custom or announcement"
 	}
 	code := strings.TrimSpace(attrs.ExternalCode)
 	if utf8.RuneCountInString(code) > 80 {

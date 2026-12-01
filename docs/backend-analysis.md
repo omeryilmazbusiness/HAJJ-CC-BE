@@ -163,20 +163,18 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 
 | Program | Kaynak | Kim oluşturur |
 |---------|--------|---------------|
-| **Cahiziye** | Excel/plan satırları → `POST …/cahiziye/imports` | GPM `program.import` |
-| **İmtihal** | Nusuk checklist → `POST …/imtithal/checklists` (madde × kamp) | GPM `program.import` |
-| **Quality & Quantity** | bölge/kamp özel istekleri → `POST /tasks` | `task.create` |
+| **Cahiziye** | Excel/plan → `…/cahiziye/imports` | yalnızca GPM |
+| **İmtihal** | Checklist → `…/imtithal/checklists` | yalnızca GPM |
+| **Quality & Quantity** | bölge özel istek → `POST /tasks` | yalnızca GPM |
+| **Custom** | serbest görev → `POST /tasks` `program=custom` | yalnızca GPM |
+| **Announcement** | duyuru → `recipient_ids` + “okudum anladım” | yalnızca GPM |
 
-**Ortak kapanış (üçünde de zorunlu):** foto kanıt → `submit-test`
-(`ready_to_test`) → Field Test Engineer `verify` → `done`. `complete` uçları
-her programda reddedilir.
+**Saha kapanışı (cahiziye / imtithal / QQ / custom):** foto → `submit-test` →
+STE `verify`. **Duyuru:** alıcı `acknowledge`; GPM unit listesinden kim
+okudu / kim okumadı ve `progress_percent` görür.
 
-**Atama + etki alanı + ilerleme**
-- Görev bir kişiye atanır (`assignee_id`; çadır işi → ilgili Camp Manager).
-- Etki alanı `scope_*` + isteğe bağlı `expand_units=tent` (kamp altındaki her
-  çadır bir **unit**).
-- Her unit kendi fotosunu yükler → RTT → STE; `progress_percent =
-  units_done / units_total` SLA penceresinde izlenir.
+**Atama:** yalnız GPM `task.assign`. Çadır işinde `assignee_id` = Camp Manager;
+`expand_units=tent` her çadırı unit yapar.
 
 - Tek `tasks` tablosu + `program` ayracı; `work_batches` import/spawn koşusunu
   gruplar; `task_evidence.object_key` M6’ya kadar opak depolama referansıdır.

@@ -477,7 +477,8 @@ func TestMe(t *testing.T) {
 	for _, p := range res.body["permissions"].([]any) {
 		permissions = append(permissions, p.(string))
 	}
-	if !slices.Contains(permissions, "task.create") || slices.Contains(permissions, "role.manage") || !slices.IsSorted(permissions) {
+	if !slices.Contains(permissions, "task.submit_test") || slices.Contains(permissions, "task.create") ||
+		slices.Contains(permissions, "role.manage") || !slices.IsSorted(permissions) {
 		t.Errorf("permissions = %v", permissions)
 	}
 	if got := res.header.Get("Cache-Control"); got != "no-store" {

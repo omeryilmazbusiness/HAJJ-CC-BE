@@ -57,6 +57,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("POST /api/v1/tasks/{id}/units/{unitId}/evidence", authz.TaskSubmitTest, h.addUnitEvidence)
 	write("POST /api/v1/tasks/{id}/units/{unitId}/submit-test", authz.TaskSubmitTest, h.submitUnit)
 	write("POST /api/v1/tasks/{id}/units/{unitId}/verify", authz.TaskVerify, h.verifyUnit)
+	read("POST /api/v1/tasks/{id}/units/{unitId}/acknowledge", h.acknowledgeUnit)
 
 	write("POST /api/v1/programs/cahiziye/imports", authz.ProgramImport, h.importCahiziye)
 	write("POST /api/v1/programs/imtithal/checklists", authz.ProgramImport, h.spawnImtithal)
@@ -223,8 +224,9 @@ type taskRequest struct {
 	ScopeKind    string     `json:"scope_kind"`
 	ScopeID      *uuid.UUID `json:"scope_id"`
 	SLAProfileID *uuid.UUID `json:"sla_profile_id"`
-	AssigneeID   *uuid.UUID `json:"assignee_id"`
-	ExpandUnits  string     `json:"expand_units"`
+	AssigneeID    *uuid.UUID  `json:"assignee_id"`
+	ExpandUnits   string      `json:"expand_units"`
+	RecipientIDs  []uuid.UUID `json:"recipient_ids"`
 }
 
 type assignRequest struct {
@@ -280,6 +282,7 @@ type unitResponse struct {
 	RegionID    *uuid.UUID `json:"region_id"`
 	CampID      *uuid.UUID `json:"camp_id"`
 	TentID      *uuid.UUID `json:"tent_id"`
+	RecipientID *uuid.UUID `json:"recipient_id"`
 	StartedAt   *time.Time `json:"started_at"`
 	SubmittedAt *time.Time `json:"submitted_at"`
 	CompletedAt *time.Time `json:"completed_at"`
@@ -350,7 +353,7 @@ func toUnit(u *domain.TaskUnit) unitResponse {
 		ID: u.ID, TaskID: u.TaskID, Status: u.Status,
 		ScopeKind: string(u.Path.Kind()), ScopeID: optID(u.Path.NodeID()),
 		SectorID: optID(u.Path.SectorID), RegionID: optID(u.Path.RegionID),
-		CampID: optID(u.Path.CampID), TentID: optID(u.Path.TentID),
+		CampID: optID(u.Path.CampID), TentID: optID(u.Path.TentID), RecipientID: optID(u.RecipientID),
 		StartedAt: optTime(u.StartedAt), SubmittedAt: optTime(u.SubmittedAt), CompletedAt: optTime(u.CompletedAt),
 		CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
 	}
@@ -379,7 +382,7 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) error {
 	in := app.CreateTask{
 		Title: req.Title, Description: req.Description, Priority: req.Priority,
 		Program: req.Program, ExternalCode: req.ExternalCode, ExpandUnits: req.ExpandUnits,
-		ScopeKind: scope.Kind(req.ScopeKind),
+		ScopeKind: scope.Kind(req.ScopeKind), RecipientIDs: req.RecipientIDs,
 	}
 	if req.ID != nil {
 		in.ID = *req.ID
@@ -395,9 +398,6 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) error {
 	}
 	if in.ScopeKind == "" {
 		in.ScopeKind = scope.Company
-	}
-	if in.Program == "" {
-		in.Program = domain.ProgramQualityQuantity
 	}
 	task, err := h.tasks.Create(r.Context(), in)
 	if err != nil {
@@ -424,7 +424,8 @@ func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) error {
 		PageRequest: pageRequest(q),
 		Status: q.OneOf("status", domain.StatusOpen, domain.StatusInProgress, domain.StatusReadyToTest,
 			domain.StatusDone, domain.StatusCancelled),
-		Program:  q.OneOf("program", domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity),
+		Program: q.OneOf("program", domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity,
+			domain.ProgramCustom, domain.ProgramAnnouncement),
 		Assignee: q.UUID("assignee_id"),
 		BatchID:  q.UUID("batch_id"),
 	}
@@ -567,6 +568,22 @@ func (h *Handler) verifyUnit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	unit, err := h.tasks.VerifyUnit(r.Context(), taskID, unitID)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toUnit(unit))
+}
+
+func (h *Handler) acknowledgeUnit(w http.ResponseWriter, r *http.Request) error {
+	taskID, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	unitID, err := unitPathID(r)
+	if err != nil {
+		return err
+	}
+	unit, err := h.tasks.Acknowledge(r.Context(), taskID, unitID)
 	if err != nil {
 		return err
 	}

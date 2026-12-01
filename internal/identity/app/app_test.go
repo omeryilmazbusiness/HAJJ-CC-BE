@@ -962,7 +962,8 @@ func TestGetProfile(t *testing.T) {
 		profile.Roles[0].ScopeID != uuid.Nil {
 		t.Errorf("unexpected roles: %+v", profile.Roles)
 	}
-	if !slices.Contains(profile.Permissions, authz.TaskCreate) || slices.Contains(profile.Permissions, authz.RoleManage) {
+	if !slices.Contains(profile.Permissions, authz.TaskSubmitTest) || slices.Contains(profile.Permissions, authz.TaskCreate) ||
+		slices.Contains(profile.Permissions, authz.RoleManage) {
 		t.Errorf("unexpected permissions: %v", profile.Permissions)
 	}
 	if !slices.IsSorted(profile.Permissions) {

@@ -1086,7 +1086,7 @@ func TestWorkManagementJourney(t *testing.T) {
 		Status string    `json:"status"`
 	}
 	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
-		"title": "Repair HVAC", "priority": "high",
+		"title": "Repair HVAC", "priority": "high", "program": "custom",
 		"scope_kind": "camp", "scope_id": camp.ID, "sla_profile_id": profile.ID,
 	}}).want(http.StatusCreated, "").decode(&task)
 
@@ -1297,5 +1297,47 @@ func TestMultiSiteTaskProgress(t *testing.T) {
 	s.do("GET", "/api/v1/tasks/"+task.ID.String(), admin).want(http.StatusOK, "").decode(&task)
 	if task.UnitsDone != 2 || task.ProgressPercent != 100 || task.Status != "done" {
 		t.Fatalf("after both tents %+v", task)
+	}
+}
+
+func TestAnnouncementReadUnderstood(t *testing.T) {
+	s := newServer(t, nil)
+	account, tok := s.signedInAdmin("announce@acme.example")
+	tenant, bearer := account.Slug, tok.AccessToken
+	admin := request{tenant: tenant, bearer: bearer}
+
+	var task struct {
+		ID              uuid.UUID `json:"id"`
+		Program         string    `json:"program"`
+		UnitsTotal      int       `json:"units_total"`
+		UnitsDone       int       `json:"units_done"`
+		ProgressPercent int       `json:"progress_percent"`
+		Status          string    `json:"status"`
+	}
+	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"title": "Safety briefing", "program": "announcement",
+		"recipient_ids": []uuid.UUID{account.Admin.ID},
+		"sla_profile_id": nil,
+	}}).want(http.StatusCreated, "").decode(&task)
+	if task.Program != "announcement" || task.UnitsTotal != 1 {
+		t.Fatalf("task %+v", task)
+	}
+
+	var units struct {
+		Items []struct {
+			ID          uuid.UUID  `json:"id"`
+			RecipientID *uuid.UUID `json:"recipient_id"`
+			Status      string     `json:"status"`
+		} `json:"items"`
+	}
+	s.do("GET", "/api/v1/tasks/"+task.ID.String()+"/units", admin).want(http.StatusOK, "").decode(&units)
+	if len(units.Items) != 1 || units.Items[0].RecipientID == nil || *units.Items[0].RecipientID != account.Admin.ID {
+		t.Fatalf("units %+v", units.Items)
+	}
+	unitID := units.Items[0].ID.String()
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/units/"+unitID+"/acknowledge", admin).want(http.StatusOK, "")
+	s.do("GET", "/api/v1/tasks/"+task.ID.String(), admin).want(http.StatusOK, "").decode(&task)
+	if task.UnitsDone != 1 || task.ProgressPercent != 100 || task.Status != "done" {
+		t.Fatalf("acked %+v", task)
 	}
 }

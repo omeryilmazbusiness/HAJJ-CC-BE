@@ -15,7 +15,7 @@ import (
 )
 
 const unitColumns = `id, tenant_id, task_id, status,
-	sector_id, region_id, camp_id, tent_id,
+	sector_id, region_id, camp_id, tent_id, recipient_id,
 	started_at, submitted_at, completed_at, created_at, updated_at`
 
 // UnitRepository stores task units (per-place progress).
@@ -30,9 +30,10 @@ func (r *UnitRepository) Insert(ctx context.Context, u *domain.TaskUnit) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO task_units ("+unitColumns+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+	_, err = q.Exec(ctx, "INSERT INTO task_units ("+unitColumns+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
 		u.ID, u.TenantID, u.TaskID, u.Status,
 		nullUUID(u.Path.SectorID), nullUUID(u.Path.RegionID), nullUUID(u.Path.CampID), nullUUID(u.Path.TentID),
+		nullUUID(u.RecipientID),
 		nullTime(u.StartedAt), nullTime(u.SubmittedAt), nullTime(u.CompletedAt), u.CreatedAt, u.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert task unit: %w", err)
@@ -111,11 +112,11 @@ func (r *UnitRepository) findOne(ctx context.Context, query string, id uuid.UUID
 
 func scanUnit(row pgx.Row) (*domain.TaskUnit, error) {
 	var u domain.TaskUnit
-	var sector, region, camp, tent *uuid.UUID
+	var sector, region, camp, tent, recipient *uuid.UUID
 	var started, submitted, completed *time.Time
 	err := row.Scan(
 		&u.ID, &u.TenantID, &u.TaskID, &u.Status,
-		&sector, &region, &camp, &tent,
+		&sector, &region, &camp, &tent, &recipient,
 		&started, &submitted, &completed, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {
@@ -125,6 +126,7 @@ func scanUnit(row pgx.Row) (*domain.TaskUnit, error) {
 		SectorID: derefID(sector), RegionID: derefID(region),
 		CampID: derefID(camp), TentID: derefID(tent),
 	}
+	u.RecipientID = derefID(recipient)
 	u.StartedAt, u.SubmittedAt, u.CompletedAt = derefTime(started), derefTime(submitted), derefTime(completed)
 	u.CreatedAt, u.UpdatedAt = u.CreatedAt.UTC(), u.UpdatedAt.UTC()
 	return &u, nil

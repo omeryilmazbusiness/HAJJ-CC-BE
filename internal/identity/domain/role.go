@@ -312,27 +312,29 @@ type RoleTemplate struct {
 // cross-cutting roles and the administrator. It is a starting point; from
 // then on the roles are the tenant's own data to rename, change and extend.
 func DefaultRoles() []RoleTemplate {
-	manager := []authz.Permission{
-		authz.TaskCreate, authz.TaskAssign, authz.TaskReadSubtree, authz.TaskSubmitTest,
+	// Field leads execute and submit; only GPM opens/assigns tasks.
+	ops := []authz.Permission{
+		authz.TaskReadSubtree, authz.TaskSubmitTest,
 		authz.QMSIssueCreate, authz.ChecklistSubmit, authz.UserProvisionChild,
 	}
 	return []RoleTemplate{
 		{Name: "Company Admin", Description: "Administers the company's account: users, roles and settings.",
 			Level: AdminLevel, ScopeType: ScopeCompany, FullAccess: true},
-		{Name: "GPM", Description: "General Project Manager: owns the whole operation.",
+		{Name: "GPM", Description: "General Project Manager: owns the whole operation; sole task creator/assigner.",
 			Level: 10, ScopeType: ScopeCompany,
-			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.RoleManage,
-				authz.TopologyManage, authz.SeasonManage, authz.SLAManage, authz.ProgramImport, authz.TaskVerify)},
+			Permissions: append(slices.Clone(ops), authz.TaskCreate, authz.TaskAssign,
+				authz.AnnouncementPublish, authz.RoleManage, authz.TopologyManage, authz.SeasonManage,
+				authz.SLAManage, authz.ProgramImport, authz.TaskVerify)},
 		{Name: "Sector GM", Description: "General manager of one sector.",
 			Level: 20, ScopeType: ScopeSector,
-			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.TaskVerify)},
+			Permissions: append(slices.Clone(ops), authz.AnnouncementPublish, authz.TaskVerify)},
 		{Name: "Region Supervisor", Description: "Supervises the camps of one region.",
-			Level: 30, ScopeType: ScopeRegion, Permissions: append(slices.Clone(manager), authz.TaskVerify)},
-		{Name: "Field Test Engineer", Description: "Verifies ready-to-test work (Cahiziye, Imtithal, Q&Q) in the field.",
+			Level: 30, ScopeType: ScopeRegion, Permissions: append(slices.Clone(ops), authz.TaskVerify)},
+		{Name: "Field Test Engineer", Description: "Verifies ready-to-test field work in the field.",
 			Level: 35, ScopeType: ScopeRegion,
 			Permissions: []authz.Permission{authz.TaskReadSubtree, authz.TaskVerify, authz.ChecklistSubmit}},
 		{Name: "Camp Manager", Description: "Manages one camp, its tents and its amirs.",
-			Level: 40, ScopeType: ScopeCamp, Permissions: manager},
+			Level: 40, ScopeType: ScopeCamp, Permissions: ops},
 		{Name: "QMS Inspector", Description: "Inspects quality and reports issues.",
 			Level: 45, ScopeType: ScopeCamp,
 			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.ChecklistSubmit}},
