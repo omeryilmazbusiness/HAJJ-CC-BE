@@ -54,6 +54,8 @@ info:
     with `429 rate_limited` and a `Retry-After` header. The routes that accept
     passwords and tokens have a much lower limit than the rest.
 servers:
+  - url: /
+    description: This deployment
   - url: http://localhost:8090
     description: Local development
 tags:
