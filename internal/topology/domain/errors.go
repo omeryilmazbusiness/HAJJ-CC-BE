@@ -57,6 +57,9 @@ var (
 	ErrContractorInvalid   = apperr.Invalid("contractor_invalid", "Contractor data is invalid.")
 	ErrContractorNameTaken = apperr.Conflict("contractor_name_taken", "A contractor with this name already exists.")
 	ErrContractorInUse     = apperr.Conflict("contractor_in_use", "The contractor is still assigned to tent components.")
+	// ErrContractorInactive refuses assigning work to a contractor who has
+	// been taken out of the directory of active firms.
+	ErrContractorInactive = apperr.Conflict("contractor_inactive", "The contractor is inactive and cannot be assigned.")
 )
 
 const (

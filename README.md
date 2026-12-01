@@ -98,18 +98,7 @@ Changes worth knowing about later are written to the audit log through
 `audit.Recorder`, inside the transaction that makes them.
 
 After Identity & Access, the tenant plane also exposes the organization tree
-(`/api/v1/seasons`, `/sectors`, `/regions`, `/camps`, `/tents`) and delegated
-staffing (`/api/v1/users`). Reads are narrowed to the caller's scope; writes
-need `season.manage`, `topology.manage` or `user.provision.child`.
-
-## Adding a route
-
-Register it with a `"METHOD /path"` pattern and describe it in
-`api/openapi.yaml`; `api/api_test.go` fails until both agree. Tenant-plane
-routes go behind `Guards.Tenant` and `Guards.Authenticated`, plus
-`httpx.RequirePermission` for what the caller must be allowed to do. Code asks
-for permissions (`internal/shared/authz`), never for role names: roles are each
-tenant's own data.
-
-Changes worth knowing about later are written to the audit log through
-`audit.Recorder`, inside the transaction that makes them.
+(`/api/v1/seasons`, `/sectors`, `/regions`, `/camps`, `/tents`), the thin
+contractor directory (`/api/v1/contractors`), and delegated staffing
+(`/api/v1/users`). Reads are narrowed to the caller's scope; writes need
+`season.manage`, `topology.manage` or `user.provision.child`.

@@ -56,8 +56,8 @@ func newWorld(t *testing.T) *world {
 	clock := func() time.Time { return w.now }
 	s := w.store
 	w.seasons = app.NewSeasons(s, s.Seasons(), s.Audit(), clock)
-	w.sectors = app.NewSectors(s, s.Sectors(), s.Audit(), clock)
-	w.regions = app.NewRegions(s, s.Sectors(), s.Regions(), s.Audit(), clock)
+	w.sectors = app.NewSectors(s, s.Sectors(), s.Tents(), s.Audit(), clock)
+	w.regions = app.NewRegions(s, s.Sectors(), s.Regions(), s.Tents(), s.Audit(), clock)
 	w.camps = app.NewCamps(s, s.Regions(), s.Seasons(), s.Camps(), s.Audit(), clock)
 	w.tents = app.NewTents(s, s.Camps(), s.Sectors(), s.Regions(), s.Contractors(), s.Seasons(), s.Tents(), s.Audit(), clock)
 	w.locator = app.NewLocator(s.Sectors(), s.Regions(), s.Camps(), s.Tents())
@@ -1134,4 +1134,73 @@ func TestNoPrincipalNoAction(t *testing.T) {
 	if got := w.audited(mark); len(got) != 0 {
 		t.Errorf("audited %v", got)
 	}
+}
+
+func TestPlaceCodeChangeRewritesTentCodes(t *testing.T) {
+	w := newWorld(t)
+	before := w.a1.Code
+	if !strings.HasPrefix(before, "MNA-TUR-") {
+		t.Fatalf("setup tent code %q", before)
+	}
+
+	got, err := w.sectors.Update(w.admin, w.mina.ID, "MN2", "Mina")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Node.Code != "MN2" {
+		t.Fatalf("sector code = %q", got.Node.Code)
+	}
+	a1, err := w.tents.Get(w.admin, w.a1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.ComposeTentCode(domain.TentPlace{SectorCode: "MN2", RegionCode: "TUR", CampNumber: 1}, 1)
+	if a1.Node.Code != want {
+		t.Fatalf("after sector rename: code = %q, want %q", a1.Node.Code, want)
+	}
+
+	_, err = w.regions.Update(w.admin, w.turkey.ID, domain.RegionAttributes{Code: "TRK", Name: "Türkiye", CountryCode: "TR"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a1, err = w.tents.Get(w.admin, w.a1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = domain.ComposeTentCode(domain.TentPlace{SectorCode: "MN2", RegionCode: "TRK", CampNumber: 1}, 1)
+	if a1.Node.Code != want {
+		t.Fatalf("after region rename: code = %q, want %q", a1.Node.Code, want)
+	}
+}
+
+func TestInactiveContractorCannotBeAssigned(t *testing.T) {
+	w := newWorld(t)
+	contractors := app.NewContractors(w.store, w.store.Contractors(), w.store.Audit(), func() time.Time { return w.now })
+	active, err := contractors.Create(w.admin, "CoolAir", "active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inactive, err := contractors.Create(w.admin, "OldFirm", "inactive")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	attrs := privateTent(50, "With-HVAC")
+	attrs.Components = []domain.ComponentAssignment{{
+		Component: "hvac", ContractorID: active.ID, ContractorName: "ignored", HandoverStatus: "pending",
+	}}
+	tent, err := w.tents.Create(w.admin, w.campA.ID, attrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tent.Node.Components) != 1 || tent.Node.Components[0].ContractorName != "CoolAir" {
+		t.Fatalf("directory name was not applied: %+v", tent.Node.Components)
+	}
+
+	attrs = privateTent(51, "With-Dead-Firm")
+	attrs.Components = []domain.ComponentAssignment{{
+		Component: "hvac", ContractorID: inactive.ID, ContractorName: "OldFirm", HandoverStatus: "pending",
+	}}
+	_, err = w.tents.Create(w.admin, w.campA.ID, attrs)
+	wantErr(t, err, domain.ErrContractorInactive)
 }

@@ -193,8 +193,8 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	contractors := topologypg.NewContractorRepository(db)
 	topologyhttp.NewHandler(rsp,
 		topologyapp.NewSeasons(db, seasons, auditLog, time.Now),
-		topologyapp.NewSectors(db, sectors, auditLog, time.Now),
-		topologyapp.NewRegions(db, sectors, regions, auditLog, time.Now),
+		topologyapp.NewSectors(db, sectors, tents, auditLog, time.Now),
+		topologyapp.NewRegions(db, sectors, regions, tents, auditLog, time.Now),
 		topologyapp.NewCamps(db, regions, seasons, camps, auditLog, time.Now),
 		topologyapp.NewTents(db, camps, sectors, regions, contractors, seasons, tents, auditLog, time.Now),
 		topologyapp.NewContractors(db, contractors, auditLog, time.Now),

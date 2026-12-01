@@ -1820,7 +1820,8 @@ paths:
         public tents carry `public_kind`, `max_capacity` and `service_hours`. The
         resolvable code (e.g. ARF-IRQ-C01-T018) is composed from the camp's place
         codes. Errors: `tent_invalid`, `tent_name_taken`, `tent_code_taken`,
-        `camp_not_found`, `season_closed`, `out_of_scope`.
+        `camp_not_found`, `season_closed`, `contractor_not_found`,
+        `contractor_inactive`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:

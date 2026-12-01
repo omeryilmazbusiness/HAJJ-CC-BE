@@ -932,3 +932,120 @@ func TestNewHandlerRefusesBadConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// Organization topology and delegated staffing through the real HTTP stack.
+func TestOrganizationTopologyJourney(t *testing.T) {
+	s := newServer(t, nil)
+	account, tok := s.signedInAdmin("topology@acme.example")
+	tenant, bearer := account.Slug, tok.AccessToken
+	admin := request{tenant: tenant, bearer: bearer}
+
+	var season struct {
+		ID uuid.UUID `json:"id"`
+	}
+	s.do("POST", "/api/v1/seasons", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"year": 2031, "name": "Hajj 1452", "starts_on": "2031-05-01", "ends_on": "2031-06-20", "phase": "pre",
+	}}).want(http.StatusCreated, "").decode(&season)
+	s.do("POST", "/api/v1/seasons/"+season.ID.String()+"/activate", admin).want(http.StatusOK, "")
+
+	var sector, region, camp, tent, contractor struct {
+		ID   uuid.UUID `json:"id"`
+		Code string    `json:"code"`
+		Name string    `json:"name"`
+	}
+	s.do("POST", "/api/v1/sectors", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"code": "ARF", "name": "Arafat",
+	}}).want(http.StatusCreated, "").decode(&sector)
+	s.do("POST", "/api/v1/regions", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"sector_id": sector.ID, "code": "IRQ", "name": "Iraq", "country_code": "IQ",
+	}}).want(http.StatusCreated, "").decode(&region)
+	s.do("POST", "/api/v1/camps", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"season_id": season.ID, "region_id": region.ID, "number": 1, "name": "Camp 1",
+	}}).want(http.StatusCreated, "").decode(&camp)
+	s.do("POST", "/api/v1/contractors", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"name": "CoolAir", "status": "active",
+	}}).want(http.StatusCreated, "").decode(&contractor)
+
+	s.do("POST", "/api/v1/tents", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"camp_id": camp.ID, "number": 10, "name": "T-10", "audience": "private",
+		"category": "pilgrim_accommodation", "status": "planned",
+		"service_class": "standard", "quality_grade": "B",
+		"components": []map[string]any{{
+			"component": "hvac", "contractor_id": contractor.ID, "contractor_name": "forged", "handover_status": "pending",
+		}},
+	}}).want(http.StatusCreated, "").decode(&tent)
+	if tent.Code != "ARF-IRQ-C01-T010" {
+		t.Fatalf("tent code %q", tent.Code)
+	}
+	var tentDetail struct {
+		Components []struct {
+			ContractorName string `json:"contractor_name"`
+		} `json:"components"`
+	}
+	s.do("GET", "/api/v1/tents/"+tent.ID.String(), admin).want(http.StatusOK, "").decode(&tentDetail)
+	if len(tentDetail.Components) != 1 || tentDetail.Components[0].ContractorName != "CoolAir" {
+		t.Fatalf("contractor name not taken from directory: %+v", tentDetail.Components)
+	}
+
+	s.do("PUT", "/api/v1/contractors/"+contractor.ID.String(), request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"name": "CoolAir", "status": "inactive",
+	}}).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/tents", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"camp_id": camp.ID, "number": 11, "name": "T-11", "audience": "private",
+		"category": "pilgrim_accommodation", "status": "planned",
+		"service_class": "standard", "quality_grade": "B",
+		"components": []map[string]any{{
+			"component": "hvac", "contractor_id": contractor.ID, "contractor_name": "CoolAir", "handover_status": "pending",
+		}},
+	}}).want(http.StatusConflict, "contractor_inactive")
+
+	s.do("PUT", "/api/v1/sectors/"+sector.ID.String(), request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"code": "AR2", "name": "Arafat",
+	}}).want(http.StatusOK, "")
+	s.do("GET", "/api/v1/tents/"+tent.ID.String(), admin).want(http.StatusOK, "").decode(&tent)
+	if tent.Code != "AR2-IRQ-C01-T010" {
+		t.Fatalf("after sector code change: tent code %q", tent.Code)
+	}
+
+	var scopedRole struct {
+		ID uuid.UUID `json:"id"`
+	}
+	s.do("POST", "/api/v1/roles", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"name": "Camp Topologist", "level": 41, "scope_type": "camp",
+		"permissions": []string{"topology.manage", "user.provision.child"},
+	}}).want(http.StatusCreated, "").decode(&scopedRole)
+
+	var staffed struct {
+		User struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"user"`
+		TemporaryPassword string `json:"temporary_password"`
+	}
+	s.do("POST", "/api/v1/users", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"full_name": "Camp Lead", "email": "lead@acme.example",
+		"assignments": []map[string]any{{
+			"role_id": scopedRole.ID, "scope_id": camp.ID,
+		}},
+	}}).want(http.StatusCreated, "").decode(&staffed)
+
+	leadTok := s.login(tenant, "lead@acme.example", staffed.TemporaryPassword)
+	s.do("POST", "/api/v1/auth/password/change", request{tenant: tenant, bearer: leadTok.AccessToken, body: map[string]any{
+		"current_password": staffed.TemporaryPassword, "new_password": ownPassword,
+	}}).want(http.StatusNoContent, "")
+	lead := request{tenant: tenant, bearer: leadTok.AccessToken}
+
+	s.do("POST", "/api/v1/sectors", request{tenant: tenant, bearer: leadTok.AccessToken, body: map[string]any{
+		"code": "MNA", "name": "Mina",
+	}}).want(http.StatusForbidden, "out_of_scope")
+	s.do("GET", "/api/v1/camps/"+camp.ID.String(), lead).want(http.StatusOK, "")
+
+	s.do("POST", "/api/v1/users/"+staffed.User.ID.String()+"/password-reset", admin).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/users/"+staffed.User.ID.String()+"/disable", admin).want(http.StatusOK, "")
+
+	trail := actions(s.auditTrail(account.ID))
+	for _, want := range []string{"season.created", "sector.created", "tent.created", "user.created", "user.password_reset", "user.disabled"} {
+		if !slices.Contains(trail, want) {
+			t.Errorf("audit missing %s in %v", want, trail)
+		}
+	}
+}

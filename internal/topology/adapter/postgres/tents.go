@@ -288,6 +288,45 @@ func (r *TentRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return deleteNode(ctx, r.db, "tents", id, domain.ErrTentNotFound, domain.ErrTentInUse)
 }
 
+// RewriteCodesUnderSector recomposes every tent code under the sector after
+// its place code changed. Format matches domain.ComposeTentCode.
+func (r *TentRepository) RewriteCodesUnderSector(ctx context.Context, sectorID uuid.UUID, sectorCode string, at time.Time) error {
+	return r.rewriteCodes(ctx, `
+		UPDATE tents AS t
+		SET code = $2 || '-' || r.code || '-C' || lpad(c.number::text, 2, '0') || '-T' || lpad(t.number::text, 3, '0'),
+		    updated_at = $3
+		FROM camps AS c, regions AS r
+		WHERE t.sector_id = $1 AND t.camp_id = c.id AND t.region_id = r.id`,
+		sectorID, sectorCode, at)
+}
+
+// RewriteCodesUnderRegion recomposes every tent code under the region after
+// its place code changed.
+func (r *TentRepository) RewriteCodesUnderRegion(ctx context.Context, regionID uuid.UUID, regionCode string, at time.Time) error {
+	return r.rewriteCodes(ctx, `
+		UPDATE tents AS t
+		SET code = s.code || '-' || $2 || '-C' || lpad(c.number::text, 2, '0') || '-T' || lpad(t.number::text, 3, '0'),
+		    updated_at = $3
+		FROM camps AS c, sectors AS s
+		WHERE t.region_id = $1 AND t.camp_id = c.id AND t.sector_id = s.id`,
+		regionID, regionCode, at)
+}
+
+func (r *TentRepository) rewriteCodes(ctx context.Context, query string, nodeID uuid.UUID, placeCode string, at time.Time) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, query, nodeID, placeCode, at.UTC().Truncate(time.Microsecond))
+	if pg.IsUniqueViolation(err, tentCodeConstraint) {
+		return domain.ErrTentCodeTaken
+	}
+	if err != nil {
+		return fmt.Errorf("rewrite tent codes: %w", err)
+	}
+	return nil
+}
+
 func (r *TentRepository) List(ctx context.Context, in app.TentFilter) ([]*domain.Tent, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {

@@ -15,10 +15,11 @@ import (
 type Sectors struct {
 	base
 	sectors sectorStore
+	tents   placeCodeRewriter
 }
 
-func NewSectors(tx Transactor, sectors sectorStore, log audit.Recorder, now func() time.Time) *Sectors {
-	return &Sectors{base: base{tx: tx, log: log, now: now}, sectors: sectors}
+func NewSectors(tx Transactor, sectors sectorStore, tents placeCodeRewriter, log audit.Recorder, now func() time.Time) *Sectors {
+	return &Sectors{base: base{tx: tx, log: log, now: now}, sectors: sectors, tents: tents}
 }
 
 // Create adds a sector. A sector hangs off the company itself, so only
@@ -68,11 +69,17 @@ func (s *Sectors) Update(ctx context.Context, id uuid.UUID, code, name string) (
 			return err
 		}
 		before := sectorRecord(sector)
+		beforeCode := sector.Code
 		if err := sector.Update(code, name, s.now()); err != nil {
 			return err
 		}
 		if err := s.sectors.Update(ctx, sector); err != nil {
 			return err
+		}
+		if sector.Code != beforeCode {
+			if err := s.tents.RewriteCodesUnderSector(ctx, sector.ID, sector.Code, s.now()); err != nil {
+				return err
+			}
 		}
 		return s.record(ctx, actor, entitySector, didUpdate, id, before, sectorRecord(sector), nil)
 	})

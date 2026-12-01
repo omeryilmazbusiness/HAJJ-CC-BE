@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -774,6 +775,61 @@ func (r *Tents) Delete(ctx context.Context, id uuid.UUID) error {
 		return domain.ErrTentInUse
 	}
 	delete(r.s.tents, id)
+	return nil
+}
+
+func (r *Tents) RewriteCodesUnderSector(ctx context.Context, sectorID uuid.UUID, sectorCode string, at time.Time) error {
+	return r.rewriteCodes(ctx, at, func(tent domain.Tent) bool { return tent.SectorID == sectorID },
+		func(tent domain.Tent, camp domain.Camp, region domain.Region) domain.TentPlace {
+			return domain.TentPlace{SectorCode: sectorCode, RegionCode: region.Code, CampNumber: camp.Number}
+		})
+}
+
+func (r *Tents) RewriteCodesUnderRegion(ctx context.Context, regionID uuid.UUID, regionCode string, at time.Time) error {
+	return r.rewriteCodes(ctx, at, func(tent domain.Tent) bool { return tent.RegionID == regionID },
+		func(tent domain.Tent, camp domain.Camp, region domain.Region) domain.TentPlace {
+			sector := r.s.sectors[tent.SectorID]
+			return domain.TentPlace{SectorCode: sector.Code, RegionCode: regionCode, CampNumber: camp.Number}
+		})
+}
+
+func (r *Tents) rewriteCodes(ctx context.Context, at time.Time, match func(domain.Tent) bool, place func(domain.Tent, domain.Camp, domain.Region) domain.TentPlace) error {
+	tenantID, done, err := r.s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	next := maps.Clone(r.s.tents)
+	for id, tent := range r.s.tents {
+		if tent.TenantID != tenantID || !match(tent) {
+			continue
+		}
+		camp, ok := r.s.camps[tent.CampID]
+		if !ok {
+			return domain.ErrCampNotFound
+		}
+		region, ok := r.s.regions[tent.RegionID]
+		if !ok {
+			return domain.ErrRegionNotFound
+		}
+		tent.Code = domain.ComposeTentCode(place(tent, camp, region), tent.Number)
+		tent.UpdatedAt = at.UTC().Truncate(time.Microsecond)
+		next[id] = tent
+	}
+	for id, tent := range next {
+		if tent.TenantID != tenantID {
+			continue
+		}
+		for otherID, other := range next {
+			if otherID == id || other.TenantID != tenantID {
+				continue
+			}
+			if strings.EqualFold(other.Code, tent.Code) {
+				return domain.ErrTentCodeTaken
+			}
+		}
+	}
+	r.s.tents = next
 	return nil
 }
 

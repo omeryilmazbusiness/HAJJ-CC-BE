@@ -196,12 +196,14 @@ M2'de bilinçli olarak ertelenenler:
 
 ### M3 — Organization Topology kararları
 
-- **Ağaç:** sezon → sektör → bölge → kamp → çadır. Düğümler kiracı verisidir;
-  yol kimlikleri (sector/region/camp/tent) denormalize tutulur; kapsam kontrolü
-  ağacı yürümek zorunda kalmaz.
-- **Paket:** ayrı bir topoloji varlığı değil. Hac çadırının `package.tier`
-  (`standard`/`vip`) ve `package.grade` (`A`–`E`) alanlarıdır. Paket şartnamesi
-  M13'e aittir.
+- **Ağaç:** sektör → bölge → kamp → çadır; kamplar bir sezona bağlanır (sezon
+  ağaç düğümü değildir). Düğümler kiracı verisidir; yol kimlikleri
+  (sector/region/camp/tent) denormalize tutulur; kapsam kontrolü ağacı yürümek
+  zorunda kalmaz. Sektör/bölge place code değişince altındaki çadır kodları
+  yeniden hesaplanır.
+- **Paket:** ayrı bir topoloji varlığı değil. Hac çadırının `service_class`
+  (`standard`/`vip`) ve `quality_grade` (`A`–`E`) alanlarıdır. Paket şartnamesi
+  M13'e aittir. Yüklenici dizini ince tutulur; pasif firmaya bileşen atanamaz.
 - **Kapsam koruması:** principal'ın atamalarından bir `scope.Set` üretilir.
   Okuma ve yazma bu kümenin içinde daralır; dışarıdaki düğümler `out_of_scope`
   ile reddedilir. Liste cevaplarında ata düğümler `in_scope: false` ile

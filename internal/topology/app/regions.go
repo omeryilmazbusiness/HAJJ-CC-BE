@@ -18,10 +18,11 @@ type Regions struct {
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.Sector, error)
 	}
 	regions regionStore
+	tents   placeCodeRewriter
 }
 
-func NewRegions(tx Transactor, sectors sectorStore, regions regionStore, log audit.Recorder, now func() time.Time) *Regions {
-	return &Regions{base: base{tx: tx, log: log, now: now}, sectors: sectors, regions: regions}
+func NewRegions(tx Transactor, sectors sectorStore, regions regionStore, tents placeCodeRewriter, log audit.Recorder, now func() time.Time) *Regions {
+	return &Regions{base: base{tx: tx, log: log, now: now}, sectors: sectors, regions: regions, tents: tents}
 }
 
 // Create adds a region to a sector the caller manages.
@@ -73,11 +74,17 @@ func (s *Regions) Update(ctx context.Context, id uuid.UUID, attrs domain.RegionA
 			return err
 		}
 		before := regionRecord(region)
+		beforeCode := region.Code
 		if err := region.Update(attrs, s.now()); err != nil {
 			return err
 		}
 		if err := s.regions.Update(ctx, region); err != nil {
 			return err
+		}
+		if region.Code != beforeCode {
+			if err := s.tents.RewriteCodesUnderRegion(ctx, region.ID, region.Code, s.now()); err != nil {
+				return err
+			}
 		}
 		return s.record(ctx, actor, entityRegion, didUpdate, id, before, regionRecord(region), nil)
 	})

@@ -175,6 +175,12 @@ type (
 		Delete(ctx context.Context, id uuid.UUID) error
 		List(ctx context.Context, f TentFilter) ([]*domain.Tent, error)
 	}
+	// placeCodeRewriter keeps resolvable tent codes in step when a sector or
+	// region place code changes. Codes are denormalized onto each tent.
+	placeCodeRewriter interface {
+		RewriteCodesUnderSector(ctx context.Context, sectorID uuid.UUID, sectorCode string, at time.Time) error
+		RewriteCodesUnderRegion(ctx context.Context, regionID uuid.UUID, regionCode string, at time.Time) error
+	}
 	contractorStore interface {
 		Insert(ctx context.Context, c *domain.Contractor) error
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error)

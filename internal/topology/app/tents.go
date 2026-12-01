@@ -132,14 +132,23 @@ func (s *Tents) ensureNamesFree(ctx context.Context, campID uuid.UUID, tents []*
 	return domain.ErrTentImportInvalid.WithFields(fields)
 }
 
+// ensureContractors checks every assigned firm exists and is active, and
+// replaces the client-supplied name with the directory's so a tent cannot
+// carry a forged or stale contractor name.
 func (s *Tents) ensureContractors(ctx context.Context, assignments []domain.ComponentAssignment) error {
-	for _, a := range assignments {
+	for i := range assignments {
+		a := &assignments[i]
 		if a.ContractorID == uuid.Nil {
 			continue
 		}
-		if _, err := s.contractors.FindByID(ctx, a.ContractorID); err != nil {
+		contractor, err := s.contractors.FindByID(ctx, a.ContractorID)
+		if err != nil {
 			return err
 		}
+		if contractor.Status != domain.ContractorActive {
+			return domain.ErrContractorInactive
+		}
+		a.ContractorName = contractor.Name
 	}
 	return nil
 }
