@@ -185,8 +185,8 @@ func (t *Task) Start(now time.Time) error {
 	return nil
 }
 
-// Complete moves open/in_progress → done when the program does not require
-// field verification. Imtithal must go through SubmitForTest → Verify.
+// Complete is refused for every operational program: done is reached only via
+// SubmitForTest (with photo evidence) then Verify by a Field Test Engineer.
 func (t *Task) Complete(now time.Time) error {
 	if PolicyFor(t.Program).RequiresVerification() {
 		return ErrTaskTransition

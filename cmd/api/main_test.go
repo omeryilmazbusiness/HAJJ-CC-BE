@@ -1097,13 +1097,21 @@ func TestWorkManagementJourney(t *testing.T) {
 	if task.Status != "in_progress" {
 		t.Fatalf("status %q", task.Status)
 	}
-	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/complete", admin).want(http.StatusOK, "").decode(&task)
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/complete", admin).want(http.StatusConflict, "task_transition_invalid")
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/evidence", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"kind": "photo", "object_key": "uploads/hvac-done.jpg", "content_type": "image/jpeg",
+	}}).want(http.StatusCreated, "")
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/submit-test", admin).want(http.StatusOK, "").decode(&task)
+	if task.Status != "ready_to_test" {
+		t.Fatalf("status %q", task.Status)
+	}
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/verify", admin).want(http.StatusOK, "").decode(&task)
 	if task.Status != "done" {
 		t.Fatalf("status %q", task.Status)
 	}
 
 	trail := actions(s.auditTrail(account.ID))
-	for _, want := range []string{"sla_profile.created", "task.created", "task.assigned", "task.started", "task.completed"} {
+	for _, want := range []string{"sla_profile.created", "task.created", "task.assigned", "task.started", "task.submitted_for_test", "task.verified"} {
 		if !slices.Contains(trail, want) {
 			t.Errorf("audit missing %s in %v", want, trail)
 		}
@@ -1185,8 +1193,9 @@ func TestOperationalProgramsJourney(t *testing.T) {
 	}
 
 	var qq struct {
-		Program string `json:"program"`
-		Status  string `json:"status"`
+		ID      uuid.UUID `json:"id"`
+		Program string    `json:"program"`
+		Status  string    `json:"status"`
 	}
 	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
 		"title": "Extra mattresses", "program": "quality_quantity",
@@ -1194,5 +1203,14 @@ func TestOperationalProgramsJourney(t *testing.T) {
 	}}).want(http.StatusCreated, "").decode(&qq)
 	if qq.Program != "quality_quantity" {
 		t.Fatalf("qq program %s", qq.Program)
+	}
+	s.do("POST", "/api/v1/tasks/"+qq.ID.String()+"/complete", admin).want(http.StatusConflict, "task_transition_invalid")
+	s.do("POST", "/api/v1/tasks/"+qq.ID.String()+"/evidence", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"kind": "photo", "object_key": "uploads/qq-mattress.jpg",
+	}}).want(http.StatusCreated, "")
+	s.do("POST", "/api/v1/tasks/"+qq.ID.String()+"/submit-test", admin).want(http.StatusOK, "").decode(&qq)
+	s.do("POST", "/api/v1/tasks/"+qq.ID.String()+"/verify", admin).want(http.StatusOK, "").decode(&qq)
+	if qq.Status != "done" {
+		t.Fatalf("qq status %q", qq.Status)
 	}
 }

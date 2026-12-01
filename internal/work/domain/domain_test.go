@@ -55,11 +55,17 @@ func TestTaskLifecycleAndSLA(t *testing.T) {
 	if err := task.Assign(uuid.New(), now.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := task.Complete(now.Add(3 * time.Minute)); err != nil {
+	if err := task.Complete(now.Add(3 * time.Minute)); !errors.Is(err, domain.ErrTaskTransition) {
+		t.Fatalf("complete bypass: %v", err)
+	}
+	if err := task.SubmitForTest(1, now.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := task.Assign(uuid.New(), now.Add(4*time.Minute)); !errors.Is(err, domain.ErrTaskClosed) {
-		t.Fatalf("assign after complete: %v", err)
+	if err := task.Verify(now.Add(4 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Assign(uuid.New(), now.Add(5*time.Minute)); !errors.Is(err, domain.ErrTaskClosed) {
+		t.Fatalf("assign after verify: %v", err)
 	}
 }
 
@@ -112,18 +118,29 @@ func TestImtithalRequiresEvidenceAndVerification(t *testing.T) {
 	}
 }
 
-func TestQualityQuantityRejectsReadyToTest(t *testing.T) {
+func TestAllProgramsRequirePhotoAndVerify(t *testing.T) {
 	now := time.Now().UTC()
-	task, err := domain.NewTask(uuid.New(), uuid.New(), uuid.New(), scope.Path{}, domain.TaskAttributes{
-		Title: "Extra mattresses", Program: domain.ProgramQualityQuantity,
-	}, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := task.SubmitForTest(1, now); !errors.Is(err, domain.ErrTaskTransition) {
-		t.Fatalf("qq submit: %v", err)
-	}
-	if err := task.Complete(now); err != nil {
-		t.Fatal(err)
+	for _, program := range []string{domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity} {
+		task, err := domain.NewTask(uuid.New(), uuid.New(), uuid.New(), scope.Path{}, domain.TaskAttributes{
+			Title: "Check item", Program: program,
+		}, nil, now)
+		if err != nil {
+			t.Fatalf("%s: %v", program, err)
+		}
+		if err := task.Complete(now); !errors.Is(err, domain.ErrTaskTransition) {
+			t.Fatalf("%s complete bypass: %v", program, err)
+		}
+		if err := task.SubmitForTest(0, now); !errors.Is(err, domain.ErrEvidenceRequired) {
+			t.Fatalf("%s evidence: %v", program, err)
+		}
+		if err := task.SubmitForTest(1, now); err != nil {
+			t.Fatalf("%s submit: %v", program, err)
+		}
+		if err := task.Verify(now.Add(time.Minute)); err != nil {
+			t.Fatalf("%s verify: %v", program, err)
+		}
+		if task.Status != domain.StatusDone {
+			t.Fatalf("%s status %s", program, task.Status)
+		}
 	}
 }

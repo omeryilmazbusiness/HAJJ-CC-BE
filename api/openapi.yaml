@@ -84,8 +84,9 @@ tags:
       operational programs (Cahiziye, Imtithal, Quality & Quantity).
       Creates need `task.create`; assignment needs `task.assign`; SLA
       profiles need `sla.manage` company-wide. Reads need `task.read.subtree`.
-      Imtithal ready-to-test needs `task.submit_test` plus evidence; field
-      verification needs `task.verify`. Plan imports need `program.import`.
+      Every program closes the same way: evidence photo → `task.submit_test`
+      (`ready_to_test`) → Field Test Engineer `task.verify` → `done`.
+      Plan imports need `program.import`.
   - name: Operations
     description: Health probes and this document.
 
@@ -2574,7 +2575,10 @@ paths:
       tags: [Work]
       operationId: completeTask
       summary: Complete a task
-      description: "Requires `task.create`. Errors: `task_not_found`, `task_transition_invalid`, `out_of_scope`."
+      description: |
+        Requires `task.create`. Operational programs refuse this route
+        (`task_transition_invalid`); use evidence → `submit-test` → `verify`.
+        Errors: `task_not_found`, `task_transition_invalid`, `out_of_scope`.
       responses:
         "200":
           description: The task is done.
@@ -2742,9 +2746,10 @@ paths:
       operationId: submitTaskForTest
       summary: Mark a task ready to test
       description: |
-        Requires `task.submit_test`. Used by Camp Managers on Imtithal (and
-        optionally Cahiziye) after evidence is attached. Errors: `task_not_found`,
-        `task_evidence_required`, `task_transition_invalid`, `out_of_scope`.
+        Requires `task.submit_test`. Used by Camp Managers on every program
+        (Cahiziye, Imtithal, Quality & Quantity) after a photo is attached.
+        Errors: `task_not_found`, `task_evidence_required`,
+        `task_transition_invalid`, `out_of_scope`.
       responses:
         "200":
           description: The task is ready to test.
@@ -2873,8 +2878,8 @@ paths:
       summary: Spawn an Imtithal checklist across camps
       description: |
         Requires `program.import`. Creates one Imtithal task per checklist
-        item × camp. Camp Managers later attach evidence and submit for test;
-        Field Test Engineers verify. Errors: `work_batch_invalid`, `out_of_scope`.
+        item × camp. Closing is the shared gate: photo → ready_to_test → STE
+        verify. Errors: `work_batch_invalid`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:

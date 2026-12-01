@@ -328,7 +328,7 @@ func DefaultRoles() []RoleTemplate {
 			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.TaskVerify)},
 		{Name: "Region Supervisor", Description: "Supervises the camps of one region.",
 			Level: 30, ScopeType: ScopeRegion, Permissions: append(slices.Clone(manager), authz.TaskVerify)},
-		{Name: "Field Test Engineer", Description: "Verifies Imtithal ready-to-test work in the field.",
+		{Name: "Field Test Engineer", Description: "Verifies ready-to-test work (Cahiziye, Imtithal, Q&Q) in the field.",
 			Level: 35, ScopeType: ScopeRegion,
 			Permissions: []authz.Permission{authz.TaskReadSubtree, authz.TaskVerify, authz.ChecklistSubmit}},
 		{Name: "Camp Manager", Description: "Manages one camp, its tents and its amirs.",

@@ -161,15 +161,18 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 Üç temel iş **ayrı görev sistemleri değil**; M4 görev motoru üzerinde üç
 **program politikası**dır (Strategy / Open-Closed):
 
-| Program | Kaynak | Yaşam döngüsü | Kim |
-|---------|--------|---------------|-----|
-| **Cahiziye** | Excel/plan satırları → `POST …/cahiziye/imports` | klasik veya isteğe bağlı RTT | GPM `program.import` |
-| **İmtihal** | Nusuk checklist → `POST …/imtithal/checklists` (madde × kamp) | open → … → **ready_to_test** (foto zorunlu) → **done** (STE) | Camp Manager `task.submit_test`; Field Test Engineer `task.verify` |
-| **Quality & Quantity** | bölge/kamp özel istekleri | klasik task (`complete`) | `task.create` |
+| Program | Kaynak | Kim oluşturur |
+|---------|--------|---------------|
+| **Cahiziye** | Excel/plan satırları → `POST …/cahiziye/imports` | GPM `program.import` |
+| **İmtihal** | Nusuk checklist → `POST …/imtithal/checklists` (madde × kamp) | GPM `program.import` |
+| **Quality & Quantity** | bölge/kamp özel istekleri → `POST /tasks` | `task.create` |
+
+**Ortak kapanış (üçünde de zorunlu):** foto kanıt → `submit-test`
+(`ready_to_test`) → Field Test Engineer `verify` → `done`. `complete` uçları
+her programda reddedilir.
 
 - Tek `tasks` tablosu + `program` ayracı; `work_batches` import/spawn koşusunu
   gruplar; `task_evidence.object_key` M6’ya kadar opak depolama referansıdır.
-- İmtihal’de `complete` yasak; yalnızca `submit-test` → `verify`.
 - Yeni varsayılan rol: **Field Test Engineer** (bölge, seviye 35).
 
 ### M4 — Work Management kararları

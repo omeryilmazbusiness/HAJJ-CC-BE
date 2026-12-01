@@ -3,9 +3,9 @@ package domain
 // Operational programs that share the task engine but differ in provenance
 // and lifecycle policy (Open/Closed: new programs add a policy, not a table).
 const (
-	ProgramCahiziye         = "cahiziye"
-	ProgramImtithal         = "imtithal"
-	ProgramQualityQuantity  = "quality_quantity"
+	ProgramCahiziye        = "cahiziye"
+	ProgramImtithal        = "imtithal"
+	ProgramQualityQuantity = "quality_quantity"
 )
 
 // Batch sources explain how a work_batch was produced.
@@ -16,6 +16,7 @@ const (
 )
 
 // ProgramPolicy is the strategy for one operational program.
+// All three programs close the same way: evidence → ready_to_test → STE verify → done.
 type ProgramPolicy interface {
 	Code() string
 	// RequiresVerification means done is reached only via ready_to_test → verify.
@@ -24,33 +25,20 @@ type ProgramPolicy interface {
 	AllowsReadyToTest() bool
 }
 
-type cahiziyePolicy struct{}
-type imtithalPolicy struct{}
-type qqPolicy struct{}
+type verificationPolicy struct{ code string }
 
-func (cahiziyePolicy) Code() string               { return ProgramCahiziye }
-func (cahiziyePolicy) RequiresVerification() bool { return false }
-func (cahiziyePolicy) AllowsReadyToTest() bool    { return true } // optional inspection gate
+func (p verificationPolicy) Code() string               { return p.code }
+func (p verificationPolicy) RequiresVerification() bool { return true }
+func (p verificationPolicy) AllowsReadyToTest() bool    { return true }
 
-func (imtithalPolicy) Code() string               { return ProgramImtithal }
-func (imtithalPolicy) RequiresVerification() bool { return true }
-func (imtithalPolicy) AllowsReadyToTest() bool    { return true }
-
-func (qqPolicy) Code() string               { return ProgramQualityQuantity }
-func (qqPolicy) RequiresVerification() bool { return false }
-func (qqPolicy) AllowsReadyToTest() bool    { return false }
-
-// PolicyFor returns the strategy for a program code; unknown → Quality & Quantity.
+// PolicyFor returns the strategy for a program code.
+// Unknown codes still get the shared field-verification gate.
 func PolicyFor(program string) ProgramPolicy {
 	switch program {
-	case ProgramCahiziye:
-		return cahiziyePolicy{}
-	case ProgramImtithal:
-		return imtithalPolicy{}
-	case ProgramQualityQuantity:
-		return qqPolicy{}
+	case ProgramCahiziye, ProgramImtithal, ProgramQualityQuantity:
+		return verificationPolicy{code: program}
 	default:
-		return qqPolicy{}
+		return verificationPolicy{code: ProgramQualityQuantity}
 	}
 }
 
