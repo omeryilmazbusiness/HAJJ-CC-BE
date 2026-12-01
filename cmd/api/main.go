@@ -204,16 +204,18 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
-	// --- work management (M4 engine + M5 programs) ---
+	// --- work management (M4 engine + M5 programs + multi-site units) ---
 	slaProfiles := workpg.NewSLARepository(db)
 	workTasks := workpg.NewTaskRepository(db)
+	workUnits := workpg.NewUnitRepository(db)
 	workBatches := workpg.NewBatchRepository(db)
 	workEvidence := workpg.NewEvidenceRepository(db)
 	outbox := workpg.NewOutboxRepository(db)
+	places := tentPlaceEnumerator{tents: tents}
 	workhttp.NewHandler(rsp,
 		workapp.NewSLAProfiles(db, slaProfiles, auditLog, time.Now),
-		workapp.NewTasks(db, workTasks, slaProfiles, workEvidence, outbox, locator, auditLog, time.Now),
-		workapp.NewPrograms(db, workBatches, workTasks, slaProfiles, outbox, locator, auditLog, time.Now),
+		workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now),
+		workapp.NewPrograms(db, workBatches, workTasks, workUnits, slaProfiles, outbox, locator, places, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- identity: user management, which needs to know the tree ---
@@ -340,4 +342,34 @@ func (d scopeDirectory) Locate(ctx context.Context, kind scope.Kind, id uuid.UUI
 		return scope.Path{}, identitydomain.ErrScopeNotFound
 	}
 	return path, err
+}
+
+// tentPlaceEnumerator expands a camp into tent paths for multi-site tasks.
+type tentPlaceEnumerator struct {
+	tents *topologypg.TentRepository
+}
+
+func (e tentPlaceEnumerator) ListTentPaths(ctx context.Context, campID uuid.UUID) ([]scope.Path, error) {
+	const pageSize = 500
+	out := make([]scope.Path, 0, pageSize)
+	var after uuid.UUID
+	for {
+		page, err := e.tents.List(ctx, topologyapp.TentFilter{
+			Visible: scope.All(), CampID: campID, After: after, Limit: pageSize,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, t := range page {
+			out = append(out, t.Path())
+		}
+		if len(page) < pageSize {
+			break
+		}
+		after = page[len(page)-1].ID
+	}
+	return out, nil
 }

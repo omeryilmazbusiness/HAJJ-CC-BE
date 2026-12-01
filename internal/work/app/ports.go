@@ -25,6 +25,11 @@ type PathLocator interface {
 	Locate(ctx context.Context, kind scope.Kind, id uuid.UUID) (scope.Path, error)
 }
 
+// PlaceEnumerator expands a parent place into the sites a task must cover.
+type PlaceEnumerator interface {
+	ListTentPaths(ctx context.Context, campID uuid.UUID) ([]scope.Path, error)
+}
+
 const (
 	DefaultPageSize = 50
 	MaxPageSize     = 200
@@ -89,8 +94,18 @@ type (
 	evidenceStore interface {
 		Insert(ctx context.Context, e *domain.TaskEvidence) error
 		CountByTask(ctx context.Context, taskID uuid.UUID) (int, error)
+		CountByUnit(ctx context.Context, unitID uuid.UUID) (int, error)
 		ListByTask(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskEvidence, error)
+		ListByUnit(ctx context.Context, unitID uuid.UUID) ([]*domain.TaskEvidence, error)
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskEvidence, error)
+	}
+	unitStore interface {
+		Insert(ctx context.Context, u *domain.TaskUnit) error
+		InsertMany(ctx context.Context, units []*domain.TaskUnit) error
+		FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskUnit, error)
+		LockByID(ctx context.Context, id uuid.UUID) (*domain.TaskUnit, error)
+		Update(ctx context.Context, u *domain.TaskUnit) error
+		ListByTask(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskUnit, error)
 	}
 	outboxStore interface {
 		Insert(ctx context.Context, e *domain.OutboxEvent) error
@@ -104,6 +119,10 @@ const (
 	entitySLA      = "sla_profile"
 	entityBatch    = "work_batch"
 	entityEvidence = "task_evidence"
+	entityUnit     = "task_unit"
+
+	// ExpandTent asks create/import to open one unit per tent under a camp.
+	ExpandTent = "tent"
 
 	didCreate     = ".created"
 	didUpdate     = ".updated"

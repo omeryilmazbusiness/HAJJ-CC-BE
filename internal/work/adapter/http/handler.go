@@ -53,6 +53,10 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	read("GET /api/v1/tasks/{id}/evidence", h.listEvidence)
 	write("POST /api/v1/tasks/{id}/submit-test", authz.TaskSubmitTest, h.submitTest)
 	write("POST /api/v1/tasks/{id}/verify", authz.TaskVerify, h.verifyTask)
+	read("GET /api/v1/tasks/{id}/units", h.listUnits)
+	write("POST /api/v1/tasks/{id}/units/{unitId}/evidence", authz.TaskSubmitTest, h.addUnitEvidence)
+	write("POST /api/v1/tasks/{id}/units/{unitId}/submit-test", authz.TaskSubmitTest, h.submitUnit)
+	write("POST /api/v1/tasks/{id}/units/{unitId}/verify", authz.TaskVerify, h.verifyUnit)
 
 	write("POST /api/v1/programs/cahiziye/imports", authz.ProgramImport, h.importCahiziye)
 	write("POST /api/v1/programs/imtithal/checklists", authz.ProgramImport, h.spawnImtithal)
@@ -220,6 +224,7 @@ type taskRequest struct {
 	ScopeID      *uuid.UUID `json:"scope_id"`
 	SLAProfileID *uuid.UUID `json:"sla_profile_id"`
 	AssigneeID   *uuid.UUID `json:"assignee_id"`
+	ExpandUnits  string     `json:"expand_units"`
 }
 
 type assignRequest struct {
@@ -258,13 +263,34 @@ type taskResponse struct {
 	LastEscalationAt *time.Time `json:"last_escalation_at"`
 	StartedAt        *time.Time `json:"started_at"`
 	CompletedAt      *time.Time `json:"completed_at"`
+	UnitsTotal       int        `json:"units_total"`
+	UnitsDone        int        `json:"units_done"`
+	ProgressPercent  int        `json:"progress_percent"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+type unitResponse struct {
+	ID          uuid.UUID  `json:"id"`
+	TaskID      uuid.UUID  `json:"task_id"`
+	Status      string     `json:"status"`
+	ScopeKind   string     `json:"scope_kind"`
+	ScopeID     *uuid.UUID `json:"scope_id"`
+	SectorID    *uuid.UUID `json:"sector_id"`
+	RegionID    *uuid.UUID `json:"region_id"`
+	CampID      *uuid.UUID `json:"camp_id"`
+	TentID      *uuid.UUID `json:"tent_id"`
+	StartedAt   *time.Time `json:"started_at"`
+	SubmittedAt *time.Time `json:"submitted_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 type evidenceResponse struct {
 	ID          uuid.UUID `json:"id"`
 	TaskID      uuid.UUID `json:"task_id"`
+	UnitID      uuid.UUID `json:"unit_id"`
 	Kind        string    `json:"kind"`
 	ObjectKey   string    `json:"object_key"`
 	ContentType string    `json:"content_type"`
@@ -314,13 +340,25 @@ func toTask(t *domain.Task) taskResponse {
 		DueAt: optTime(t.DueAt), WarnAt: optTime(t.WarnAt), BreachAt: optTime(t.BreachAt),
 		WarnSent: t.WarnSent, BreachedHandled: t.BreachedHandled, LastEscalationAt: optTime(t.LastEscalationAt),
 		StartedAt: optTime(t.StartedAt), CompletedAt: optTime(t.CompletedAt),
+		UnitsTotal: t.UnitsTotal, UnitsDone: t.UnitsDone, ProgressPercent: t.ProgressPercent(),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+	}
+}
+
+func toUnit(u *domain.TaskUnit) unitResponse {
+	return unitResponse{
+		ID: u.ID, TaskID: u.TaskID, Status: u.Status,
+		ScopeKind: string(u.Path.Kind()), ScopeID: optID(u.Path.NodeID()),
+		SectorID: optID(u.Path.SectorID), RegionID: optID(u.Path.RegionID),
+		CampID: optID(u.Path.CampID), TentID: optID(u.Path.TentID),
+		StartedAt: optTime(u.StartedAt), SubmittedAt: optTime(u.SubmittedAt), CompletedAt: optTime(u.CompletedAt),
+		CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
 	}
 }
 
 func toEvidence(e *domain.TaskEvidence) evidenceResponse {
 	return evidenceResponse{
-		ID: e.ID, TaskID: e.TaskID, Kind: e.Kind, ObjectKey: e.ObjectKey,
+		ID: e.ID, TaskID: e.TaskID, UnitID: e.UnitID, Kind: e.Kind, ObjectKey: e.ObjectKey,
 		ContentType: e.ContentType, UploadedBy: e.UploadedBy, CreatedAt: e.CreatedAt,
 	}
 }
@@ -340,7 +378,7 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) error {
 	}
 	in := app.CreateTask{
 		Title: req.Title, Description: req.Description, Priority: req.Priority,
-		Program: req.Program, ExternalCode: req.ExternalCode,
+		Program: req.Program, ExternalCode: req.ExternalCode, ExpandUnits: req.ExpandUnits,
 		ScopeKind: scope.Kind(req.ScopeKind),
 	}
 	if req.ID != nil {
@@ -456,6 +494,85 @@ func (h *Handler) verifyTask(w http.ResponseWriter, r *http.Request) error {
 	return h.moveTask(w, r, h.tasks.Verify)
 }
 
+func unitPathID(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue("unitId"))
+	if err != nil {
+		return uuid.Nil, domain.ErrUnitNotFound
+	}
+	return id, nil
+}
+
+func (h *Handler) listUnits(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	rows, err := h.tasks.ListUnits(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	items := make([]unitResponse, 0, len(rows))
+	for _, u := range rows {
+		items = append(items, toUnit(u))
+	}
+	return writeList(w, items, uuid.Nil)
+}
+
+func (h *Handler) addUnitEvidence(w http.ResponseWriter, r *http.Request) error {
+	taskID, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	unitID, err := unitPathID(r)
+	if err != nil {
+		return err
+	}
+	var req evidenceRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if req.Kind == "" {
+		req.Kind = domain.EvidencePhoto
+	}
+	ev, err := h.tasks.AddUnitEvidence(r.Context(), taskID, unitID, req.Kind, req.ObjectKey, req.ContentType)
+	if err != nil {
+		return err
+	}
+	return created(w, "/api/v1/tasks/"+taskID.String()+"/units/"+unitID.String()+"/evidence/"+ev.ID.String(), toEvidence(ev))
+}
+
+func (h *Handler) submitUnit(w http.ResponseWriter, r *http.Request) error {
+	taskID, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	unitID, err := unitPathID(r)
+	if err != nil {
+		return err
+	}
+	unit, err := h.tasks.SubmitUnit(r.Context(), taskID, unitID)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toUnit(unit))
+}
+
+func (h *Handler) verifyUnit(w http.ResponseWriter, r *http.Request) error {
+	taskID, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	unitID, err := unitPathID(r)
+	if err != nil {
+		return err
+	}
+	unit, err := h.tasks.VerifyUnit(r.Context(), taskID, unitID)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toUnit(unit))
+}
+
 func (h *Handler) addEvidence(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, domain.ErrTaskNotFound)
 	if err != nil {
@@ -503,6 +620,7 @@ type cahiziyeImportRequest struct {
 		ScopeID      *uuid.UUID `json:"scope_id"`
 		SLAProfileID *uuid.UUID `json:"sla_profile_id"`
 		AssigneeID   *uuid.UUID `json:"assignee_id"`
+		ExpandUnits  string     `json:"expand_units"`
 	} `json:"items"`
 }
 
@@ -518,7 +636,7 @@ func (h *Handler) importCahiziye(w http.ResponseWriter, r *http.Request) error {
 	for _, item := range req.Items {
 		row := app.ImportItem{
 			Code: item.Code, Title: item.Title, Description: item.Description, Priority: item.Priority,
-			ScopeKind: scope.Kind(item.ScopeKind),
+			ScopeKind: scope.Kind(item.ScopeKind), ExpandUnits: item.ExpandUnits,
 		}
 		if row.ScopeKind == "" {
 			row.ScopeKind = scope.Company

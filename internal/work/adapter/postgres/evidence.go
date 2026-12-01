@@ -12,7 +12,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/work/domain"
 )
 
-const evidenceColumns = `id, tenant_id, task_id, kind, object_key, content_type, uploaded_by, created_at`
+const evidenceColumns = `id, tenant_id, task_id, unit_id, kind, object_key, content_type, uploaded_by, created_at`
 
 // EvidenceRepository stores task evidence attachments.
 type EvidenceRepository struct {
@@ -26,12 +26,24 @@ func (r *EvidenceRepository) Insert(ctx context.Context, e *domain.TaskEvidence)
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO task_evidence ("+evidenceColumns+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-		e.ID, e.TenantID, e.TaskID, e.Kind, e.ObjectKey, e.ContentType, e.UploadedBy, e.CreatedAt)
+	_, err = q.Exec(ctx, "INSERT INTO task_evidence ("+evidenceColumns+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+		e.ID, e.TenantID, e.TaskID, e.UnitID, e.Kind, e.ObjectKey, e.ContentType, e.UploadedBy, e.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert task evidence: %w", err)
 	}
 	return nil
+}
+
+func (r *EvidenceRepository) CountByUnit(ctx context.Context, unitID uuid.UUID) (int, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM task_evidence WHERE unit_id = $1`, unitID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count unit evidence: %w", err)
+	}
+	return n, nil
 }
 
 func (r *EvidenceRepository) CountByTask(ctx context.Context, taskID uuid.UUID) (int, error) {
@@ -55,13 +67,19 @@ func (r *EvidenceRepository) ListByTask(ctx context.Context, taskID uuid.UUID) (
 	if err != nil {
 		return nil, fmt.Errorf("list task evidence: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.TaskEvidence, error) {
-		return scanEvidence(row)
-	})
+	return collectEvidence(rows)
+}
+
+func (r *EvidenceRepository) ListByUnit(ctx context.Context, unitID uuid.UUID) ([]*domain.TaskEvidence, error) {
+	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list task evidence: %w", err)
+		return nil, err
 	}
-	return out, nil
+	rows, err := q.Query(ctx, "SELECT "+evidenceColumns+" FROM task_evidence WHERE unit_id = $1 ORDER BY created_at, id", unitID)
+	if err != nil {
+		return nil, fmt.Errorf("list unit evidence: %w", err)
+	}
+	return collectEvidence(rows)
 }
 
 func (r *EvidenceRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskEvidence, error) {
@@ -79,9 +97,19 @@ func (r *EvidenceRepository) FindByID(ctx context.Context, id uuid.UUID) (*domai
 	return e, nil
 }
 
+func collectEvidence(rows pgx.Rows) ([]*domain.TaskEvidence, error) {
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.TaskEvidence, error) {
+		return scanEvidence(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("collect evidence: %w", err)
+	}
+	return out, nil
+}
+
 func scanEvidence(row pgx.Row) (*domain.TaskEvidence, error) {
 	var e domain.TaskEvidence
-	err := row.Scan(&e.ID, &e.TenantID, &e.TaskID, &e.Kind, &e.ObjectKey, &e.ContentType, &e.UploadedBy, &e.CreatedAt)
+	err := row.Scan(&e.ID, &e.TenantID, &e.TaskID, &e.UnitID, &e.Kind, &e.ObjectKey, &e.ContentType, &e.UploadedBy, &e.CreatedAt)
 	if err != nil {
 		return nil, err
 	}

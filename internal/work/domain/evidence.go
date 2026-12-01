@@ -15,15 +15,16 @@ const (
 	EvidenceDocument = "document"
 )
 
-var errEvidenceIDs = errors.New("work: evidence id, tenant id and task id are required")
+var errEvidenceIDs = errors.New("work: evidence id, tenant id, task id and unit id are required")
 
-// TaskEvidence is a proof artifact attached to a task (photo before RTT, etc.).
+// TaskEvidence is a proof artifact attached to one task unit (photo before RTT).
 // object_key is an opaque storage reference; M6 replaces client-supplied keys
 // with server-issued presigned uploads.
 type TaskEvidence struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
 	TaskID      uuid.UUID
+	UnitID      uuid.UUID
 	Kind        string
 	ObjectKey   string
 	ContentType string
@@ -31,9 +32,9 @@ type TaskEvidence struct {
 	CreatedAt   time.Time
 }
 
-// NewTaskEvidence validates and builds an evidence row.
-func NewTaskEvidence(id, tenantID, taskID, uploadedBy uuid.UUID, kind, objectKey, contentType string, now time.Time) (*TaskEvidence, error) {
-	if id == uuid.Nil || tenantID == uuid.Nil || taskID == uuid.Nil || uploadedBy == uuid.Nil {
+// NewTaskEvidence validates and builds an evidence row for a unit.
+func NewTaskEvidence(id, tenantID, taskID, unitID, uploadedBy uuid.UUID, kind, objectKey, contentType string, now time.Time) (*TaskEvidence, error) {
+	if id == uuid.Nil || tenantID == uuid.Nil || taskID == uuid.Nil || unitID == uuid.Nil || uploadedBy == uuid.Nil {
 		return nil, errEvidenceIDs
 	}
 	fields := map[string]string{}
@@ -54,7 +55,7 @@ func NewTaskEvidence(id, tenantID, taskID, uploadedBy uuid.UUID, kind, objectKey
 		return nil, ErrEvidenceInvalid.WithFields(fields)
 	}
 	return &TaskEvidence{
-		ID: id, TenantID: tenantID, TaskID: taskID, Kind: kind,
+		ID: id, TenantID: tenantID, TaskID: taskID, UnitID: unitID, Kind: kind,
 		ObjectKey: objectKey, ContentType: contentType, UploadedBy: uploadedBy,
 		CreatedAt: storable(now),
 	}, nil

@@ -16,15 +16,21 @@ type Programs struct {
 	base
 	batches  batchStore
 	tasks    taskStore
+	units    unitStore
 	profiles slaStore
 	outbox   outboxStore
 	paths    PathLocator
+	places   PlaceEnumerator
 }
 
-func NewPrograms(tx Transactor, batches batchStore, tasks taskStore, profiles slaStore, outbox outboxStore, paths PathLocator, log audit.Recorder, now func() time.Time) *Programs {
+func NewPrograms(
+	tx Transactor, batches batchStore, tasks taskStore, units unitStore, profiles slaStore,
+	outbox outboxStore, paths PathLocator, places PlaceEnumerator, log audit.Recorder, now func() time.Time,
+) *Programs {
 	return &Programs{
 		base: base{tx: tx, log: log, now: now},
-		batches: batches, tasks: tasks, profiles: profiles, outbox: outbox, paths: paths,
+		batches: batches, tasks: tasks, units: units, profiles: profiles,
+		outbox: outbox, paths: paths, places: places,
 	}
 }
 
@@ -38,6 +44,7 @@ type ImportItem struct {
 	ScopeID      uuid.UUID
 	SLAProfileID uuid.UUID
 	AssigneeID   uuid.UUID
+	ExpandUnits  string
 }
 
 // ImportCahiziye creates a batch and one task per plan row (Excel → JSON).
@@ -238,7 +245,16 @@ func (s *Programs) insertProgramTask(ctx context.Context, tenantID, createdBy, b
 	if err != nil {
 		return nil, err
 	}
+	helper := &Tasks{base: s.base, units: s.units, places: s.places, paths: s.paths}
+	unitPaths, err := helper.unitPathsFor(ctx, path, item.ExpandUnits)
+	if err != nil {
+		return nil, err
+	}
+	task.UnitsTotal = len(unitPaths)
 	if err := s.tasks.Insert(ctx, task); err != nil {
+		return nil, err
+	}
+	if err := helper.insertUnits(ctx, task, unitPaths); err != nil {
 		return nil, err
 	}
 	if err := enqueue(ctx, s.outbox, tenantID, domain.EventTaskCreated, taskPayload(task), s.now()); err != nil {

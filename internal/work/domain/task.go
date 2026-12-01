@@ -70,8 +70,45 @@ type Task struct {
 	LastEscalationAt time.Time
 	StartedAt        time.Time
 	CompletedAt      time.Time
+	UnitsTotal       int
+	UnitsDone        int
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+}
+
+// ProgressPercent is how much of the impact area is STE-verified (0–100).
+func (t *Task) ProgressPercent() int {
+	return UnitProgress{Total: t.UnitsTotal, Done: t.UnitsDone}.ProgressPercent()
+}
+
+// SyncFromUnits refreshes counters and rolls the parent status up from units.
+func (t *Task) SyncFromUnits(progress UnitProgress, now time.Time) {
+	now = storable(now)
+	t.UnitsTotal = progress.Total
+	t.UnitsDone = progress.Done
+	active := progress.Total - progress.Cancelled
+	switch {
+	case t.Status == StatusCancelled:
+		// leave cancelled
+	case active > 0 && progress.Done >= active:
+		t.Status = StatusDone
+		if t.CompletedAt.IsZero() {
+			t.CompletedAt = now
+		}
+	case active > 0 && progress.Done+progress.Ready >= active:
+		t.Status = StatusReadyToTest
+		t.CompletedAt = time.Time{}
+	case progress.InProgress > 0 || progress.Ready > 0 || progress.Done > 0:
+		t.Status = StatusInProgress
+		if t.StartedAt.IsZero() {
+			t.StartedAt = now
+		}
+		t.CompletedAt = time.Time{}
+	default:
+		t.Status = StatusOpen
+		t.CompletedAt = time.Time{}
+	}
+	t.UpdatedAt = now
 }
 
 // NewTask builds a task at path for the creator. Deadlines come from profile

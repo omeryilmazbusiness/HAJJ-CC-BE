@@ -84,9 +84,10 @@ tags:
       operational programs (Cahiziye, Imtithal, Quality & Quantity).
       Creates need `task.create`; assignment needs `task.assign`; SLA
       profiles need `sla.manage` company-wide. Reads need `task.read.subtree`.
-      Every program closes the same way: evidence photo → `task.submit_test`
-      (`ready_to_test`) → Field Test Engineer `task.verify` → `done`.
-      Plan imports need `program.import`.
+      A task has an assignee and an impact area. Multi-site work expands into
+      units (e.g. one per tent). Each unit closes with photo → `ready_to_test`
+      → Field Test Engineer `verify`; `progress_percent` is units_done/units_total
+      under the task SLA. Plan imports need `program.import`.
   - name: Operations
     description: Health probes and this document.
 
@@ -2746,10 +2747,10 @@ paths:
       operationId: submitTaskForTest
       summary: Mark a task ready to test
       description: |
-        Requires `task.submit_test`. Used by Camp Managers on every program
-        (Cahiziye, Imtithal, Quality & Quantity) after a photo is attached.
-        Errors: `task_not_found`, `task_evidence_required`,
-        `task_transition_invalid`, `out_of_scope`.
+        Requires `task.submit_test`. Single-unit tasks only after a photo is
+        attached; multi-site tasks use `/units/{unitId}/submit-test`
+        (`task_units_required`). Errors: `task_not_found`, `task_evidence_required`,
+        `task_transition_invalid`, `task_units_required`, `out_of_scope`.
       responses:
         "200":
           description: The task is ready to test.
@@ -2772,7 +2773,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "`task_transition_invalid` or `task_evidence_required`."
+          description: "`task_transition_invalid`, `task_evidence_required` or `task_units_required`."
           content:
             application/problem+json:
               schema:
@@ -2792,8 +2793,9 @@ paths:
       operationId: verifyTask
       summary: Verify a ready-to-test task in the field
       description: |
-        Requires `task.verify`. Field Test Engineers move `ready_to_test` → `done`.
-        Errors: `task_not_found`, `task_transition_invalid`, `out_of_scope`.
+        Requires `task.verify`. Single-unit tasks only; multi-site tasks use
+        `/units/{unitId}/verify` (`task_units_required`). Errors: `task_not_found`,
+        `task_transition_invalid`, `task_units_required`, `out_of_scope`.
       responses:
         "200":
           description: The task is done.
@@ -2811,6 +2813,199 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "404":
           description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid` or `task_units_required`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/units:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Work]
+      operationId: listTaskUnits
+      summary: List places covered by a task
+      description: |
+        Requires `task.read.subtree`. Each unit is one site in the impact area
+        (e.g. one tent). Errors: `task_not_found`.
+      responses:
+        "200":
+          description: Units of the task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskUnitPage"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/units/{unitId}/evidence:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: unitId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: addTaskUnitEvidence
+      summary: Attach photo evidence for one place of a task
+      description: |
+        Requires `task.submit_test`. Errors: `task_not_found`, `task_unit_not_found`,
+        `task_closed`, `task_evidence_invalid`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskEvidenceRequest"
+      responses:
+        "201":
+          description: Evidence attached to the unit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskEvidence"
+        "400":
+          description: "`task_evidence_invalid` or `task_unit_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `task_unit_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/units/{unitId}/submit-test:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: unitId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: submitTaskUnitForTest
+      summary: Mark one place ready to test
+      description: |
+        Requires `task.submit_test` and at least one photo on the unit.
+        Raises parent `progress_percent` only after STE verify. Errors:
+        `task_not_found`, `task_unit_not_found`, `task_evidence_required`,
+        `task_transition_invalid`, `out_of_scope`.
+      responses:
+        "200":
+          description: The unit is ready to test.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskUnit"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `task_unit_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid` or `task_evidence_required`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/units/{unitId}/verify:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: unitId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: verifyTaskUnit
+      summary: Verify one place in the field
+      description: |
+        Requires `task.verify`. Increments parent `units_done` / `progress_percent`.
+        Errors: `task_not_found`, `task_unit_not_found`, `task_transition_invalid`,
+        `out_of_scope`.
+      responses:
+        "200":
+          description: The unit is done.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskUnit"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `task_unit_not_found`."
           content:
             application/problem+json:
               schema:
@@ -4478,10 +4673,14 @@ components:
         scope_kind: { type: string, enum: [company, sector, region, camp, tent], default: company }
         scope_id: { type: [string, "null"], format: uuid }
         sla_profile_id: { type: [string, "null"], format: uuid }
-        assignee_id: { type: [string, "null"], format: uuid }
+        assignee_id: { type: [string, "null"], format: uuid, description: Who owns the work (e.g. Camp Manager for tent coverage). }
+        expand_units:
+          type: string
+          enum: [tent]
+          description: Under a camp scope, open one unit per tent (impact area).
     Task:
       type: object
-      required: [id, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, created_at, updated_at]
+      required: [id, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, units_total, units_done, progress_percent, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
@@ -4508,6 +4707,9 @@ components:
         last_escalation_at: { type: [string, "null"], format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         completed_at: { type: [string, "null"], format: date-time }
+        units_total: { type: integer, minimum: 0 }
+        units_done: { type: integer, minimum: 0 }
+        progress_percent: { type: integer, minimum: 0, maximum: 100, description: STE-verified units / total under SLA. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     TaskPage:
@@ -4528,15 +4730,43 @@ components:
         content_type: { type: string, maxLength: 120 }
     TaskEvidence:
       type: object
-      required: [id, task_id, kind, object_key, uploaded_by, created_at]
+      required: [id, task_id, unit_id, kind, object_key, uploaded_by, created_at]
       properties:
         id: { type: string, format: uuid }
         task_id: { type: string, format: uuid }
+        unit_id: { type: string, format: uuid }
         kind: { type: string, enum: [photo, document] }
         object_key: { type: string }
         content_type: { type: string }
         uploaded_by: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
+    TaskUnit:
+      type: object
+      required: [id, task_id, status, scope_kind, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        status: { type: string, enum: [open, in_progress, ready_to_test, done, cancelled] }
+        scope_kind: { type: string, enum: [company, sector, region, camp, tent] }
+        scope_id: { type: [string, "null"], format: uuid }
+        sector_id: { type: [string, "null"], format: uuid }
+        region_id: { type: [string, "null"], format: uuid }
+        camp_id: { type: [string, "null"], format: uuid }
+        tent_id: { type: [string, "null"], format: uuid }
+        started_at: { type: [string, "null"], format: date-time }
+        submitted_at: { type: [string, "null"], format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TaskUnitPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskUnit"
+        next_cursor: { type: [string, "null"], format: uuid }
     TaskEvidencePage:
       type: object
       required: [items, next_cursor]

@@ -171,6 +171,13 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 (`ready_to_test`) → Field Test Engineer `verify` → `done`. `complete` uçları
 her programda reddedilir.
 
+**Atama + etki alanı + ilerleme**
+- Görev bir kişiye atanır (`assignee_id`; çadır işi → ilgili Camp Manager).
+- Etki alanı `scope_*` + isteğe bağlı `expand_units=tent` (kamp altındaki her
+  çadır bir **unit**).
+- Her unit kendi fotosunu yükler → RTT → STE; `progress_percent =
+  units_done / units_total` SLA penceresinde izlenir.
+
 - Tek `tasks` tablosu + `program` ayracı; `work_batches` import/spawn koşusunu
   gruplar; `task_evidence.object_key` M6’ya kadar opak depolama referansıdır.
 - Yeni varsayılan rol: **Field Test Engineer** (bölge, seviye 35).

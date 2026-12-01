@@ -118,6 +118,44 @@ func TestImtithalRequiresEvidenceAndVerification(t *testing.T) {
 	}
 }
 
+func TestTaskProgressFromUnits(t *testing.T) {
+	now := time.Now().UTC()
+	task, err := domain.NewTask(uuid.New(), uuid.New(), uuid.New(), scope.Path{}, domain.TaskAttributes{
+		Title: "Kits", Program: domain.ProgramCahiziye,
+	}, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	units := make([]*domain.TaskUnit, 0, 4)
+	for i := 0; i < 4; i++ {
+		u, err := domain.NewTaskUnit(uuid.New(), task.TenantID, task.ID, scope.Path{
+			SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New(), TentID: uuid.New(),
+		}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		units = append(units, u)
+	}
+	if err := units[0].SubmitForTest(1, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := units[0].Verify(now); err != nil {
+		t.Fatal(err)
+	}
+	task.SyncFromUnits(domain.AggregateUnits(units), now)
+	if task.ProgressPercent() != 25 || task.Status != domain.StatusInProgress {
+		t.Fatalf("progress %+v status %s", task.ProgressPercent(), task.Status)
+	}
+	for _, u := range units[1:] {
+		_ = u.SubmitForTest(1, now)
+		_ = u.Verify(now)
+	}
+	task.SyncFromUnits(domain.AggregateUnits(units), now)
+	if task.ProgressPercent() != 100 || task.Status != domain.StatusDone {
+		t.Fatalf("final %d %s", task.ProgressPercent(), task.Status)
+	}
+}
+
 func TestAllProgramsRequirePhotoAndVerify(t *testing.T) {
 	now := time.Now().UTC()
 	for _, program := range []string{domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity} {

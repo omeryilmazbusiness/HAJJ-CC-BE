@@ -16,21 +16,28 @@ import (
 type Tasks struct {
 	base
 	tasks    taskStore
+	units    unitStore
 	profiles slaStore
 	evidence evidenceStore
 	outbox   outboxStore
 	paths    PathLocator
+	places   PlaceEnumerator
 }
 
-func NewTasks(tx Transactor, tasks taskStore, profiles slaStore, evidence evidenceStore, outbox outboxStore, paths PathLocator, log audit.Recorder, now func() time.Time) *Tasks {
+func NewTasks(
+	tx Transactor, tasks taskStore, units unitStore, profiles slaStore, evidence evidenceStore,
+	outbox outboxStore, paths PathLocator, places PlaceEnumerator, log audit.Recorder, now func() time.Time,
+) *Tasks {
 	return &Tasks{
 		base:  base{tx: tx, log: log, now: now},
-		tasks: tasks, profiles: profiles, evidence: evidence, outbox: outbox, paths: paths,
+		tasks: tasks, units: units, profiles: profiles, evidence: evidence,
+		outbox: outbox, paths: paths, places: places,
 	}
 }
 
 // CreateTask is the input for creating a task. ID may be client-supplied
 // (idempotent retries); uuid.Nil asks the server to mint one.
+// ExpandUnits=ExpandTent under a camp opens one unit per tent (impact area).
 type CreateTask struct {
 	ID           uuid.UUID
 	Title        string
@@ -43,6 +50,7 @@ type CreateTask struct {
 	ScopeID      uuid.UUID
 	SLAProfileID uuid.UUID
 	AssigneeID   uuid.UUID
+	ExpandUnits  string
 }
 
 func (s *Tasks) Create(ctx context.Context, in CreateTask) (*domain.Task, error) {
@@ -79,13 +87,23 @@ func (s *Tasks) Create(ctx context.Context, in CreateTask) (*domain.Task, error)
 		if task, err = domain.NewTask(id, actor.TenantID, actor.UserID, path, attrs, profile, s.now()); err != nil {
 			return err
 		}
+		unitPaths, err := s.unitPathsFor(ctx, path, in.ExpandUnits)
+		if err != nil {
+			return err
+		}
+		task.UnitsTotal = len(unitPaths)
 		if err := s.tasks.Insert(ctx, task); err != nil {
+			return err
+		}
+		if err := s.insertUnits(ctx, task, unitPaths); err != nil {
 			return err
 		}
 		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskCreated, taskPayload(task), s.now()); err != nil {
 			return err
 		}
-		return s.record(ctx, actor, entityTask, didCreate, task.ID, nil, taskRecord(task), nil)
+		return s.record(ctx, actor, entityTask, didCreate, task.ID, nil, taskRecord(task), map[string]any{
+			"units_total": task.UnitsTotal, "assignee_id": nullID(task.AssigneeID),
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -136,82 +154,36 @@ func (s *Tasks) Cancel(ctx context.Context, id uuid.UUID) (*domain.Task, error) 
 	return s.transition(ctx, id, didCancel, (*domain.Task).Cancel, domain.EventTaskCancelled, ensureMutable)
 }
 
+// SubmitForTest is only valid for single-unit tasks; otherwise use SubmitUnit.
 func (s *Tasks) SubmitForTest(ctx context.Context, id uuid.UUID) (*domain.Task, error) {
-	actor, err := caller(ctx)
+	unit, err := s.soleUnit(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	var task *domain.Task
-	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
-		if task, err = s.tasks.LockByID(ctx, id); err != nil {
-			return err
-		}
-		if err := ensureSubmitTest(actor, task.Path); err != nil {
-			return err
-		}
-		count, err := s.evidence.CountByTask(ctx, id)
-		if err != nil {
-			return err
-		}
-		before := taskRecord(task)
-		if err := task.SubmitForTest(count, s.now()); err != nil {
-			return err
-		}
-		if err := s.tasks.Update(ctx, task); err != nil {
-			return err
-		}
-		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskReadyToTest, taskPayload(task), s.now()); err != nil {
-			return err
-		}
-		return s.record(ctx, actor, entityTask, didSubmitTest, id, before, taskRecord(task), map[string]any{"evidence_count": count})
-	})
-	if err != nil {
+	if _, err := s.SubmitUnit(ctx, id, unit.ID); err != nil {
 		return nil, err
 	}
-	return task, nil
+	return s.Get(ctx, id)
 }
 
+// Verify is only valid for single-unit tasks; otherwise use VerifyUnit.
 func (s *Tasks) Verify(ctx context.Context, id uuid.UUID) (*domain.Task, error) {
-	return s.transition(ctx, id, didVerify, (*domain.Task).Verify, domain.EventTaskVerified, ensureVerify)
+	unit, err := s.soleUnit(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.VerifyUnit(ctx, id, unit.ID); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
 }
 
 func (s *Tasks) AddEvidence(ctx context.Context, taskID uuid.UUID, kind, objectKey, contentType string) (*domain.TaskEvidence, error) {
-	actor, err := caller(ctx)
+	unit, err := s.soleUnit(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	id, err := newID()
-	if err != nil {
-		return nil, err
-	}
-	var ev *domain.TaskEvidence
-	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
-		task, err := s.tasks.LockByID(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		if err := ensureSubmitTest(actor, task.Path); err != nil {
-			if err := ensureMutable(actor, task.Path); err != nil {
-				return err
-			}
-		}
-		if task.Status == domain.StatusDone || task.Status == domain.StatusCancelled {
-			return domain.ErrTaskClosed
-		}
-		if ev, err = domain.NewTaskEvidence(id, actor.TenantID, taskID, actor.UserID, kind, objectKey, contentType, s.now()); err != nil {
-			return err
-		}
-		if err := s.evidence.Insert(ctx, ev); err != nil {
-			return err
-		}
-		return s.record(ctx, actor, entityEvidence, didCreate, ev.ID, nil, map[string]any{
-			"task_id": taskID, "kind": ev.Kind, "object_key": ev.ObjectKey,
-		}, nil)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return ev, nil
+	return s.AddUnitEvidence(ctx, taskID, unit.ID, kind, objectKey, contentType)
 }
 
 func (s *Tasks) ListEvidence(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskEvidence, error) {
@@ -232,6 +204,145 @@ func (s *Tasks) ListEvidence(ctx context.Context, taskID uuid.UUID) ([]*domain.T
 		return err
 	})
 	return rows, err
+}
+
+func (s *Tasks) ListUnits(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskUnit, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []*domain.TaskUnit
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		task, err := s.tasks.FindByID(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if err := ensureReadable(actor, task.Path, domain.ErrTaskNotFound); err != nil {
+			return err
+		}
+		rows, err = s.units.ListByTask(ctx, taskID)
+		return err
+	})
+	return rows, err
+}
+
+func (s *Tasks) AddUnitEvidence(ctx context.Context, taskID, unitID uuid.UUID, kind, objectKey, contentType string) (*domain.TaskEvidence, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := newID()
+	if err != nil {
+		return nil, err
+	}
+	var ev *domain.TaskEvidence
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		task, unit, err := s.lockTaskUnit(ctx, taskID, unitID)
+		if err != nil {
+			return err
+		}
+		if err := ensureSubmitTest(actor, task.Path); err != nil {
+			if err := ensureMutable(actor, task.Path); err != nil {
+				return err
+			}
+		}
+		if unit.Status == domain.StatusDone || unit.Status == domain.StatusCancelled {
+			return domain.ErrTaskClosed
+		}
+		if ev, err = domain.NewTaskEvidence(id, actor.TenantID, taskID, unitID, actor.UserID, kind, objectKey, contentType, s.now()); err != nil {
+			return err
+		}
+		if err := s.evidence.Insert(ctx, ev); err != nil {
+			return err
+		}
+		return s.record(ctx, actor, entityEvidence, didCreate, ev.ID, nil, map[string]any{
+			"task_id": taskID, "unit_id": unitID, "kind": ev.Kind, "object_key": ev.ObjectKey,
+			"place": string(unit.Path.Kind()),
+		}, nil)
+	})
+	return ev, err
+}
+
+func (s *Tasks) SubmitUnit(ctx context.Context, taskID, unitID uuid.UUID) (*domain.TaskUnit, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var unit *domain.TaskUnit
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		task, u, err := s.lockTaskUnit(ctx, taskID, unitID)
+		if err != nil {
+			return err
+		}
+		if err := ensureSubmitTest(actor, task.Path); err != nil {
+			return err
+		}
+		count, err := s.evidence.CountByUnit(ctx, unitID)
+		if err != nil {
+			return err
+		}
+		before := unitRecord(u)
+		if err := u.SubmitForTest(count, s.now()); err != nil {
+			return err
+		}
+		if err := s.units.Update(ctx, u); err != nil {
+			return err
+		}
+		if err := s.resyncTask(ctx, task); err != nil {
+			return err
+		}
+		unit = u
+		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskReadyToTest, map[string]any{
+			"task_id": taskID, "unit_id": unitID, "status": u.Status, "progress_percent": task.ProgressPercent(),
+		}, s.now()); err != nil {
+			return err
+		}
+		return s.record(ctx, actor, entityUnit, didSubmitTest, unitID, before, unitRecord(u), map[string]any{
+			"task_id": taskID, "evidence_count": count, "progress_percent": task.ProgressPercent(),
+		})
+	})
+	return unit, err
+}
+
+func (s *Tasks) VerifyUnit(ctx context.Context, taskID, unitID uuid.UUID) (*domain.TaskUnit, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var unit *domain.TaskUnit
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		task, u, err := s.lockTaskUnit(ctx, taskID, unitID)
+		if err != nil {
+			return err
+		}
+		if err := ensureVerify(actor, task.Path); err != nil {
+			return err
+		}
+		before := unitRecord(u)
+		if err := u.Verify(s.now()); err != nil {
+			return err
+		}
+		if err := s.units.Update(ctx, u); err != nil {
+			return err
+		}
+		if err := s.resyncTask(ctx, task); err != nil {
+			return err
+		}
+		unit = u
+		event := domain.EventTaskVerified
+		if task.Status == domain.StatusDone {
+			event = domain.EventTaskCompleted
+		}
+		if err := enqueue(ctx, s.outbox, actor.TenantID, event, map[string]any{
+			"task_id": taskID, "unit_id": unitID, "status": u.Status, "progress_percent": task.ProgressPercent(),
+		}, s.now()); err != nil {
+			return err
+		}
+		return s.record(ctx, actor, entityUnit, didVerify, unitID, before, unitRecord(u), map[string]any{
+			"task_id": taskID, "progress_percent": task.ProgressPercent(), "task_status": task.Status,
+		})
+	})
+	return unit, err
 }
 
 type guardFn func(authz.Principal, scope.Path) error
@@ -321,19 +432,109 @@ func (s *Tasks) List(ctx context.Context, in ListTasks) (Page[*domain.Task], err
 }
 
 func (s *Tasks) resolvePath(ctx context.Context, kind scope.Kind, id uuid.UUID) (scope.Path, error) {
-	if kind == "" || kind == scope.Company {
-		if id != uuid.Nil {
-			return scope.Path{}, domain.ErrScopeInvalid.WithFields(map[string]string{"scope_id": "must be empty for company scope"})
+	return resolvePath(ctx, s.paths, kind, id)
+}
+
+func (s *Tasks) unitPathsFor(ctx context.Context, path scope.Path, expand string) ([]scope.Path, error) {
+	switch expand {
+	case "", "none":
+		return []scope.Path{path}, nil
+	case ExpandTent:
+		if path.Kind() != scope.Camp || path.CampID == uuid.Nil {
+			return nil, domain.ErrUnitInvalid.WithFields(map[string]string{
+				"expand_units": "tent expansion requires a camp scope",
+			})
 		}
-		return scope.Path{}, nil
+		if s.places == nil {
+			return nil, domain.ErrUnitInvalid.WithFields(map[string]string{"expand_units": "is unavailable"})
+		}
+		paths, err := s.places.ListTentPaths(ctx, path.CampID)
+		if err != nil {
+			return nil, err
+		}
+		if len(paths) == 0 {
+			return nil, domain.ErrUnitInvalid.WithFields(map[string]string{
+				"expand_units": "camp has no tents to cover",
+			})
+		}
+		if len(paths) > domain.MaxUnitsPerTask {
+			return nil, domain.ErrUnitInvalid.WithFields(map[string]string{
+				"expand_units": "too many tents for one task",
+			})
+		}
+		return paths, nil
+	default:
+		return nil, domain.ErrUnitInvalid.WithFields(map[string]string{
+			"expand_units": "must be tent or empty",
+		})
 	}
-	if id == uuid.Nil {
-		return scope.Path{}, domain.ErrScopeInvalid.WithFields(map[string]string{"scope_id": "is required"})
+}
+
+func (s *Tasks) insertUnits(ctx context.Context, task *domain.Task, paths []scope.Path) error {
+	units := make([]*domain.TaskUnit, 0, len(paths))
+	for _, path := range paths {
+		id, err := newID()
+		if err != nil {
+			return err
+		}
+		u, err := domain.NewTaskUnit(id, task.TenantID, task.ID, path, s.now())
+		if err != nil {
+			return err
+		}
+		units = append(units, u)
 	}
-	if s.paths == nil {
-		return scope.Path{}, domain.ErrScopeInvalid
+	return s.units.InsertMany(ctx, units)
+}
+
+func (s *Tasks) soleUnit(ctx context.Context, taskID uuid.UUID) (*domain.TaskUnit, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return s.paths.Locate(ctx, kind, id)
+	var unit *domain.TaskUnit
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		task, err := s.tasks.FindByID(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if err := ensureReadable(actor, task.Path, domain.ErrTaskNotFound); err != nil {
+			return err
+		}
+		rows, err := s.units.ListByTask(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return domain.ErrUnitsRequired
+		}
+		unit = rows[0]
+		return nil
+	})
+	return unit, err
+}
+
+func (s *Tasks) lockTaskUnit(ctx context.Context, taskID, unitID uuid.UUID) (*domain.Task, *domain.TaskUnit, error) {
+	task, err := s.tasks.LockByID(ctx, taskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	unit, err := s.units.LockByID(ctx, unitID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if unit.TaskID != taskID {
+		return nil, nil, domain.ErrUnitNotFound
+	}
+	return task, unit, nil
+}
+
+func (s *Tasks) resyncTask(ctx context.Context, task *domain.Task) error {
+	rows, err := s.units.ListByTask(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	task.SyncFromUnits(domain.AggregateUnits(rows), s.now())
+	return s.tasks.Update(ctx, task)
 }
 
 func taskRecord(t *domain.Task) map[string]any {
@@ -343,6 +544,7 @@ func taskRecord(t *domain.Task) map[string]any {
 		"assignee_id": nullID(t.AssigneeID), "sla_profile_id": nullID(t.SLAProfileID),
 		"sector_id": nullID(t.Path.SectorID), "region_id": nullID(t.Path.RegionID),
 		"camp_id": nullID(t.Path.CampID), "tent_id": nullID(t.Path.TentID),
+		"units_total": t.UnitsTotal, "units_done": t.UnitsDone, "progress_percent": t.ProgressPercent(),
 	}
 }
 
@@ -350,6 +552,15 @@ func taskPayload(t *domain.Task) map[string]any {
 	return map[string]any{
 		"task_id": t.ID, "title": t.Title, "status": t.Status, "program": t.Program,
 		"assignee_id": nullID(t.AssigneeID), "priority": t.Priority,
+		"units_total": t.UnitsTotal, "units_done": t.UnitsDone, "progress_percent": t.ProgressPercent(),
+	}
+}
+
+func unitRecord(u *domain.TaskUnit) map[string]any {
+	return map[string]any{
+		"status": u.Status, "task_id": u.TaskID,
+		"sector_id": nullID(u.Path.SectorID), "region_id": nullID(u.Path.RegionID),
+		"camp_id": nullID(u.Path.CampID), "tent_id": nullID(u.Path.TentID),
 	}
 }
 

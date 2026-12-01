@@ -1111,7 +1111,7 @@ func TestWorkManagementJourney(t *testing.T) {
 	}
 
 	trail := actions(s.auditTrail(account.ID))
-	for _, want := range []string{"sla_profile.created", "task.created", "task.assigned", "task.started", "task.submitted_for_test", "task.verified"} {
+	for _, want := range []string{"sla_profile.created", "task.created", "task.assigned", "task.started", "task_unit.submitted_for_test", "task_unit.verified"} {
 		if !slices.Contains(trail, want) {
 			t.Errorf("audit missing %s in %v", want, trail)
 		}
@@ -1212,5 +1212,90 @@ func TestOperationalProgramsJourney(t *testing.T) {
 	s.do("POST", "/api/v1/tasks/"+qq.ID.String()+"/verify", admin).want(http.StatusOK, "").decode(&qq)
 	if qq.Status != "done" {
 		t.Fatalf("qq status %q", qq.Status)
+	}
+}
+
+func TestMultiSiteTaskProgress(t *testing.T) {
+	s := newServer(t, nil)
+	account, tok := s.signedInAdmin("multisite@acme.example")
+	tenant, bearer := account.Slug, tok.AccessToken
+	admin := request{tenant: tenant, bearer: bearer}
+
+	var season, sector, region, camp struct {
+		ID uuid.UUID `json:"id"`
+	}
+	s.do("POST", "/api/v1/seasons", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"year": 2034, "name": "Hajj 1455", "starts_on": "2034-05-01", "ends_on": "2034-06-20", "phase": "pre",
+	}}).want(http.StatusCreated, "").decode(&season)
+	s.do("POST", "/api/v1/seasons/"+season.ID.String()+"/activate", admin).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/sectors", request{tenant: tenant, bearer: bearer, body: map[string]any{"code": "MNA", "name": "Mina"}}).
+		want(http.StatusCreated, "").decode(&sector)
+	s.do("POST", "/api/v1/regions", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"sector_id": sector.ID, "code": "TUR", "name": "Türkiye", "country_code": "TR",
+	}}).want(http.StatusCreated, "").decode(&region)
+	s.do("POST", "/api/v1/camps", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"season_id": season.ID, "region_id": region.ID, "number": 1, "name": "Camp 1",
+	}}).want(http.StatusCreated, "").decode(&camp)
+	for _, n := range []int{1, 2} {
+		s.do("POST", "/api/v1/tents", request{tenant: tenant, bearer: bearer, body: map[string]any{
+			"camp_id": camp.ID, "number": n, "name": "Tent-" + string(rune('A'-1+n)),
+			"audience": "private", "category": "pilgrim_accommodation", "status": "planned",
+			"service_class": "standard", "quality_grade": "C",
+		}}).want(http.StatusCreated, "")
+	}
+
+	var task struct {
+		ID              uuid.UUID `json:"id"`
+		AssigneeID      *uuid.UUID `json:"assignee_id"`
+		UnitsTotal      int       `json:"units_total"`
+		UnitsDone       int       `json:"units_done"`
+		ProgressPercent int       `json:"progress_percent"`
+		Status          string    `json:"status"`
+	}
+	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"title": "Fire kit in every tent", "program": "cahiziye",
+		"scope_kind": "camp", "scope_id": camp.ID, "expand_units": "tent",
+		"assignee_id": account.Admin.ID,
+	}}).want(http.StatusCreated, "").decode(&task)
+	if task.UnitsTotal != 2 || task.AssigneeID == nil || *task.AssigneeID != account.Admin.ID {
+		t.Fatalf("task %+v", task)
+	}
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/submit-test", admin).
+		want(http.StatusConflict, "task_units_required")
+
+	var units struct {
+		Items []struct {
+			ID     uuid.UUID `json:"id"`
+			TentID *uuid.UUID `json:"tent_id"`
+			Status string    `json:"status"`
+		} `json:"items"`
+	}
+	s.do("GET", "/api/v1/tasks/"+task.ID.String()+"/units", admin).want(http.StatusOK, "").decode(&units)
+	if len(units.Items) != 2 {
+		t.Fatalf("units %d", len(units.Items))
+	}
+	first := units.Items[0].ID.String()
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/units/"+first+"/evidence", request{
+		tenant: tenant, bearer: bearer,
+		body: map[string]any{"kind": "photo", "object_key": "uploads/tent-1.jpg"},
+	}).want(http.StatusCreated, "")
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/units/"+first+"/submit-test", admin).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/units/"+first+"/verify", admin).want(http.StatusOK, "")
+
+	s.do("GET", "/api/v1/tasks/"+task.ID.String(), admin).want(http.StatusOK, "").decode(&task)
+	if task.UnitsDone != 1 || task.ProgressPercent != 50 || task.Status != "in_progress" {
+		t.Fatalf("after one tent %+v", task)
+	}
+
+	second := units.Items[1].ID.String()
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/units/"+second+"/evidence", request{
+		tenant: tenant, bearer: bearer,
+		body: map[string]any{"kind": "photo", "object_key": "uploads/tent-2.jpg"},
+	}).want(http.StatusCreated, "")
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/units/"+second+"/submit-test", admin).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/tasks/"+task.ID.String()+"/units/"+second+"/verify", admin).want(http.StatusOK, "")
+	s.do("GET", "/api/v1/tasks/"+task.ID.String(), admin).want(http.StatusOK, "").decode(&task)
+	if task.UnitsDone != 2 || task.ProgressPercent != 100 || task.Status != "done" {
+		t.Fatalf("after both tents %+v", task)
 	}
 }

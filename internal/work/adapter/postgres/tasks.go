@@ -19,7 +19,7 @@ const taskColumns = `id, tenant_id, title, description, status, priority, progra
 	sector_id, region_id, camp_id, tent_id,
 	assignee_id, created_by, sla_profile_id,
 	due_at, warn_at, breach_at, warn_sent, breached_handled, last_escalation_at,
-	started_at, completed_at, created_at, updated_at`
+	started_at, completed_at, units_total, units_done, created_at, updated_at`
 
 var taskPath = pg.ScopeColumns{Sector: "sector_id", Region: "region_id", Camp: "camp_id", Tent: "tent_id"}
 
@@ -36,12 +36,12 @@ func (r *TaskRepository) Insert(ctx context.Context, t *domain.Task) error {
 		return err
 	}
 	_, err = q.Exec(ctx, "INSERT INTO tasks ("+taskColumns+") VALUES ("+
-		"$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)",
+		"$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)",
 		t.ID, t.TenantID, t.Title, t.Description, t.Status, t.Priority, t.Program, t.ExternalCode, nullUUID(t.BatchID),
 		nullUUID(t.Path.SectorID), nullUUID(t.Path.RegionID), nullUUID(t.Path.CampID), nullUUID(t.Path.TentID),
 		nullUUID(t.AssigneeID), t.CreatedBy, nullUUID(t.SLAProfileID),
 		nullTime(t.DueAt), nullTime(t.WarnAt), nullTime(t.BreachAt), t.WarnSent, t.BreachedHandled, nullTime(t.LastEscalationAt),
-		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.CreatedAt, t.UpdatedAt)
+		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.UnitsTotal, t.UnitsDone, t.CreatedAt, t.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, "tasks_pkey") || pg.IsUniqueViolation(err, "tasks_tenant_id_id_key"):
 		return domain.ErrTaskExists
@@ -71,14 +71,14 @@ func (r *TaskRepository) Update(ctx context.Context, t *domain.Task) error {
 			assignee_id = $9, sla_profile_id = $10,
 			due_at = $11, warn_at = $12, breach_at = $13,
 			warn_sent = $14, breached_handled = $15, last_escalation_at = $16,
-			started_at = $17, completed_at = $18, updated_at = $19
+			started_at = $17, completed_at = $18, units_total = $19, units_done = $20, updated_at = $21
 		WHERE id = $1`,
 		t.ID, t.Title, t.Description, t.Status, t.Priority,
 		t.Program, t.ExternalCode, nullUUID(t.BatchID),
 		nullUUID(t.AssigneeID), nullUUID(t.SLAProfileID),
 		nullTime(t.DueAt), nullTime(t.WarnAt), nullTime(t.BreachAt),
 		t.WarnSent, t.BreachedHandled, nullTime(t.LastEscalationAt),
-		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.UpdatedAt)
+		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.UnitsTotal, t.UnitsDone, t.UpdatedAt)
 	switch {
 	case pg.IsForeignKeyViolation(err):
 		return domain.ErrAssigneeNotFound
@@ -174,7 +174,7 @@ func scanTask(row pgx.Row) (*domain.Task, error) {
 		&sector, &region, &camp, &tent,
 		&assignee, &t.CreatedBy, &sla,
 		&due, &warn, &breach, &t.WarnSent, &t.BreachedHandled, &lastEsc,
-		&started, &completed, &t.CreatedAt, &t.UpdatedAt,
+		&started, &completed, &t.UnitsTotal, &t.UnitsDone, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
