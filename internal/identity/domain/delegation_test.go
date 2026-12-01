@@ -307,7 +307,8 @@ func TestDefaultRolesFitTheTree(t *testing.T) {
 	}
 	want := map[string]scope.Kind{
 		"Company Admin": scope.Company, "GPM": scope.Company, "Sector GM": scope.Sector,
-		"Region Supervisor": scope.Region, "Camp Manager": scope.Camp, "QMS Inspector": scope.Camp,
+		"Region Supervisor": scope.Region, "Field Test Engineer": scope.Region,
+		"Camp Manager": scope.Camp, "QMS Inspector": scope.Camp,
 		"Amir": scope.Tent, "Contractor Admin": scope.Contractor,
 	}
 	for name, kind := range want {

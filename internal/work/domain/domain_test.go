@@ -75,4 +75,55 @@ func TestClientIDRequiredForIdempotencyPath(t *testing.T) {
 	if task.Path.Kind() != scope.Company {
 		t.Fatalf("kind %s", task.Path.Kind())
 	}
+	if task.Program != domain.ProgramQualityQuantity {
+		t.Fatalf("program %s", task.Program)
+	}
+}
+
+func TestImtithalRequiresEvidenceAndVerification(t *testing.T) {
+	now := time.Now().UTC()
+	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}
+	task, err := domain.NewTask(uuid.New(), uuid.New(), uuid.New(), path, domain.TaskAttributes{
+		Title: "Fire extinguisher check", Program: domain.ProgramImtithal, ExternalCode: "IM-01",
+	}, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Complete(now); !errors.Is(err, domain.ErrTaskTransition) {
+		t.Fatalf("complete without verify: %v", err)
+	}
+	if err := task.SubmitForTest(0, now); !errors.Is(err, domain.ErrEvidenceRequired) {
+		t.Fatalf("submit without evidence: %v", err)
+	}
+	if err := task.Start(now); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.SubmitForTest(1, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if task.Status != domain.StatusReadyToTest {
+		t.Fatalf("status %s", task.Status)
+	}
+	if err := task.Verify(now.Add(2 * time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if task.Status != domain.StatusDone {
+		t.Fatalf("status %s", task.Status)
+	}
+}
+
+func TestQualityQuantityRejectsReadyToTest(t *testing.T) {
+	now := time.Now().UTC()
+	task, err := domain.NewTask(uuid.New(), uuid.New(), uuid.New(), scope.Path{}, domain.TaskAttributes{
+		Title: "Extra mattresses", Program: domain.ProgramQualityQuantity,
+	}, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := task.SubmitForTest(1, now); !errors.Is(err, domain.ErrTaskTransition) {
+		t.Fatalf("qq submit: %v", err)
+	}
+	if err := task.Complete(now); err != nil {
+		t.Fatal(err)
+	}
 }

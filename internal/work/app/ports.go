@@ -56,7 +56,9 @@ type Page[T any] struct {
 type TaskFilter struct {
 	Visible  scope.Set
 	Status   string
+	Program  string
 	Assignee uuid.UUID
+	BatchID  uuid.UUID
 	After    uuid.UUID
 	Limit    int
 }
@@ -79,6 +81,17 @@ type (
 		DueForWarn(ctx context.Context, now time.Time, limit int) ([]*domain.Task, error)
 		DueForBreach(ctx context.Context, now time.Time, limit int) ([]*domain.Task, error)
 	}
+	batchStore interface {
+		Insert(ctx context.Context, b *domain.WorkBatch) error
+		FindByID(ctx context.Context, id uuid.UUID) (*domain.WorkBatch, error)
+		List(ctx context.Context, program string, after uuid.UUID, limit int) ([]*domain.WorkBatch, error)
+	}
+	evidenceStore interface {
+		Insert(ctx context.Context, e *domain.TaskEvidence) error
+		CountByTask(ctx context.Context, taskID uuid.UUID) (int, error)
+		ListByTask(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskEvidence, error)
+		FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskEvidence, error)
+	}
 	outboxStore interface {
 		Insert(ctx context.Context, e *domain.OutboxEvent) error
 		ListPending(ctx context.Context, limit int) ([]*domain.OutboxEvent, error)
@@ -87,18 +100,23 @@ type (
 )
 
 const (
-	entityTask = "task"
-	entitySLA  = "sla_profile"
+	entityTask     = "task"
+	entitySLA      = "sla_profile"
+	entityBatch    = "work_batch"
+	entityEvidence = "task_evidence"
 
-	didCreate   = ".created"
-	didUpdate   = ".updated"
-	didDelete   = ".deleted"
-	didAssign   = ".assigned"
-	didStart    = ".started"
-	didComplete = ".completed"
-	didCancel   = ".cancelled"
-	didWarn     = ".sla_warned"
-	didBreach   = ".sla_breached"
+	didCreate     = ".created"
+	didUpdate     = ".updated"
+	didDelete     = ".deleted"
+	didAssign     = ".assigned"
+	didStart      = ".started"
+	didComplete   = ".completed"
+	didCancel     = ".cancelled"
+	didSubmitTest = ".submitted_for_test"
+	didVerify     = ".verified"
+	didImport     = ".imported"
+	didWarn       = ".sla_warned"
+	didBreach     = ".sla_breached"
 )
 
 type base struct {
@@ -166,6 +184,33 @@ func ensureMutable(actor authz.Principal, path scope.Path) error {
 		return nil
 	}
 	return scope.ErrOutOfScope
+}
+
+func ensureSubmitTest(actor authz.Principal, path scope.Path) error {
+	if !actor.Scope().Touches(path) {
+		return domain.ErrTaskNotFound
+	}
+	if !actor.CanIn(authz.TaskSubmitTest, path) {
+		return scope.ErrOutOfScope
+	}
+	return nil
+}
+
+func ensureVerify(actor authz.Principal, path scope.Path) error {
+	if !actor.Scope().Touches(path) {
+		return domain.ErrTaskNotFound
+	}
+	if !actor.CanIn(authz.TaskVerify, path) {
+		return scope.ErrOutOfScope
+	}
+	return nil
+}
+
+func ensureProgramImport(actor authz.Principal) error {
+	if !actor.Can(authz.ProgramImport) {
+		return scope.ErrOutOfScope
+	}
+	return nil
 }
 
 func newID() (uuid.UUID, error) {

@@ -15,7 +15,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/work/domain"
 )
 
-const taskColumns = `id, tenant_id, title, description, status, priority,
+const taskColumns = `id, tenant_id, title, description, status, priority, program, external_code, batch_id,
 	sector_id, region_id, camp_id, tent_id,
 	assignee_id, created_by, sla_profile_id,
 	due_at, warn_at, breach_at, warn_sent, breached_handled, last_escalation_at,
@@ -36,8 +36,8 @@ func (r *TaskRepository) Insert(ctx context.Context, t *domain.Task) error {
 		return err
 	}
 	_, err = q.Exec(ctx, "INSERT INTO tasks ("+taskColumns+") VALUES ("+
-		"$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
-		t.ID, t.TenantID, t.Title, t.Description, t.Status, t.Priority,
+		"$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)",
+		t.ID, t.TenantID, t.Title, t.Description, t.Status, t.Priority, t.Program, t.ExternalCode, nullUUID(t.BatchID),
 		nullUUID(t.Path.SectorID), nullUUID(t.Path.RegionID), nullUUID(t.Path.CampID), nullUUID(t.Path.TentID),
 		nullUUID(t.AssigneeID), t.CreatedBy, nullUUID(t.SLAProfileID),
 		nullTime(t.DueAt), nullTime(t.WarnAt), nullTime(t.BreachAt), t.WarnSent, t.BreachedHandled, nullTime(t.LastEscalationAt),
@@ -67,12 +67,14 @@ func (r *TaskRepository) Update(ctx context.Context, t *domain.Task) error {
 	tag, err := q.Exec(ctx, `
 		UPDATE tasks SET
 			title = $2, description = $3, status = $4, priority = $5,
-			assignee_id = $6, sla_profile_id = $7,
-			due_at = $8, warn_at = $9, breach_at = $10,
-			warn_sent = $11, breached_handled = $12, last_escalation_at = $13,
-			started_at = $14, completed_at = $15, updated_at = $16
+			program = $6, external_code = $7, batch_id = $8,
+			assignee_id = $9, sla_profile_id = $10,
+			due_at = $11, warn_at = $12, breach_at = $13,
+			warn_sent = $14, breached_handled = $15, last_escalation_at = $16,
+			started_at = $17, completed_at = $18, updated_at = $19
 		WHERE id = $1`,
 		t.ID, t.Title, t.Description, t.Status, t.Priority,
+		t.Program, t.ExternalCode, nullUUID(t.BatchID),
 		nullUUID(t.AssigneeID), nullUUID(t.SLAProfileID),
 		nullTime(t.DueAt), nullTime(t.WarnAt), nullTime(t.BreachAt),
 		t.WarnSent, t.BreachedHandled, nullTime(t.LastEscalationAt),
@@ -96,7 +98,9 @@ func (r *TaskRepository) List(ctx context.Context, in app.TaskFilter) ([]*domain
 	var f filter
 	f.after("id", in.After)
 	f.text("status", in.Status)
+	f.text("program", in.Program)
 	f.equal("assignee_id", in.Assignee)
+	f.equal("batch_id", in.BatchID)
 	f.conditions = append(f.conditions, pg.Covered(in.Visible, taskPath, &f.args))
 	query, args := f.query("SELECT "+taskColumns+" FROM tasks", in.Limit)
 	rows, err := q.Query(ctx, query, args...)
@@ -115,7 +119,7 @@ func (r *TaskRepository) List(ctx context.Context, in app.TaskFilter) ([]*domain
 func (r *TaskRepository) DueForWarn(ctx context.Context, now time.Time, limit int) ([]*domain.Task, error) {
 	return r.due(ctx, `
 		SELECT `+taskColumns+` FROM tasks
-		WHERE status IN ('open', 'in_progress')
+		WHERE status IN ('open', 'in_progress', 'ready_to_test')
 		  AND warn_at IS NOT NULL AND warn_at <= $1 AND NOT warn_sent
 		ORDER BY warn_at, id LIMIT $2`, now, limit)
 }
@@ -123,7 +127,7 @@ func (r *TaskRepository) DueForWarn(ctx context.Context, now time.Time, limit in
 func (r *TaskRepository) DueForBreach(ctx context.Context, now time.Time, limit int) ([]*domain.Task, error) {
 	return r.due(ctx, `
 		SELECT `+taskColumns+` FROM tasks
-		WHERE status IN ('open', 'in_progress')
+		WHERE status IN ('open', 'in_progress', 'ready_to_test')
 		  AND breach_at IS NOT NULL AND breach_at <= $1 AND NOT breached_handled
 		ORDER BY breach_at, id LIMIT $2`, now, limit)
 }
@@ -163,10 +167,10 @@ func (r *TaskRepository) findOne(ctx context.Context, query string, id uuid.UUID
 
 func scanTask(row pgx.Row) (*domain.Task, error) {
 	var t domain.Task
-	var sector, region, camp, tent, assignee, sla *uuid.UUID
+	var batch, sector, region, camp, tent, assignee, sla *uuid.UUID
 	var due, warn, breach, lastEsc, started, completed *time.Time
 	err := row.Scan(
-		&t.ID, &t.TenantID, &t.Title, &t.Description, &t.Status, &t.Priority,
+		&t.ID, &t.TenantID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Program, &t.ExternalCode, &batch,
 		&sector, &region, &camp, &tent,
 		&assignee, &t.CreatedBy, &sla,
 		&due, &warn, &breach, &t.WarnSent, &t.BreachedHandled, &lastEsc,
@@ -175,6 +179,7 @@ func scanTask(row pgx.Row) (*domain.Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	t.BatchID = derefID(batch)
 	t.Path = scope.Path{
 		SectorID: derefID(sector), RegionID: derefID(region),
 		CampID: derefID(camp), TentID: derefID(tent),

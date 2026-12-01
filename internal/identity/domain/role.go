@@ -313,7 +313,7 @@ type RoleTemplate struct {
 // then on the roles are the tenant's own data to rename, change and extend.
 func DefaultRoles() []RoleTemplate {
 	manager := []authz.Permission{
-		authz.TaskCreate, authz.TaskAssign, authz.TaskReadSubtree,
+		authz.TaskCreate, authz.TaskAssign, authz.TaskReadSubtree, authz.TaskSubmitTest,
 		authz.QMSIssueCreate, authz.ChecklistSubmit, authz.UserProvisionChild,
 	}
 	return []RoleTemplate{
@@ -322,12 +322,15 @@ func DefaultRoles() []RoleTemplate {
 		{Name: "GPM", Description: "General Project Manager: owns the whole operation.",
 			Level: 10, ScopeType: ScopeCompany,
 			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.RoleManage,
-				authz.TopologyManage, authz.SeasonManage, authz.SLAManage)},
+				authz.TopologyManage, authz.SeasonManage, authz.SLAManage, authz.ProgramImport, authz.TaskVerify)},
 		{Name: "Sector GM", Description: "General manager of one sector.",
 			Level: 20, ScopeType: ScopeSector,
-			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish)},
+			Permissions: append(slices.Clone(manager), authz.AnnouncementPublish, authz.TaskVerify)},
 		{Name: "Region Supervisor", Description: "Supervises the camps of one region.",
-			Level: 30, ScopeType: ScopeRegion, Permissions: manager},
+			Level: 30, ScopeType: ScopeRegion, Permissions: append(slices.Clone(manager), authz.TaskVerify)},
+		{Name: "Field Test Engineer", Description: "Verifies Imtithal ready-to-test work in the field.",
+			Level: 35, ScopeType: ScopeRegion,
+			Permissions: []authz.Permission{authz.TaskReadSubtree, authz.TaskVerify, authz.ChecklistSubmit}},
 		{Name: "Camp Manager", Description: "Manages one camp, its tents and its amirs.",
 			Level: 40, ScopeType: ScopeCamp, Permissions: manager},
 		{Name: "QMS Inspector", Description: "Inspects quality and reports issues.",

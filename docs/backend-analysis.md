@@ -120,8 +120,8 @@ ve özellik yetkilendirmesi
 | M2 | Identity & Access | giriş, JWT + refresh rotasyonu, kiracıya özel roller, izin kataloğu, audit log | M1 |
 | M3 | Organization Topology | sezon, sektör, bölge, kamp, çadır, paket; kapsam koruması; yetki devriyle kullanıcı oluşturma | M2 |
 | M4 | Work Management | görev, atama, SLA profilleri, eskalasyon worker'ı, outbox | M3 |
-| M5 | Progress & Checklist | şablon sürümleme, günlük gönderim, yüzde toplama | M3 |
-| M6 | Media & QR | presigned yükleme, QR etiketleri ve çözümleme | M3 |
+| M5 | Operational Programs | Cahiziye / İmtihal / Quality&Quantity; batch import; RTT+kanıt; STE verify | M4 |
+| M6 | Media & QR | presigned yükleme, QR etiketleri ve çözümleme | M3, M5 |
 | M7 | QMS & Issues | denetim, issue durum makinesi, yüklenici çekirdeği, issue → görev | M4, M6 |
 | M8 | AI Classification | `ai_jobs` worker'ı, kategori/önem, düşük güvende insan onayı | M7 |
 | M9 | Contractor Profiles | profil, sözleşme, belge, portföy, KPI, portal | M7 |
@@ -153,7 +153,24 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M2 Identity & Access | tamamlandı |
 | M3 Organization Topology | tamamlandı |
 | M4 Work Management | ilk dilim tamamlandı (görev, atama, SLA, outbox, worker) |
-| M5 – M13 | sırada |
+| M5 Operational Programs | ilk dilim tamamlandı (3 program, batch, RTT, kanıt, STE) |
+| M6 – M13 | sırada |
+
+### M5 — Operational Programs kararları
+
+Üç temel iş **ayrı görev sistemleri değil**; M4 görev motoru üzerinde üç
+**program politikası**dır (Strategy / Open-Closed):
+
+| Program | Kaynak | Yaşam döngüsü | Kim |
+|---------|--------|---------------|-----|
+| **Cahiziye** | Excel/plan satırları → `POST …/cahiziye/imports` | klasik veya isteğe bağlı RTT | GPM `program.import` |
+| **İmtihal** | Nusuk checklist → `POST …/imtithal/checklists` (madde × kamp) | open → … → **ready_to_test** (foto zorunlu) → **done** (STE) | Camp Manager `task.submit_test`; Field Test Engineer `task.verify` |
+| **Quality & Quantity** | bölge/kamp özel istekleri | klasik task (`complete`) | `task.create` |
+
+- Tek `tasks` tablosu + `program` ayracı; `work_batches` import/spawn koşusunu
+  gruplar; `task_evidence.object_key` M6’ya kadar opak depolama referansıdır.
+- İmtihal’de `complete` yasak; yalnızca `submit-test` → `verify`.
+- Yeni varsayılan rol: **Field Test Engineer** (bölge, seviye 35).
 
 ### M4 — Work Management kararları
 

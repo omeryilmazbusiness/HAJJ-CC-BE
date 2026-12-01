@@ -708,8 +708,8 @@ func TestRoleLifecycle(t *testing.T) {
 
 	list := call(http.MethodGet, "/api/v1/roles", "")
 	items := list.body["items"].([]any)
-	if len(items) != 8 {
-		t.Fatalf("a new tenant has %d roles, want the 8 defaults", len(items))
+	if len(items) != 9 {
+		t.Fatalf("a new tenant has %d roles, want the 9 defaults", len(items))
 	}
 	// The administrator role is listed with what it effectively grants.
 	admin := items[0].(map[string]any)

@@ -80,9 +80,12 @@ tags:
       inside the caller's scope. Needs `user.provision.child`.
   - name: Work
     description: |
-      Tasks, assignment, SLA profiles and transactional outbox events.
+      Tasks, assignment, SLA profiles, transactional outbox, and the three
+      operational programs (Cahiziye, Imtithal, Quality & Quantity).
       Creates need `task.create`; assignment needs `task.assign`; SLA
       profiles need `sla.manage` company-wide. Reads need `task.read.subtree`.
+      Imtithal ready-to-test needs `task.submit_test` plus evidence; field
+      verification needs `task.verify`. Plan imports need `program.import`.
   - name: Operations
     description: Health probes and this document.
 
@@ -2354,8 +2357,14 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - name: status
           in: query
-          schema: { type: string, enum: [open, in_progress, done, cancelled] }
+          schema: { type: string, enum: [open, in_progress, ready_to_test, done, cancelled] }
+        - name: program
+          in: query
+          schema: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
         - name: assignee_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: batch_id
           in: query
           schema: { type: string, format: uuid }
       responses:
@@ -2380,9 +2389,10 @@ paths:
       operationId: createTask
       summary: Create a task
       description: |
-        Requires `task.create` on the task's scope. Client may supply `id`
-        for idempotent retries (`task_exists` if reused). Errors: `task_invalid`,
-        `task_scope_invalid`, `sla_profile_not_found`, `out_of_scope`.
+        Requires `task.create` on the task's scope. Defaults to program
+        `quality_quantity`. Client may supply `id` for idempotent retries
+        (`task_exists` if reused). Errors: `task_invalid`, `task_scope_invalid`,
+        `sla_profile_not_found`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:
@@ -2630,6 +2640,334 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "409":
           description: "`task_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/evidence:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Work]
+      operationId: listTaskEvidence
+      summary: List evidence attached to a task
+      description: |
+        Requires `task.read.subtree` on the task's place. Errors: `task_not_found`,
+        `task_evidence_not_found` (when a single attachment is addressed later).
+      responses:
+        "200":
+          description: Evidence attachments.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskEvidencePage"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`task_not_found` or `task_evidence_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Work]
+      operationId: addTaskEvidence
+      summary: Attach photo/document evidence to a task
+      description: |
+        Requires `task.submit_test` (or create/assign). Until Media (M6),
+        `object_key` is an opaque client-supplied storage reference.
+        Errors: `task_not_found`, `task_closed`, `task_evidence_invalid`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskEvidenceRequest"
+      responses:
+        "201":
+          description: Evidence attached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskEvidence"
+        "400":
+          description: "`task_evidence_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/submit-test:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: submitTaskForTest
+      summary: Mark a task ready to test
+      description: |
+        Requires `task.submit_test`. Used by Camp Managers on Imtithal (and
+        optionally Cahiziye) after evidence is attached. Errors: `task_not_found`,
+        `task_evidence_required`, `task_transition_invalid`, `out_of_scope`.
+      responses:
+        "200":
+          description: The task is ready to test.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid` or `task_evidence_required`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/verify:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: verifyTask
+      summary: Verify a ready-to-test task in the field
+      description: |
+        Requires `task.verify`. Field Test Engineers move `ready_to_test` → `done`.
+        Errors: `task_not_found`, `task_transition_invalid`, `out_of_scope`.
+      responses:
+        "200":
+          description: The task is done.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/programs/cahiziye/imports:
+    post:
+      tags: [Work]
+      operationId: importCahiziye
+      summary: Import a Cahiziye plan as a task batch
+      description: |
+        Requires `program.import`. Accepts structured plan rows (Excel parsed
+        by the client). Creates a work batch and one task per row.
+        Errors: `work_batch_invalid`, `task_invalid`, `task_scope_invalid`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CahiziyeImportRequest"
+      responses:
+        "201":
+          description: Batch and tasks created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkBatchImportResult"
+        "400":
+          description: "`work_batch_invalid` or `task_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found` / scope miss or tenant miss."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/programs/imtithal/checklists:
+    post:
+      tags: [Work]
+      operationId: spawnImtithalChecklist
+      summary: Spawn an Imtithal checklist across camps
+      description: |
+        Requires `program.import`. Creates one Imtithal task per checklist
+        item × camp. Camp Managers later attach evidence and submit for test;
+        Field Test Engineers verify. Errors: `work_batch_invalid`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImtithalChecklistRequest"
+      responses:
+        "201":
+          description: Batch and tasks created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkBatchImportResult"
+        "400":
+          description: "`work_batch_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found` or tenant miss."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/work-batches:
+    get:
+      tags: [Work]
+      operationId: listWorkBatches
+      summary: List work batches
+      description: Requires an authenticated tenant principal.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+        - name: program
+          in: query
+          schema: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+      responses:
+        "200":
+          description: One page of batches.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkBatchPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/work-batches/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Work]
+      operationId: getWorkBatch
+      summary: One work batch
+      responses:
+        "200":
+          description: The batch.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkBatch"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`work_batch_not_found`."
           content:
             application/problem+json:
               schema:
@@ -4130,19 +4468,24 @@ components:
         title: { type: string, minLength: 1, maxLength: 200 }
         description: { type: string, maxLength: 4000 }
         priority: { type: string, enum: [low, normal, high, urgent] }
+        program: { type: string, enum: [cahiziye, imtithal, quality_quantity], default: quality_quantity }
+        external_code: { type: string, maxLength: 80 }
         scope_kind: { type: string, enum: [company, sector, region, camp, tent], default: company }
         scope_id: { type: [string, "null"], format: uuid }
         sla_profile_id: { type: [string, "null"], format: uuid }
         assignee_id: { type: [string, "null"], format: uuid }
     Task:
       type: object
-      required: [id, title, description, status, priority, scope_kind, created_by, warn_sent, breached_handled, created_at, updated_at]
+      required: [id, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
         description: { type: string }
-        status: { type: string, enum: [open, in_progress, done, cancelled] }
+        status: { type: string, enum: [open, in_progress, ready_to_test, done, cancelled] }
         priority: { type: string, enum: [low, normal, high, urgent] }
+        program: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+        external_code: { type: string }
+        batch_id: { type: [string, "null"], format: uuid }
         scope_kind: { type: string, enum: [company, sector, region, camp, tent] }
         scope_id: { type: [string, "null"], format: uuid }
         sector_id: { type: [string, "null"], format: uuid }
@@ -4171,3 +4514,103 @@ components:
           items:
             $ref: "#/components/schemas/Task"
         next_cursor: { type: [string, "null"], format: uuid }
+    TaskEvidenceRequest:
+      type: object
+      required: [object_key]
+      properties:
+        kind: { type: string, enum: [photo, document], default: photo }
+        object_key: { type: string, minLength: 1, maxLength: 512 }
+        content_type: { type: string, maxLength: 120 }
+    TaskEvidence:
+      type: object
+      required: [id, task_id, kind, object_key, uploaded_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        kind: { type: string, enum: [photo, document] }
+        object_key: { type: string }
+        content_type: { type: string }
+        uploaded_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+    TaskEvidencePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskEvidence"
+        next_cursor: { type: [string, "null"], format: uuid }
+    CahiziyeImportRequest:
+      type: object
+      required: [name, items]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        season_id: { type: [string, "null"], format: uuid }
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [title]
+            properties:
+              code: { type: string, maxLength: 80 }
+              title: { type: string, minLength: 1, maxLength: 200 }
+              description: { type: string, maxLength: 4000 }
+              priority: { type: string, enum: [low, normal, high, urgent] }
+              scope_kind: { type: string, enum: [company, sector, region, camp, tent], default: company }
+              scope_id: { type: [string, "null"], format: uuid }
+              sla_profile_id: { type: [string, "null"], format: uuid }
+              assignee_id: { type: [string, "null"], format: uuid }
+    ImtithalChecklistRequest:
+      type: object
+      required: [name, camp_ids, items]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        camp_ids:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [title]
+            properties:
+              code: { type: string, maxLength: 80 }
+              title: { type: string, minLength: 1, maxLength: 200 }
+              description: { type: string, maxLength: 4000 }
+              priority: { type: string, enum: [low, normal, high, urgent] }
+    WorkBatch:
+      type: object
+      required: [id, program, name, source, item_count, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        program: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+        name: { type: string }
+        season_id: { type: [string, "null"], format: uuid }
+        source: { type: string, enum: [excel, checklist, manual] }
+        item_count: { type: integer }
+        created_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WorkBatchPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkBatch"
+        next_cursor: { type: [string, "null"], format: uuid }
+    WorkBatchImportResult:
+      type: object
+      required: [batch, tasks]
+      properties:
+        batch:
+          $ref: "#/components/schemas/WorkBatch"
+        tasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"

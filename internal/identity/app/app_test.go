@@ -994,7 +994,7 @@ func TestDefaultRolesAreListedBySeniority(t *testing.T) {
 	for _, role := range roles {
 		names = append(names, role.Snapshot().Name)
 	}
-	want := []string{"Company Admin", "GPM", "Sector GM", "Region Supervisor", "Camp Manager", "QMS Inspector", "Amir", "Contractor Admin"}
+	want := []string{"Company Admin", "GPM", "Sector GM", "Region Supervisor", "Field Test Engineer", "Camp Manager", "QMS Inspector", "Amir", "Contractor Admin"}
 	if !slices.Equal(names, want) {
 		t.Errorf("roles = %v\nwant   %v", names, want)
 	}

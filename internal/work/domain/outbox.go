@@ -9,13 +9,16 @@ import (
 
 // Outbox event types the work module emits.
 const (
-	EventTaskCreated   = "task.created"
-	EventTaskAssigned  = "task.assigned"
-	EventTaskCompleted = "task.completed"
-	EventTaskCancelled = "task.cancelled"
-	EventTaskWarned    = "task.sla_warned"
-	EventTaskBreached  = "task.sla_breached"
-	EventTaskEscalated = "task.sla_escalated"
+	EventTaskCreated      = "task.created"
+	EventTaskAssigned     = "task.assigned"
+	EventTaskCompleted    = "task.completed"
+	EventTaskCancelled    = "task.cancelled"
+	EventTaskReadyToTest  = "task.ready_to_test"
+	EventTaskVerified     = "task.verified"
+	EventBatchImported    = "work_batch.imported"
+	EventTaskWarned       = "task.sla_warned"
+	EventTaskBreached     = "task.sla_breached"
+	EventTaskEscalated    = "task.sla_escalated"
 )
 
 // OutboxEvent is a durable message to be delivered after commit.

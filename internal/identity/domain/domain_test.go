@@ -740,7 +740,7 @@ func TestDefaultRoles(t *testing.T) {
 	if admins != 1 {
 		t.Errorf("%d administrator roles among the defaults, want exactly 1", admins)
 	}
-	for _, name := range []string{"company admin", "gpm", "sector gm", "region supervisor", "camp manager", "amir", "qms inspector", "contractor admin"} {
+	for _, name := range []string{"company admin", "gpm", "sector gm", "region supervisor", "field test engineer", "camp manager", "amir", "qms inspector", "contractor admin"} {
 		if !names[name] {
 			t.Errorf("the default role set lacks %q", name)
 		}

@@ -2,7 +2,9 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -11,10 +13,11 @@ import (
 
 // Task status values.
 const (
-	StatusOpen       = "open"
-	StatusInProgress = "in_progress"
-	StatusDone       = "done"
-	StatusCancelled  = "cancelled"
+	StatusOpen         = "open"
+	StatusInProgress   = "in_progress"
+	StatusReadyToTest  = "ready_to_test"
+	StatusDone         = "done"
+	StatusCancelled    = "cancelled"
 )
 
 // Task priority values.
@@ -33,6 +36,10 @@ type TaskAttributes struct {
 	Title       string
 	Description string
 	Priority    string
+	Program     string
+	// ExternalCode is the Excel/checklist line code (optional).
+	ExternalCode string
+	BatchID      uuid.UUID
 	// ScopeID is the node the task belongs to; uuid.Nil means the company.
 	ScopeID      uuid.UUID
 	ScopeKind    scope.Kind
@@ -48,6 +55,9 @@ type Task struct {
 	Description      string
 	Status           string
 	Priority         string
+	Program          string
+	ExternalCode     string
+	BatchID          uuid.UUID
 	Path             scope.Path
 	AssigneeID       uuid.UUID
 	CreatedBy        uuid.UUID
@@ -75,7 +85,8 @@ func NewTask(id, tenantID, createdBy uuid.UUID, path scope.Path, attrs TaskAttri
 	}
 	t := &Task{
 		ID: id, TenantID: tenantID, CreatedBy: createdBy, Path: path,
-		Status: StatusOpen, CreatedAt: storable(now), UpdatedAt: storable(now),
+		Status: StatusOpen, Program: ProgramQualityQuantity,
+		CreatedAt: storable(now), UpdatedAt: storable(now),
 	}
 	if err := t.applyAttrs(attrs, profile, now, true); err != nil {
 		return nil, err
@@ -100,6 +111,20 @@ func (t *Task) applyAttrs(attrs TaskAttributes, profile *SLAProfile, now time.Ti
 	if !validPriority(priority) {
 		fields["priority"] = "must be low, normal, high or urgent"
 	}
+	program := attrs.Program
+	if program == "" && creating {
+		program = ProgramQualityQuantity
+	}
+	if program == "" {
+		program = t.Program
+	}
+	if !ValidProgram(program) {
+		fields["program"] = "must be cahiziye, imtithal or quality_quantity"
+	}
+	code := strings.TrimSpace(attrs.ExternalCode)
+	if utf8.RuneCountInString(code) > 80 {
+		fields["external_code"] = "must be at most 80 characters"
+	}
 	if attrs.SLAProfileID != uuid.Nil && profile == nil {
 		fields["sla_profile_id"] = "is unknown"
 	}
@@ -110,6 +135,13 @@ func (t *Task) applyAttrs(attrs TaskAttributes, profile *SLAProfile, now time.Ti
 		return ErrTaskInvalid.WithFields(fields)
 	}
 	t.Title, t.Description, t.Priority = title, desc, priority
+	if creating || attrs.Program != "" {
+		t.Program = program
+	}
+	t.ExternalCode = code
+	if attrs.BatchID != uuid.Nil {
+		t.BatchID = attrs.BatchID
+	}
 	t.AssigneeID = attrs.AssigneeID
 	if profile != nil {
 		t.SLAProfileID = profile.ID
@@ -153,8 +185,12 @@ func (t *Task) Start(now time.Time) error {
 	return nil
 }
 
-// Complete moves open/in_progress → done.
+// Complete moves open/in_progress → done when the program does not require
+// field verification. Imtithal must go through SubmitForTest → Verify.
 func (t *Task) Complete(now time.Time) error {
+	if PolicyFor(t.Program).RequiresVerification() {
+		return ErrTaskTransition
+	}
 	if t.Status != StatusOpen && t.Status != StatusInProgress {
 		return ErrTaskTransition
 	}
@@ -165,9 +201,41 @@ func (t *Task) Complete(now time.Time) error {
 	return nil
 }
 
-// Cancel moves open/in_progress → cancelled.
-func (t *Task) Cancel(now time.Time) error {
+// SubmitForTest moves open/in_progress → ready_to_test after evidence is attached.
+func (t *Task) SubmitForTest(evidenceCount int, now time.Time) error {
+	if !PolicyFor(t.Program).AllowsReadyToTest() {
+		return ErrTaskTransition
+	}
 	if t.Status != StatusOpen && t.Status != StatusInProgress {
+		return ErrTaskTransition
+	}
+	if evidenceCount < 1 {
+		return ErrEvidenceRequired
+	}
+	now = storable(now)
+	if t.StartedAt.IsZero() {
+		t.StartedAt = now
+	}
+	t.Status = StatusReadyToTest
+	t.UpdatedAt = now
+	return nil
+}
+
+// Verify moves ready_to_test → done (field test engineer approval).
+func (t *Task) Verify(now time.Time) error {
+	if t.Status != StatusReadyToTest {
+		return ErrTaskTransition
+	}
+	now = storable(now)
+	t.Status = StatusDone
+	t.CompletedAt = now
+	t.UpdatedAt = now
+	return nil
+}
+
+// Cancel moves open/in_progress/ready_to_test → cancelled.
+func (t *Task) Cancel(now time.Time) error {
+	if t.Status != StatusOpen && t.Status != StatusInProgress && t.Status != StatusReadyToTest {
 		return ErrTaskTransition
 	}
 	now = storable(now)

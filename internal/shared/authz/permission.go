@@ -16,6 +16,9 @@ const (
 	TaskCreate           Permission = "task.create"
 	TaskAssign           Permission = "task.assign"
 	TaskReadSubtree      Permission = "task.read.subtree"
+	TaskSubmitTest       Permission = "task.submit_test"
+	TaskVerify           Permission = "task.verify"
+	ProgramImport        Permission = "program.import"
 	AnnouncementPublish  Permission = "announcement.publish"
 	QMSIssueCreate       Permission = "qms.issue.create"
 	ChecklistSubmit      Permission = "checklist.submit"
@@ -38,6 +41,9 @@ var catalog = []PermissionInfo{
 	{TaskCreate, "Create tasks within the own scope."},
 	{TaskAssign, "Assign and reassign tasks."},
 	{TaskReadSubtree, "Read the tasks of the own subtree."},
+	{TaskSubmitTest, "Attach evidence and mark a task ready to test."},
+	{TaskVerify, "Verify a ready-to-test task in the field and mark it done."},
+	{ProgramImport, "Import Cahiziye plans and spawn Imtithal checklists."},
 	{AnnouncementPublish, "Publish announcements to the own scope."},
 	{QMSIssueCreate, "Report quality issues."},
 	{ChecklistSubmit, "Submit checklist results."},

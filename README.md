@@ -100,8 +100,9 @@ Changes worth knowing about later are written to the audit log through
 After Identity & Access, the tenant plane also exposes the organization tree
 (`/api/v1/seasons`, `/sectors`, `/regions`, `/camps`, `/tents`), the thin
 contractor directory (`/api/v1/contractors`), work management
-(`/api/v1/tasks`, `/api/v1/sla-profiles`), and delegated staffing
-(`/api/v1/users`). Reads are narrowed to the caller's scope; writes need
-`season.manage`, `topology.manage`, `task.create` / `task.assign` /
-`sla.manage`, or `user.provision.child`. The SLA/outbox worker is
-`go run ./cmd/worker`.
+(`/api/v1/tasks`, `/api/v1/sla-profiles`) with the three operational programs
+(Cahiziye import, Imtithal checklists, Quality & Quantity tasks), and
+delegated staffing (`/api/v1/users`). Reads are narrowed to the caller's
+scope; writes need `season.manage`, `topology.manage`, `task.*` /
+`program.import` / `sla.manage`, or `user.provision.child`. The SLA/outbox
+worker is `go run ./cmd/worker`.

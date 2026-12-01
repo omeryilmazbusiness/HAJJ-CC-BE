@@ -372,7 +372,7 @@ func TestFirstAdministratorJourney(t *testing.T) {
 		} `json:"items"`
 	}
 	s.do("GET", "/api/v1/roles", request{tenant: tenant, bearer: first.AccessToken}).want(http.StatusOK, "").decode(&roles)
-	if len(roles.Items) != 8 || !roles.Items[0].FullAccess || roles.Items[0].Level != 0 {
+	if len(roles.Items) != 9 || !roles.Items[0].FullAccess || roles.Items[0].Level != 0 {
 		t.Fatalf("default roles: %+v", roles.Items)
 	}
 	if !slices.IsSortedFunc(roles.Items, func(a, b struct {
@@ -1107,5 +1107,92 @@ func TestWorkManagementJourney(t *testing.T) {
 		if !slices.Contains(trail, want) {
 			t.Errorf("audit missing %s in %v", want, trail)
 		}
+	}
+}
+
+func TestOperationalProgramsJourney(t *testing.T) {
+	s := newServer(t, nil)
+	account, tok := s.signedInAdmin("programs@acme.example")
+	tenant, bearer := account.Slug, tok.AccessToken
+	admin := request{tenant: tenant, bearer: bearer}
+
+	var season, sector, region, camp struct {
+		ID uuid.UUID `json:"id"`
+	}
+	s.do("POST", "/api/v1/seasons", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"year": 2033, "name": "Hajj 1454", "starts_on": "2033-05-01", "ends_on": "2033-06-20", "phase": "pre",
+	}}).want(http.StatusCreated, "").decode(&season)
+	s.do("POST", "/api/v1/seasons/"+season.ID.String()+"/activate", admin).want(http.StatusOK, "")
+	s.do("POST", "/api/v1/sectors", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"code": "MNA", "name": "Mina",
+	}}).want(http.StatusCreated, "").decode(&sector)
+	s.do("POST", "/api/v1/regions", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"sector_id": sector.ID, "code": "TUR", "name": "Türkiye", "country_code": "TR",
+	}}).want(http.StatusCreated, "").decode(&region)
+	s.do("POST", "/api/v1/camps", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"season_id": season.ID, "region_id": region.ID, "number": 1, "name": "Camp 1",
+	}}).want(http.StatusCreated, "").decode(&camp)
+
+	var cahiziye struct {
+		Batch struct {
+			ID      uuid.UUID `json:"id"`
+			Program string    `json:"program"`
+		} `json:"batch"`
+		Tasks []struct {
+			ID      uuid.UUID `json:"id"`
+			Program string    `json:"program"`
+		} `json:"tasks"`
+	}
+	s.do("POST", "/api/v1/programs/cahiziye/imports", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"name": "Cahiziye master", "season_id": season.ID,
+		"items": []map[string]any{{
+			"code": "CZ-01", "title": "Power feed ready", "scope_kind": "camp", "scope_id": camp.ID,
+		}},
+	}}).want(http.StatusCreated, "").decode(&cahiziye)
+	if cahiziye.Batch.Program != "cahiziye" || len(cahiziye.Tasks) != 1 {
+		t.Fatalf("cahiziye %+v", cahiziye)
+	}
+
+	var imtithal struct {
+		Batch struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"batch"`
+		Tasks []struct {
+			ID     uuid.UUID `json:"id"`
+			Status string    `json:"status"`
+		} `json:"tasks"`
+	}
+	s.do("POST", "/api/v1/programs/imtithal/checklists", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"name": "Nusuk week-1", "camp_ids": []uuid.UUID{camp.ID},
+		"items": []map[string]any{{"code": "IM-01", "title": "Fire extinguisher placed"}},
+	}}).want(http.StatusCreated, "").decode(&imtithal)
+	if len(imtithal.Tasks) != 1 {
+		t.Fatalf("imtithal tasks %d", len(imtithal.Tasks))
+	}
+	taskID := imtithal.Tasks[0].ID.String()
+
+	s.do("POST", "/api/v1/tasks/"+taskID+"/complete", admin).want(http.StatusConflict, "task_transition_invalid")
+	s.do("POST", "/api/v1/tasks/"+taskID+"/evidence", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"kind": "photo", "object_key": "uploads/camp1/im-01.jpg", "content_type": "image/jpeg",
+	}}).want(http.StatusCreated, "")
+	s.do("POST", "/api/v1/tasks/"+taskID+"/submit-test", admin).want(http.StatusOK, "")
+	var verified struct {
+		Status string `json:"status"`
+	}
+	s.do("POST", "/api/v1/tasks/"+taskID+"/verify", admin).want(http.StatusOK, "").decode(&verified)
+	if verified.Status != "done" {
+		t.Fatalf("status %q", verified.Status)
+	}
+
+	var qq struct {
+		Program string `json:"program"`
+		Status  string `json:"status"`
+	}
+	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
+		"title": "Extra mattresses", "program": "quality_quantity",
+		"scope_kind": "region", "scope_id": region.ID,
+	}}).want(http.StatusCreated, "").decode(&qq)
+	if qq.Program != "quality_quantity" {
+		t.Fatalf("qq program %s", qq.Program)
 	}
 }

@@ -204,13 +204,16 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
-	// --- work management ---
+	// --- work management (M4 engine + M5 programs) ---
 	slaProfiles := workpg.NewSLARepository(db)
 	workTasks := workpg.NewTaskRepository(db)
+	workBatches := workpg.NewBatchRepository(db)
+	workEvidence := workpg.NewEvidenceRepository(db)
 	outbox := workpg.NewOutboxRepository(db)
 	workhttp.NewHandler(rsp,
 		workapp.NewSLAProfiles(db, slaProfiles, auditLog, time.Now),
-		workapp.NewTasks(db, workTasks, slaProfiles, outbox, locator, auditLog, time.Now),
+		workapp.NewTasks(db, workTasks, slaProfiles, workEvidence, outbox, locator, auditLog, time.Now),
+		workapp.NewPrograms(db, workBatches, workTasks, slaProfiles, outbox, locator, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- identity: user management, which needs to know the tree ---

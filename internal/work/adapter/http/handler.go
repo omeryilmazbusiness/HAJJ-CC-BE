@@ -19,13 +19,14 @@ type Handler struct {
 	rsp      *httpx.Responder
 	profiles *app.SLAProfiles
 	tasks    *app.Tasks
+	programs *app.Programs
 }
 
-func NewHandler(rsp *httpx.Responder, profiles *app.SLAProfiles, tasks *app.Tasks) *Handler {
-	return &Handler{rsp: rsp, profiles: profiles, tasks: tasks}
+func NewHandler(rsp *httpx.Responder, profiles *app.SLAProfiles, tasks *app.Tasks, programs *app.Programs) *Handler {
+	return &Handler{rsp: rsp, profiles: profiles, tasks: tasks, programs: programs}
 }
 
-// Register mounts SLA and task routes behind tenant + auth middleware.
+// Register mounts SLA, task and program routes behind tenant + auth middleware.
 func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware) {
 	read := func(pattern string, fn httpx.HandlerFunc) {
 		mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), authenticated...))
@@ -48,6 +49,15 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("POST /api/v1/tasks/{id}/start", authz.TaskCreate, h.startTask)
 	write("POST /api/v1/tasks/{id}/complete", authz.TaskCreate, h.completeTask)
 	write("POST /api/v1/tasks/{id}/cancel", authz.TaskCreate, h.cancelTask)
+	write("POST /api/v1/tasks/{id}/evidence", authz.TaskSubmitTest, h.addEvidence)
+	read("GET /api/v1/tasks/{id}/evidence", h.listEvidence)
+	write("POST /api/v1/tasks/{id}/submit-test", authz.TaskSubmitTest, h.submitTest)
+	write("POST /api/v1/tasks/{id}/verify", authz.TaskVerify, h.verifyTask)
+
+	write("POST /api/v1/programs/cahiziye/imports", authz.ProgramImport, h.importCahiziye)
+	write("POST /api/v1/programs/imtithal/checklists", authz.ProgramImport, h.spawnImtithal)
+	read("GET /api/v1/work-batches", h.listBatches)
+	read("GET /api/v1/work-batches/{id}", h.getBatch)
 }
 
 func pathID(r *http.Request, notFound error) (uuid.UUID, error) {
@@ -204,6 +214,8 @@ type taskRequest struct {
 	Title        string     `json:"title"`
 	Description  string     `json:"description"`
 	Priority     string     `json:"priority"`
+	Program      string     `json:"program"`
+	ExternalCode string     `json:"external_code"`
 	ScopeKind    string     `json:"scope_kind"`
 	ScopeID      *uuid.UUID `json:"scope_id"`
 	SLAProfileID *uuid.UUID `json:"sla_profile_id"`
@@ -214,12 +226,21 @@ type assignRequest struct {
 	AssigneeID *uuid.UUID `json:"assignee_id"`
 }
 
+type evidenceRequest struct {
+	Kind        string `json:"kind"`
+	ObjectKey   string `json:"object_key"`
+	ContentType string `json:"content_type"`
+}
+
 type taskResponse struct {
 	ID               uuid.UUID  `json:"id"`
 	Title            string     `json:"title"`
 	Description      string     `json:"description"`
 	Status           string     `json:"status"`
 	Priority         string     `json:"priority"`
+	Program          string     `json:"program"`
+	ExternalCode     string     `json:"external_code"`
+	BatchID          *uuid.UUID `json:"batch_id"`
 	ScopeKind        string     `json:"scope_kind"`
 	ScopeID          *uuid.UUID `json:"scope_id"`
 	SectorID         *uuid.UUID `json:"sector_id"`
@@ -241,6 +262,33 @@ type taskResponse struct {
 	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
+type evidenceResponse struct {
+	ID          uuid.UUID `json:"id"`
+	TaskID      uuid.UUID `json:"task_id"`
+	Kind        string    `json:"kind"`
+	ObjectKey   string    `json:"object_key"`
+	ContentType string    `json:"content_type"`
+	UploadedBy  uuid.UUID `json:"uploaded_by"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type batchResponse struct {
+	ID        uuid.UUID  `json:"id"`
+	Program   string     `json:"program"`
+	Name      string     `json:"name"`
+	SeasonID  *uuid.UUID `json:"season_id"`
+	Source    string     `json:"source"`
+	ItemCount int        `json:"item_count"`
+	CreatedBy uuid.UUID  `json:"created_by"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+type batchImportResponse struct {
+	Batch batchResponse  `json:"batch"`
+	Tasks []taskResponse `json:"tasks"`
+}
+
 func optID(id uuid.UUID) *uuid.UUID {
 	if id == uuid.Nil {
 		return nil
@@ -258,6 +306,7 @@ func optTime(t time.Time) *time.Time {
 func toTask(t *domain.Task) taskResponse {
 	return taskResponse{
 		ID: t.ID, Title: t.Title, Description: t.Description, Status: t.Status, Priority: t.Priority,
+		Program: t.Program, ExternalCode: t.ExternalCode, BatchID: optID(t.BatchID),
 		ScopeKind: string(t.Path.Kind()), ScopeID: optID(t.Path.NodeID()),
 		SectorID: optID(t.Path.SectorID), RegionID: optID(t.Path.RegionID),
 		CampID: optID(t.Path.CampID), TentID: optID(t.Path.TentID),
@@ -269,6 +318,21 @@ func toTask(t *domain.Task) taskResponse {
 	}
 }
 
+func toEvidence(e *domain.TaskEvidence) evidenceResponse {
+	return evidenceResponse{
+		ID: e.ID, TaskID: e.TaskID, Kind: e.Kind, ObjectKey: e.ObjectKey,
+		ContentType: e.ContentType, UploadedBy: e.UploadedBy, CreatedAt: e.CreatedAt,
+	}
+}
+
+func toBatch(b *domain.WorkBatch) batchResponse {
+	return batchResponse{
+		ID: b.ID, Program: b.Program, Name: b.Name, SeasonID: optID(b.SeasonID),
+		Source: b.Source, ItemCount: b.ItemCount, CreatedBy: b.CreatedBy,
+		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
+	}
+}
+
 func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) error {
 	var req taskRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
@@ -276,6 +340,7 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) error {
 	}
 	in := app.CreateTask{
 		Title: req.Title, Description: req.Description, Priority: req.Priority,
+		Program: req.Program, ExternalCode: req.ExternalCode,
 		ScopeKind: scope.Kind(req.ScopeKind),
 	}
 	if req.ID != nil {
@@ -292,6 +357,9 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) error {
 	}
 	if in.ScopeKind == "" {
 		in.ScopeKind = scope.Company
+	}
+	if in.Program == "" {
+		in.Program = domain.ProgramQualityQuantity
 	}
 	task, err := h.tasks.Create(r.Context(), in)
 	if err != nil {
@@ -316,8 +384,11 @@ func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.ParseQuery(r)
 	in := app.ListTasks{
 		PageRequest: pageRequest(q),
-		Status:      q.OneOf("status", domain.StatusOpen, domain.StatusInProgress, domain.StatusDone, domain.StatusCancelled),
-		Assignee:    q.UUID("assignee_id"),
+		Status: q.OneOf("status", domain.StatusOpen, domain.StatusInProgress, domain.StatusReadyToTest,
+			domain.StatusDone, domain.StatusCancelled),
+		Program:  q.OneOf("program", domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity),
+		Assignee: q.UUID("assignee_id"),
+		BatchID:  q.UUID("batch_id"),
 	}
 	if err := q.Err(); err != nil {
 		return err
@@ -375,4 +446,166 @@ func (h *Handler) moveTask(w http.ResponseWriter, r *http.Request, move func(ctx
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, toTask(task))
+}
+
+func (h *Handler) submitTest(w http.ResponseWriter, r *http.Request) error {
+	return h.moveTask(w, r, h.tasks.SubmitForTest)
+}
+
+func (h *Handler) verifyTask(w http.ResponseWriter, r *http.Request) error {
+	return h.moveTask(w, r, h.tasks.Verify)
+}
+
+func (h *Handler) addEvidence(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	var req evidenceRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if req.Kind == "" {
+		req.Kind = domain.EvidencePhoto
+	}
+	ev, err := h.tasks.AddEvidence(r.Context(), id, req.Kind, req.ObjectKey, req.ContentType)
+	if err != nil {
+		return err
+	}
+	return created(w, "/api/v1/tasks/"+id.String()+"/evidence/"+ev.ID.String(), toEvidence(ev))
+}
+
+func (h *Handler) listEvidence(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	rows, err := h.tasks.ListEvidence(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	items := make([]evidenceResponse, 0, len(rows))
+	for _, e := range rows {
+		items = append(items, toEvidence(e))
+	}
+	return writeList(w, items, uuid.Nil)
+}
+
+type cahiziyeImportRequest struct {
+	Name     string `json:"name"`
+	SeasonID *uuid.UUID `json:"season_id"`
+	Items    []struct {
+		Code         string     `json:"code"`
+		Title        string     `json:"title"`
+		Description  string     `json:"description"`
+		Priority     string     `json:"priority"`
+		ScopeKind    string     `json:"scope_kind"`
+		ScopeID      *uuid.UUID `json:"scope_id"`
+		SLAProfileID *uuid.UUID `json:"sla_profile_id"`
+		AssigneeID   *uuid.UUID `json:"assignee_id"`
+	} `json:"items"`
+}
+
+func (h *Handler) importCahiziye(w http.ResponseWriter, r *http.Request) error {
+	var req cahiziyeImportRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	in := app.ImportCahiziye{Name: req.Name, Items: make([]app.ImportItem, 0, len(req.Items))}
+	if req.SeasonID != nil {
+		in.SeasonID = *req.SeasonID
+	}
+	for _, item := range req.Items {
+		row := app.ImportItem{
+			Code: item.Code, Title: item.Title, Description: item.Description, Priority: item.Priority,
+			ScopeKind: scope.Kind(item.ScopeKind),
+		}
+		if row.ScopeKind == "" {
+			row.ScopeKind = scope.Company
+		}
+		if item.ScopeID != nil {
+			row.ScopeID = *item.ScopeID
+		}
+		if item.SLAProfileID != nil {
+			row.SLAProfileID = *item.SLAProfileID
+		}
+		if item.AssigneeID != nil {
+			row.AssigneeID = *item.AssigneeID
+		}
+		in.Items = append(in.Items, row)
+	}
+	batch, tasks, err := h.programs.ImportCahiziye(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	resp := batchImportResponse{Batch: toBatch(batch), Tasks: make([]taskResponse, 0, len(tasks))}
+	for _, t := range tasks {
+		resp.Tasks = append(resp.Tasks, toTask(t))
+	}
+	return created(w, "/api/v1/work-batches/"+batch.ID.String(), resp)
+}
+
+type imtithalSpawnRequest struct {
+	Name    string      `json:"name"`
+	CampIDs []uuid.UUID `json:"camp_ids"`
+	Items   []struct {
+		Code        string `json:"code"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Priority    string `json:"priority"`
+	} `json:"items"`
+}
+
+func (h *Handler) spawnImtithal(w http.ResponseWriter, r *http.Request) error {
+	var req imtithalSpawnRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	in := app.SpawnImtithal{Name: req.Name, CampIDs: req.CampIDs, Items: make([]app.ChecklistItem, 0, len(req.Items))}
+	for _, item := range req.Items {
+		in.Items = append(in.Items, app.ChecklistItem{
+			Code: item.Code, Title: item.Title, Description: item.Description, Priority: item.Priority,
+		})
+	}
+	batch, tasks, err := h.programs.SpawnImtithal(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	resp := batchImportResponse{Batch: toBatch(batch), Tasks: make([]taskResponse, 0, len(tasks))}
+	for _, t := range tasks {
+		resp.Tasks = append(resp.Tasks, toTask(t))
+	}
+	return created(w, "/api/v1/work-batches/"+batch.ID.String(), resp)
+}
+
+func (h *Handler) getBatch(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrBatchNotFound)
+	if err != nil {
+		return err
+	}
+	batch, err := h.programs.GetBatch(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toBatch(batch))
+}
+
+func (h *Handler) listBatches(w http.ResponseWriter, r *http.Request) error {
+	q := httpx.ParseQuery(r)
+	in := app.ListBatches{
+		PageRequest: pageRequest(q),
+		Program:     q.OneOf("program", domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity),
+	}
+	if err := q.Err(); err != nil {
+		return err
+	}
+	page, err := h.programs.ListBatches(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	items := make([]batchResponse, 0, len(page.Items))
+	for _, b := range page.Items {
+		items = append(items, toBatch(b))
+	}
+	return writeList(w, items, page.Next)
 }
