@@ -47,3 +47,33 @@ func TestPhotoRequired(t *testing.T) {
 		t.Fatal("expected photo required")
 	}
 }
+
+func TestCreatePublicIssue(t *testing.T) {
+	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New(), TentID: uuid.New()}
+	labelID := uuid.New()
+	photos := []domain.Attachment{{ObjectKey: "tenants/x/media/photos/a.jpg", ContentType: "image/jpeg"}}
+	issue, err := domain.CreatePublicIssue(uuid.New(), uuid.New(), labelID,
+		"", "AC not cooling", "", path, "ARF-IRQ-C01-T001", uuid.Nil, photos, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue.Source != domain.SourceQRPublic || issue.ReportedBy != uuid.Nil || issue.QRLabelID != labelID {
+		t.Fatalf("%+v", issue)
+	}
+	if issue.Title != "Report · ARF-IRQ-C01-T001" {
+		t.Fatalf("title %q", issue.Title)
+	}
+}
+
+func TestCreatePublicIssueTooManyPhotos(t *testing.T) {
+	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}
+	photos := make([]domain.Attachment, domain.MaxPublicPhotos+1)
+	for i := range photos {
+		photos[i] = domain.Attachment{ObjectKey: "k", ContentType: "image/jpeg"}
+	}
+	_, err := domain.CreatePublicIssue(uuid.New(), uuid.New(), uuid.New(),
+		"", "desc", domain.SeverityNormal, path, "X", uuid.Nil, photos, nil, time.Now())
+	if err == nil {
+		t.Fatal("expected too many photos")
+	}
+}

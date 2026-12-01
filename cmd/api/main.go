@@ -47,8 +47,10 @@ import (
 	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	qmshttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/http"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/mediaupload"
 	qmsplaces "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/places"
 	qmspg "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/scansite"
 	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	workhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/http"
 	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
@@ -268,13 +270,29 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- QMS issues (shared: report = issue) ---
+	mediaUploadBridge := mediaupload.Bridge{Uploads: mediaUploads}
 	qmsIssues := qmsapp.NewIssues(
 		db, qmspg.NewIssueRepository(db),
 		qmsplaces.New(locator, tents, camps, regions, sectors),
 		qmspg.NewStaffRouter(db),
 		mediaUploads, qmspg.NewOutbox(db), auditLog, time.Now,
-	)
-	qmshttp.NewHandler(rsp, qmsIssues).Register(mux, guards.Tenant, guards.Authenticated)
+	).EnablePublicReports(scansite.Bridge{Labels: qrLabels}, mediaUploadBridge, mediaUploadBridge)
+	qmsHandler := qmshttp.NewHandler(rsp, qmsIssues)
+	qmsHandler.Register(mux, guards.Tenant, guards.Authenticated)
+	var publicReportLimit httpx.Middleware
+	if cfg.RateLimitPublicReportPerMinute > 0 {
+		publicReportLimiter := httpx.NewRateLimiter(
+			cfg.RateLimitPublicReportPerMinute,
+			max(cfg.RateLimitPublicReportPerMinute/6, 3),
+			time.Now,
+		)
+		publicReportLimit = httpx.RateLimit(rsp, publicReportLimiter, httpx.ByClientIP)
+	}
+	if publicReportLimit != nil {
+		qmsHandler.RegisterPublic(mux, publicReportLimit)
+	} else {
+		qmsHandler.RegisterPublic(mux)
+	}
 
 	// --- identity: user management, which needs to know the tree ---
 	resets := identitypg.NewResetRepository(db)

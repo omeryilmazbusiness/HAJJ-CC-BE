@@ -15,8 +15,8 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
-const issueColumns = `id, tenant_id, title, description, status, severity,
-	sector_id, region_id, camp_id, tent_id, asset_id, place_code, reported_by, task_id,
+const issueColumns = `id, tenant_id, title, description, status, severity, source,
+	sector_id, region_id, camp_id, tent_id, asset_id, place_code, reported_by, qr_label_id, task_id,
 	created_at, updated_at, acknowledged_at, resolved_at, closed_at`
 
 // IssueRepository stores QMS issues.
@@ -30,10 +30,10 @@ func (r *IssueRepository) Insert(ctx context.Context, issue *domain.Issue) error
 		return err
 	}
 	_, err = q.Exec(ctx, `INSERT INTO qms_issues (`+issueColumns+`) VALUES (
-		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-		issue.ID, issue.TenantID, issue.Title, issue.Description, issue.Status, issue.Severity,
+		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+		issue.ID, issue.TenantID, issue.Title, issue.Description, issue.Status, issue.Severity, issue.Source,
 		nullUUID(issue.Path.SectorID), nullUUID(issue.Path.RegionID), nullUUID(issue.Path.CampID), nullUUID(issue.Path.TentID),
-		nullUUID(issue.AssetID), issue.PlaceCode, issue.ReportedBy, nullUUID(issue.TaskID),
+		nullUUID(issue.AssetID), issue.PlaceCode, nullUUID(issue.ReportedBy), nullUUID(issue.QRLabelID), nullUUID(issue.TaskID),
 		issue.CreatedAt, issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt,
 	)
 	if err != nil {
@@ -43,7 +43,7 @@ func (r *IssueRepository) Insert(ctx context.Context, issue *domain.Issue) error
 		_, err = q.Exec(ctx, `INSERT INTO qms_issue_attachments
 			(id, tenant_id, issue_id, object_key, content_type, uploaded_by, created_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			a.ID, issue.TenantID, issue.ID, a.ObjectKey, a.ContentType, a.UploadedBy, a.CreatedAt)
+			a.ID, issue.TenantID, issue.ID, a.ObjectKey, a.ContentType, nullUUID(a.UploadedBy), a.CreatedAt)
 		if err != nil {
 			return fmt.Errorf("insert qms attachment: %w", err)
 		}
@@ -156,7 +156,9 @@ func (r *IssueRepository) loadChildren(ctx context.Context, q pg.Querier, issue 
 	}
 	issue.Attachments, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Attachment, error) {
 		var a domain.Attachment
-		err := row.Scan(&a.ID, &a.TenantID, &a.IssueID, &a.ObjectKey, &a.ContentType, &a.UploadedBy, &a.CreatedAt)
+		var uploadedBy *uuid.UUID
+		err := row.Scan(&a.ID, &a.TenantID, &a.IssueID, &a.ObjectKey, &a.ContentType, &uploadedBy, &a.CreatedAt)
+		a.UploadedBy = deref(uploadedBy)
 		a.CreatedAt = a.CreatedAt.UTC()
 		return a, err
 	})
@@ -180,13 +182,14 @@ type scannable interface{ Scan(dest ...any) error }
 
 func scanIssue(row scannable) (*domain.Issue, error) {
 	var (
-		iss                                  domain.Issue
-		sector, region, camp, tent, asset, task *uuid.UUID
-		ack, resolved, closed                *time.Time
+		iss                                       domain.Issue
+		sector, region, camp, tent, asset, task   *uuid.UUID
+		reporter, label                           *uuid.UUID
+		ack, resolved, closed                     *time.Time
 	)
 	err := row.Scan(
-		&iss.ID, &iss.TenantID, &iss.Title, &iss.Description, &iss.Status, &iss.Severity,
-		&sector, &region, &camp, &tent, &asset, &iss.PlaceCode, &iss.ReportedBy, &task,
+		&iss.ID, &iss.TenantID, &iss.Title, &iss.Description, &iss.Status, &iss.Severity, &iss.Source,
+		&sector, &region, &camp, &tent, &asset, &iss.PlaceCode, &reporter, &label, &task,
 		&iss.CreatedAt, &iss.UpdatedAt, &ack, &resolved, &closed,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -199,6 +202,8 @@ func scanIssue(row scannable) (*domain.Issue, error) {
 		SectorID: deref(sector), RegionID: deref(region), CampID: deref(camp), TentID: deref(tent),
 	}
 	iss.AssetID = deref(asset)
+	iss.ReportedBy = deref(reporter)
+	iss.QRLabelID = deref(label)
 	iss.TaskID = deref(task)
 	iss.AcknowledgedAt, iss.ResolvedAt, iss.ClosedAt = ack, resolved, closed
 	iss.CreatedAt, iss.UpdatedAt = iss.CreatedAt.UTC(), iss.UpdatedAt.UTC()

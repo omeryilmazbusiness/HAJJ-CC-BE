@@ -63,8 +63,9 @@ type Config struct {
 	// believed. Empty means the API is reached directly.
 	TrustedProxies []netip.Prefix
 	// Rate limits are per client address and minute; zero disables one.
-	RateLimitAuthPerMinute int
-	RateLimitAPIPerMinute  int
+	RateLimitAuthPerMinute         int
+	RateLimitAPIPerMinute          int
+	RateLimitPublicReportPerMinute int
 
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
@@ -229,6 +230,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.RateLimitAPIPerMinute, err = parseInt(getenv("RATE_LIMIT_API_PER_MINUTE"), 1200); err != nil || cfg.RateLimitAPIPerMinute < 0 {
 		fail("RATE_LIMIT_API_PER_MINUTE must be a non-negative integer")
+	}
+	if cfg.RateLimitPublicReportPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE"), 30); err != nil || cfg.RateLimitPublicReportPerMinute < 0 {
+		fail("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE must be a non-negative integer")
 	}
 
 	if len(errs) > 0 {

@@ -172,20 +172,27 @@ func (h *QRHandler) resolve(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	available := !out.Revoked && domain.AllowsPublicReport(out.Label)
+	report := map[string]any{"available": available}
+	if available {
+		report["upload_path"] = "/q/" + token + "/media/uploads"
+		report["submit_path"] = "/q/" + token + "/issues"
+	}
 	resp := map[string]any{
-		"revoked":     out.Revoked,
-		"purpose":     out.Label.Purpose,
+		"revoked":      out.Revoked,
+		"purpose":      out.Label.Purpose,
 		"subject_kind": out.Label.SubjectKind,
-		"subject_id":  out.Label.SubjectID,
-		"place_code":  out.Label.PlaceCode,
-		"label_text":  out.Label.LabelText,
-		"breadcrumb":  out.Breadcrumb,
-		"tenant_id":   out.Label.TenantID,
-		"sector_id":   nullUUID(out.Label.SectorID),
-		"region_id":   nullUUID(out.Label.RegionID),
-		"camp_id":     nullUUID(out.Label.CampID),
-		"tent_id":     nullUUID(out.Label.TentID),
-		"asset_id":    nullUUID(out.Label.AssetID),
+		"subject_id":   out.Label.SubjectID,
+		"place_code":   out.Label.PlaceCode,
+		"label_text":   out.Label.LabelText,
+		"breadcrumb":   out.Breadcrumb,
+		"tenant_id":    out.Label.TenantID,
+		"sector_id":    nullUUID(out.Label.SectorID),
+		"region_id":    nullUUID(out.Label.RegionID),
+		"camp_id":      nullUUID(out.Label.CampID),
+		"tent_id":      nullUUID(out.Label.TentID),
+		"asset_id":     nullUUID(out.Label.AssetID),
+		"report":       report,
 	}
 	if out.Asset != nil {
 		resp["asset"] = mapAsset(out.Asset)

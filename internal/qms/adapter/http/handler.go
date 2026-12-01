@@ -178,26 +178,28 @@ func writeList(w http.ResponseWriter, rows []*domain.Issue) error {
 }
 
 type issueResponse struct {
-	ID             uuid.UUID           `json:"id"`
-	Title          string              `json:"title"`
-	Description    string              `json:"description"`
-	Status         string              `json:"status"`
-	Severity       string              `json:"severity"`
-	PlaceCode      string              `json:"place_code"`
-	ScopeKind      string              `json:"scope_kind"`
-	SectorID       *uuid.UUID          `json:"sector_id"`
-	RegionID       *uuid.UUID          `json:"region_id"`
-	CampID         *uuid.UUID          `json:"camp_id"`
-	TentID         *uuid.UUID          `json:"tent_id"`
-	AssetID        *uuid.UUID          `json:"asset_id"`
-	ReportedBy     uuid.UUID           `json:"reported_by"`
+	ID             uuid.UUID            `json:"id"`
+	Title          string               `json:"title"`
+	Description    string               `json:"description"`
+	Status         string               `json:"status"`
+	Severity       string               `json:"severity"`
+	Source         string               `json:"source"`
+	PlaceCode      string               `json:"place_code"`
+	ScopeKind      string               `json:"scope_kind"`
+	SectorID       *uuid.UUID           `json:"sector_id"`
+	RegionID       *uuid.UUID           `json:"region_id"`
+	CampID         *uuid.UUID           `json:"camp_id"`
+	TentID         *uuid.UUID           `json:"tent_id"`
+	AssetID        *uuid.UUID           `json:"asset_id"`
+	ReportedBy     *uuid.UUID           `json:"reported_by"`
+	QRLabelID      *uuid.UUID           `json:"qr_label_id"`
 	Attachments    []attachmentResponse `json:"attachments"`
 	Recipients     []recipientResponse  `json:"recipients"`
-	CreatedAt      time.Time           `json:"created_at"`
-	UpdatedAt      time.Time           `json:"updated_at"`
-	AcknowledgedAt *time.Time          `json:"acknowledged_at"`
-	ResolvedAt     *time.Time          `json:"resolved_at"`
-	ClosedAt       *time.Time          `json:"closed_at"`
+	CreatedAt      time.Time            `json:"created_at"`
+	UpdatedAt      time.Time            `json:"updated_at"`
+	AcknowledgedAt *time.Time           `json:"acknowledged_at"`
+	ResolvedAt     *time.Time           `json:"resolved_at"`
+	ClosedAt       *time.Time           `json:"closed_at"`
 }
 
 type attachmentResponse struct {
@@ -213,10 +215,14 @@ type recipientResponse struct {
 }
 
 func mapIssue(iss *domain.Issue) issueResponse {
+	source := iss.Source
+	if source == "" {
+		source = domain.SourceStaff
+	}
 	resp := issueResponse{
 		ID: iss.ID, Title: iss.Title, Description: iss.Description,
-		Status: iss.Status, Severity: iss.Severity, PlaceCode: iss.PlaceCode,
-		ScopeKind: string(iss.Path.Kind()), ReportedBy: iss.ReportedBy,
+		Status: iss.Status, Severity: iss.Severity, Source: source, PlaceCode: iss.PlaceCode,
+		ScopeKind: string(iss.Path.Kind()), ReportedBy: ptr(iss.ReportedBy), QRLabelID: ptr(iss.QRLabelID),
 		SectorID: ptr(iss.Path.SectorID), RegionID: ptr(iss.Path.RegionID),
 		CampID: ptr(iss.Path.CampID), TentID: ptr(iss.Path.TentID), AssetID: ptr(iss.AssetID),
 		CreatedAt: iss.CreatedAt, UpdatedAt: iss.UpdatedAt,

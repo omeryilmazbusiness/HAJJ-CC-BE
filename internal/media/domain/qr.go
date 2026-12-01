@@ -77,6 +77,12 @@ func ComposeAssetPlaceCode(tentCode, localCode string) string {
 	return strings.ToUpper(strings.TrimSpace(tentCode)) + "/" + strings.ToUpper(strings.TrimSpace(localCode))
 }
 
+// AllowsPublicReport is true when an active label points at least at a region
+// (camp/tent/asset preferred). Sector-only posters are wayfinding, not intake.
+func AllowsPublicReport(l *QRLabel) bool {
+	return l != nil && l.Active() && l.RegionID != uuid.Nil
+}
+
 // NewScanToken returns a high-entropy opaque token suitable as a capability URL.
 func NewScanToken() (string, error) {
 	var b [32]byte

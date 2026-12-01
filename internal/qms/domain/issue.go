@@ -2,6 +2,7 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +29,11 @@ const (
 	RecipientManager    = "manager"
 	RecipientSupervisor = "region_supervisor"
 
+	SourceStaff    = "staff"
+	SourceQRPublic = "qr_public"
+
+	MaxPublicPhotos = 3
+
 	// Default role levels from identity DefaultRoles (names are tenant-local).
 	LevelRegionSupervisor = 30
 	LevelCampManager      = 40
@@ -40,11 +46,14 @@ const (
 )
 
 var (
-	ErrIssueInvalid   = apperr.Invalid("qms_issue_invalid", "Issue data is invalid.")
-	ErrIssueNotFound  = apperr.NotFound("qms_issue_not_found", "Issue not found.")
-	ErrIssueClosed    = apperr.Conflict("qms_issue_closed", "Issue is already closed or rejected.")
-	ErrTransition     = apperr.Conflict("qms_issue_transition_invalid", "This status change is not allowed.")
-	ErrPhotoRequired  = apperr.Invalid("qms_issue_photo_required", "At least one photo attachment is required.")
+	ErrIssueInvalid     = apperr.Invalid("qms_issue_invalid", "Issue data is invalid.")
+	ErrIssueNotFound    = apperr.NotFound("qms_issue_not_found", "Issue not found.")
+	ErrIssueClosed      = apperr.Conflict("qms_issue_closed", "Issue is already closed or rejected.")
+	ErrTransition       = apperr.Conflict("qms_issue_transition_invalid", "This status change is not allowed.")
+	ErrPhotoRequired    = apperr.Invalid("qms_issue_photo_required", "At least one photo attachment is required.")
+	ErrQRRevoked        = apperr.Conflict("qms_qr_revoked", "This QR label has been revoked.")
+	ErrQRNotReportable  = apperr.Invalid("qms_qr_not_reportable", "This QR cannot accept public reports.")
+	ErrTooManyPhotos    = apperr.Invalid("qms_issue_too_many_photos", "Too many photo attachments.")
 )
 
 // Attachment is a media object already uploaded via M6.
@@ -54,7 +63,7 @@ type Attachment struct {
 	IssueID     uuid.UUID
 	ObjectKey   string
 	ContentType string
-	UploadedBy  uuid.UUID
+	UploadedBy  uuid.UUID // Nil for anonymous QR uploads.
 	CreatedAt   time.Time
 }
 
@@ -73,10 +82,12 @@ type Issue struct {
 	Description string
 	Status      string
 	Severity    string
+	Source      string
 	Path        scope.Path
 	AssetID     uuid.UUID
 	PlaceCode   string
-	ReportedBy  uuid.UUID
+	ReportedBy  uuid.UUID // Nil when SourceQRPublic.
+	QRLabelID   uuid.UUID // Set for SourceQRPublic.
 	TaskID      uuid.UUID
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -88,7 +99,7 @@ type Issue struct {
 	Recipients  []Recipient
 }
 
-// CreateIssue validates a new open issue.
+// CreateIssue validates a new staff-opened issue.
 func CreateIssue(
 	id, tenantID, reporter uuid.UUID,
 	title, description, severity string,
@@ -96,7 +107,53 @@ func CreateIssue(
 	photos []Attachment, recipients []Recipient,
 	now time.Time,
 ) (*Issue, error) {
-	if id == uuid.Nil || tenantID == uuid.Nil || reporter == uuid.Nil {
+	if reporter == uuid.Nil {
+		return nil, ErrIssueInvalid
+	}
+	return buildIssue(id, tenantID, reporter, uuid.Nil, SourceStaff,
+		title, description, severity, path, placeCode, assetID, photos, recipients, 0, now)
+}
+
+// CreatePublicIssue validates an anonymous QR-bound report (photo + description).
+func CreatePublicIssue(
+	id, tenantID, labelID uuid.UUID,
+	title, description, severity string,
+	path scope.Path, placeCode string, assetID uuid.UUID,
+	photos []Attachment, recipients []Recipient,
+	now time.Time,
+) (*Issue, error) {
+	if labelID == uuid.Nil {
+		return nil, ErrIssueInvalid
+	}
+	description = strings.TrimSpace(description)
+	if description == "" {
+		return nil, ErrIssueInvalid.WithFields(map[string]string{
+			"description": "required",
+		})
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		code := strings.TrimSpace(placeCode)
+		if code == "" {
+			code = "site"
+		}
+		title = "Report · " + code
+		if utf8.RuneCountInString(title) > 200 {
+			title = string([]rune(title)[:200])
+		}
+	}
+	return buildIssue(id, tenantID, uuid.Nil, labelID, SourceQRPublic,
+		title, description, severity, path, placeCode, assetID, photos, recipients, MaxPublicPhotos, now)
+}
+
+func buildIssue(
+	id, tenantID, reporter, labelID uuid.UUID, source string,
+	title, description, severity string,
+	path scope.Path, placeCode string, assetID uuid.UUID,
+	photos []Attachment, recipients []Recipient,
+	maxPhotos int, now time.Time,
+) (*Issue, error) {
+	if id == uuid.Nil || tenantID == uuid.Nil {
 		return nil, ErrIssueInvalid
 	}
 	fields := map[string]string{}
@@ -126,12 +183,16 @@ func CreateIssue(
 	if len(photos) < 1 {
 		return nil, ErrPhotoRequired
 	}
+	if maxPhotos > 0 && len(photos) > maxPhotos {
+		return nil, ErrTooManyPhotos.WithFields(map[string]string{
+			"photos": fmt.Sprintf("at most %d", maxPhotos),
+		})
+	}
 	if len(fields) > 0 {
 		return nil, ErrIssueInvalid.WithFields(fields)
 	}
 	now = now.UTC()
 	for i := range photos {
-		photos[i].ID = photos[i].ID
 		photos[i].TenantID = tenantID
 		photos[i].IssueID = id
 		photos[i].UploadedBy = reporter
@@ -141,8 +202,8 @@ func CreateIssue(
 	}
 	return &Issue{
 		ID: id, TenantID: tenantID, Title: title, Description: description,
-		Status: StatusOpen, Severity: severity, Path: path, AssetID: assetID,
-		PlaceCode: strings.TrimSpace(placeCode), ReportedBy: reporter,
+		Status: StatusOpen, Severity: severity, Source: source, Path: path, AssetID: assetID,
+		PlaceCode: strings.TrimSpace(placeCode), ReportedBy: reporter, QRLabelID: labelID,
 		CreatedAt: now, UpdatedAt: now,
 		Attachments: photos, Recipients: recipients,
 	}, nil

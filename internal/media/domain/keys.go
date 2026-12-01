@@ -158,6 +158,21 @@ func datedMedia(tenantID uuid.UUID, folder string, objectID uuid.UUID, contentTy
 	)
 }
 
+// CheckPhotoKey ensures objectKey sits under the tenant photo prefix.
+func CheckPhotoKey(tenantID uuid.UUID, objectKey string) error {
+	objectKey = strings.TrimSpace(objectKey)
+	if !BelongsToTenant(objectKey, tenantID) {
+		return ErrObjectInvalid
+	}
+	prefix := TenantRoot(tenantID) + "/media/photos/"
+	if !strings.HasPrefix(objectKey, prefix) {
+		return ErrObjectInvalid.WithFields(map[string]string{
+			"object_key": "must be a photo key issued for this tenant",
+		})
+	}
+	return nil
+}
+
 // CheckEvidenceKey ensures objectKey was issued for this task unit under the tenant.
 func CheckEvidenceKey(tenantID, taskID, unitID uuid.UUID, objectKey string) error {
 	if !BelongsToTenant(objectKey, tenantID) {

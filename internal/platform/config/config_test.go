@@ -57,8 +57,8 @@ func TestLoadDefaults(t *testing.T) {
 	if len(cfg.CORSAllowedOrigins) != 0 || len(cfg.TrustedProxies) != 0 {
 		t.Errorf("CORS origins %v and trusted proxies %v must be empty by default", cfg.CORSAllowedOrigins, cfg.TrustedProxies)
 	}
-	if cfg.RateLimitAuthPerMinute != 60 || cfg.RateLimitAPIPerMinute != 1200 {
-		t.Errorf("unexpected rate limits: %d, %d", cfg.RateLimitAuthPerMinute, cfg.RateLimitAPIPerMinute)
+	if cfg.RateLimitAuthPerMinute != 60 || cfg.RateLimitAPIPerMinute != 1200 || cfg.RateLimitPublicReportPerMinute != 30 {
+		t.Errorf("unexpected rate limits: %d, %d, %d", cfg.RateLimitAuthPerMinute, cfg.RateLimitAPIPerMinute, cfg.RateLimitPublicReportPerMinute)
 	}
 }
 

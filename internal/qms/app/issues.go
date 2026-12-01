@@ -64,15 +64,18 @@ const (
 
 // Issues is the QMS issue application service.
 type Issues struct {
-	tx      Transactor
-	store   IssueStore
-	places  PlaceLocator
-	staff   StaffRouter
-	objects ObjectGuard
-	outbox  OutboxWriter
-	log     audit.Recorder
-	now     func() time.Time
-	newID   func() (uuid.UUID, error)
+	tx            Transactor
+	store         IssueStore
+	places        PlaceLocator
+	staff         StaffRouter
+	objects       ObjectGuard
+	outbox        OutboxWriter
+	log           audit.Recorder
+	now           func() time.Time
+	newID         func() (uuid.UUID, error)
+	scan          ScanSite
+	publicUploads PublicUploader
+	photoKeys     PhotoKeyGuard
 }
 
 func NewIssues(
