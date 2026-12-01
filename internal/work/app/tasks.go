@@ -12,6 +12,16 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/work/domain"
 )
 
+// ObjectGuard verifies that evidence object keys were issued for this tenant
+// and that the bytes exist in object storage. Nil disables the check (local
+// tests without a bucket).
+type ObjectGuard interface {
+	EnsureUploaded(ctx context.Context, tenantID uuid.UUID, objectKey string) error
+}
+
+// EvidenceKeyCheck validates a work-evidence object_key layout for one unit.
+type EvidenceKeyCheck func(tenantID, taskID, unitID uuid.UUID, objectKey string) error
+
 // Tasks manages create, assign and lifecycle of work items.
 type Tasks struct {
 	base
@@ -22,6 +32,8 @@ type Tasks struct {
 	outbox   outboxStore
 	paths    PathLocator
 	places   PlaceEnumerator
+	objects  ObjectGuard
+	keyCheck EvidenceKeyCheck
 }
 
 func NewTasks(
@@ -33,6 +45,13 @@ func NewTasks(
 		tasks: tasks, units: units, profiles: profiles, evidence: evidence,
 		outbox: outbox, paths: paths, places: places,
 	}
+}
+
+// WithObjectStore enables server-issued key + HeadObject checks on evidence.
+func (s *Tasks) WithObjectStore(objects ObjectGuard, keyCheck EvidenceKeyCheck) *Tasks {
+	s.objects = objects
+	s.keyCheck = keyCheck
+	return s
 }
 
 // CreateTask is the input for creating a task. ID may be client-supplied
@@ -248,6 +267,9 @@ func (s *Tasks) ListUnits(ctx context.Context, taskID uuid.UUID) ([]*domain.Task
 func (s *Tasks) AddUnitEvidence(ctx context.Context, taskID, unitID uuid.UUID, kind, objectKey, contentType string) (*domain.TaskEvidence, error) {
 	actor, err := caller(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.guardEvidenceObject(ctx, actor.TenantID, taskID, unitID, objectKey); err != nil {
 		return nil, err
 	}
 	id, err := newID()
@@ -665,4 +687,19 @@ func nullID(id uuid.UUID) any {
 		return nil
 	}
 	return id
+}
+
+func (s *Tasks) guardEvidenceObject(ctx context.Context, tenantID, taskID, unitID uuid.UUID, objectKey string) error {
+	if s.objects == nil && s.keyCheck == nil {
+		return nil
+	}
+	if s.keyCheck != nil {
+		if err := s.keyCheck(tenantID, taskID, unitID, objectKey); err != nil {
+			return err
+		}
+	}
+	if s.objects != nil {
+		return s.objects.EnsureUploaded(ctx, tenantID, objectKey)
+	}
+	return nil
 }

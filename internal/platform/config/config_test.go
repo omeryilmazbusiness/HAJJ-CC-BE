@@ -72,6 +72,11 @@ func TestLoadOverrides(t *testing.T) {
 		"TENANT_CACHE_TTL":   "0",
 		"SHUTDOWN_TIMEOUT":   "5s",
 		"LOG_LEVEL":          "debug",
+		"AWS_ENDPOINT_URL":   "https://t3.storageapi.dev",
+		"AWS_S3_BUCKET_NAME": "hajj-cc-media-test",
+		"AWS_ACCESS_KEY_ID":  "tid_test",
+		"AWS_SECRET_ACCESS_KEY": "tsec_test",
+		"AWS_DEFAULT_REGION":  "auto",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -84,6 +89,16 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.TenantCacheTTL != 0 || cfg.ShutdownTimeout != 5*time.Second {
 		t.Errorf("durations not applied: %+v", cfg)
+	}
+	if !cfg.ObjectStore.Enabled() || cfg.ObjectStore.Bucket != "hajj-cc-media-test" {
+		t.Errorf("object store not loaded: %+v", cfg.ObjectStore)
+	}
+}
+
+func TestLoadRequiresObjectStoreOutsideDevelopment(t *testing.T) {
+	_, err := config.Load(required(map[string]string{"APP_ENV": "production"}))
+	if err == nil || !strings.Contains(err.Error(), "object store") {
+		t.Fatalf("got %v, want object store required", err)
 	}
 }
 

@@ -121,7 +121,7 @@ ve özellik yetkilendirmesi
 | M3 | Organization Topology | sezon, sektör, bölge, kamp, çadır, paket; kapsam koruması; yetki devriyle kullanıcı oluşturma | M2 |
 | M4 | Work Management | görev, atama, SLA profilleri, eskalasyon worker'ı, outbox | M3 |
 | M5 | Operational Programs | Cahiziye / İmtihal / Quality&Quantity; batch import; RTT+kanıt; STE verify | M4 |
-| M6 | Media & QR | presigned yükleme, QR etiketleri ve çözümleme | M3, M5 |
+| M6 | Media & QR | Railway private bucket + presigned yükleme; QR etiketleri sırada | M3, M5 |
 | M7 | QMS & Issues | denetim, issue durum makinesi, yüklenici çekirdeği, issue → görev | M4, M6 |
 | M8 | AI Classification | `ai_jobs` worker'ı, kategori/önem, düşük güvende insan onayı | M7 |
 | M9 | Contractor Profiles | profil, sözleşme, belge, portföy, KPI, portal | M7 |
@@ -154,7 +154,8 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M3 Organization Topology | tamamlandı |
 | M4 Work Management | ilk dilim tamamlandı (görev, atama, SLA, outbox, worker) |
 | M5 Operational Programs | ilk dilim tamamlandı (3 program, batch, RTT, kanıt, STE) |
-| M6 – M13 | sırada |
+| M6 Media (bucket + presign) | ilk dilim: Railway bucket, key layout, `/media/uploads|downloads` |
+| M6 QR / M7 – M13 | sırada |
 
 ### M5 — Operational Programs kararları
 
@@ -177,7 +178,8 @@ okudu / kim okumadı ve `progress_percent` görür.
 `expand_units=tent` her çadırı unit yapar.
 
 - Tek `tasks` tablosu + `program` ayracı; `work_batches` import/spawn koşusunu
-  gruplar; `task_evidence.object_key` M6’ya kadar opak depolama referansıdır.
+  gruplar; `task_evidence.object_key` artık `POST /api/v1/media/uploads`
+  ile sunucunun verdiği anahtardır (`docs/object-storage.md`).
 - Yeni varsayılan rol: **Field Test Engineer** (bölge, seviye 35).
 
 ### M4 — Work Management kararları

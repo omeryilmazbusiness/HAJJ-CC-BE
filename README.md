@@ -55,6 +55,7 @@ lists every variable with its default. What needs a decision per deployment:
 | `CORS_ALLOWED_ORIGINS` | Empty allows no browser origin. |
 | `TRUSTED_PROXIES` | Behind a load balancer, list it: rate limits and the audit log use the client address. |
 | `PASSWORD_RESET_DELIVERY` | Empty turns self-service reset off. `log` is for development only and refused elsewhere. |
+| `AWS_S3_*` / `OBJECT_STORE_*` | Private Railway bucket. Required outside development. See [docs/object-storage.md](docs/object-storage.md). |
 
 Rate limits are kept in the process: with several API instances each one
 counts on its own, so the effective limit is the configured one times the
@@ -101,8 +102,9 @@ After Identity & Access, the tenant plane also exposes the organization tree
 (`/api/v1/seasons`, `/sectors`, `/regions`, `/camps`, `/tents`), the thin
 contractor directory (`/api/v1/contractors`), work management
 (`/api/v1/tasks`, `/api/v1/sla-profiles`) with the three operational programs
-(Cahiziye import, Imtithal checklists, Quality & Quantity tasks), and
+(Cahiziye import, Imtithal checklists, Quality & Quantity tasks), media
+presign (`/api/v1/media/uploads`, `/api/v1/media/downloads`), and
 delegated staffing (`/api/v1/users`). Reads are narrowed to the caller's
 scope; writes need `season.manage`, `topology.manage`, `task.*` /
-`program.import` / `sla.manage`, or `user.provision.child`. The SLA/outbox
-worker is `go run ./cmd/worker`.
+`program.import` / `sla.manage` / `media.upload`, or `user.provision.child`.
+The SLA/outbox worker is `go run ./cmd/worker`.

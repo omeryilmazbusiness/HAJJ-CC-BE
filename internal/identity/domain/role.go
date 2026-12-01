@@ -314,7 +314,7 @@ type RoleTemplate struct {
 func DefaultRoles() []RoleTemplate {
 	// Field leads execute and submit; only GPM opens/assigns tasks.
 	ops := []authz.Permission{
-		authz.TaskReadSubtree, authz.TaskSubmitTest,
+		authz.TaskReadSubtree, authz.TaskSubmitTest, authz.MediaUpload,
 		authz.QMSIssueCreate, authz.ChecklistSubmit, authz.UserProvisionChild,
 	}
 	return []RoleTemplate{

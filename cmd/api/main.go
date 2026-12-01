@@ -38,6 +38,10 @@ import (
 	topologyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/http"
 	topologypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/postgres"
 	topologyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
+	mediahttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/http"
+	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
+	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	workhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/http"
 	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
 	workapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/app"
@@ -204,6 +208,31 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
+	// --- media / object storage (Railway Buckets) ---
+	var store objectstore.Store
+	if cfg.ObjectStore.Enabled() {
+		s3, err := objectstore.NewS3(objectstore.Config{
+			Endpoint:        cfg.ObjectStore.Endpoint,
+			Region:          cfg.ObjectStore.Region,
+			Bucket:          cfg.ObjectStore.Bucket,
+			AccessKeyID:     cfg.ObjectStore.AccessKeyID,
+			SecretAccessKey: cfg.ObjectStore.SecretAccessKey,
+			PathStyle:       cfg.ObjectStore.PathStyle,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("object store: %w", err)
+		}
+		store = s3
+		log.Info("object store enabled",
+			slog.String("bucket", cfg.ObjectStore.Bucket),
+			slog.String("endpoint", cfg.ObjectStore.Endpoint),
+		)
+	} else {
+		log.Warn("object store is not configured: media uploads return media_store_disabled")
+	}
+	mediaUploads := mediaapp.NewUploads(store, cfg.ObjectStore.UploadTTL, cfg.ObjectStore.DownloadTTL, time.Now)
+	mediahttp.NewHandler(rsp, mediaUploads).Register(mux, guards.Tenant, guards.Authenticated)
+
 	// --- work management (M4 engine + M5 programs + multi-site units) ---
 	slaProfiles := workpg.NewSLARepository(db)
 	workTasks := workpg.NewTaskRepository(db)
@@ -212,9 +241,13 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	workEvidence := workpg.NewEvidenceRepository(db)
 	outbox := workpg.NewOutboxRepository(db)
 	places := tentPlaceEnumerator{tents: tents}
+	tasksUC := workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now)
+	if store != nil {
+		tasksUC.WithObjectStore(mediaUploads, mediadomain.CheckEvidenceKey)
+	}
 	workhttp.NewHandler(rsp,
 		workapp.NewSLAProfiles(db, slaProfiles, auditLog, time.Now),
-		workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now),
+		tasksUC,
 		workapp.NewPrograms(db, workBatches, workTasks, workUnits, slaProfiles, outbox, locator, places, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 

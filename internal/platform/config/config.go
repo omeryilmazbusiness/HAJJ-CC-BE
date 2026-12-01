@@ -47,6 +47,11 @@ type Config struct {
 
 	Auth Auth
 
+	// ObjectStore is the private S3-compatible bucket (Railway Buckets).
+	// Empty Bucket disables media uploads; production refuses to start
+	// without it so evidence never lands as client-invented keys only.
+	ObjectStore ObjectStore
+
 	// CORSAllowedOrigins lists the browser origins that may call the API,
 	// exactly or as "https://*.example.com". Empty allows none.
 	CORSAllowedOrigins []string
@@ -59,6 +64,23 @@ type Config struct {
 
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+}
+
+// ObjectStore configures the private media bucket.
+type ObjectStore struct {
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	PathStyle       bool
+	UploadTTL       time.Duration
+	DownloadTTL     time.Duration
+}
+
+// Enabled reports whether a bucket is configured.
+func (o ObjectStore) Enabled() bool {
+	return o.Bucket != "" && o.AccessKeyID != "" && o.SecretAccessKey != "" && o.Endpoint != ""
 }
 
 // Auth configures sign-in and sessions.
@@ -162,6 +184,32 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("PASSWORD_RESET_DELIVERY must be empty or %q", ResetDeliveryLog)
 	}
 
+	// --- object storage (Railway Buckets / S3) ---
+	cfg.ObjectStore = ObjectStore{
+		Endpoint:        firstNonEmpty(getenv("OBJECT_STORE_ENDPOINT"), getenv("AWS_ENDPOINT_URL")),
+		Region:          orDefault(firstNonEmpty(getenv("OBJECT_STORE_REGION"), getenv("AWS_DEFAULT_REGION")), "auto"),
+		Bucket:          firstNonEmpty(getenv("OBJECT_STORE_BUCKET"), getenv("AWS_S3_BUCKET_NAME")),
+		AccessKeyID:     firstNonEmpty(getenv("OBJECT_STORE_ACCESS_KEY_ID"), getenv("AWS_ACCESS_KEY_ID")),
+		SecretAccessKey: firstNonEmpty(getenv("OBJECT_STORE_SECRET_ACCESS_KEY"), getenv("AWS_SECRET_ACCESS_KEY")),
+		PathStyle:       pathStyle(firstNonEmpty(getenv("OBJECT_STORE_URL_STYLE"), getenv("AWS_S3_URL_STYLE"))),
+	}
+	if cfg.ObjectStore.UploadTTL, err = parseDuration(getenv("OBJECT_STORE_UPLOAD_TTL"), 15*time.Minute); err != nil || cfg.ObjectStore.UploadTTL <= 0 {
+		fail("OBJECT_STORE_UPLOAD_TTL must be a positive duration such as 15m")
+	}
+	if cfg.ObjectStore.DownloadTTL, err = parseDuration(getenv("OBJECT_STORE_DOWNLOAD_TTL"), 15*time.Minute); err != nil || cfg.ObjectStore.DownloadTTL <= 0 {
+		fail("OBJECT_STORE_DOWNLOAD_TTL must be a positive duration such as 15m")
+	}
+	partial := cfg.ObjectStore.Endpoint != "" || cfg.ObjectStore.Bucket != "" ||
+		cfg.ObjectStore.AccessKeyID != "" || cfg.ObjectStore.SecretAccessKey != ""
+	switch {
+	case cfg.ObjectStore.Enabled():
+		// ok
+	case cfg.Env != EnvDevelopment && !cfg.ObjectStore.Enabled():
+		fail("object store is required when APP_ENV is not %s (set AWS_S3_BUCKET_NAME / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_ENDPOINT_URL)", EnvDevelopment)
+	case partial:
+		fail("object store is partially configured: set endpoint, bucket, access key and secret together")
+	}
+
 	// --- edge ---
 	for _, raw := range splitList(getenv("TRUSTED_PROXIES")) {
 		prefix, err := parsePrefix(raw)
@@ -189,6 +237,24 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func pathStyle(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "path", "path-style", "true", "1":
+		return true
+	default:
+		return false
+	}
 }
 
 // listenAddr turns a bare PORT (as set by Railway and similar hosts) into a

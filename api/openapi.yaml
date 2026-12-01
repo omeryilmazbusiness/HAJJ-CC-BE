@@ -91,6 +91,16 @@ tags:
       `announcement`. Field kinds use photo → RTT → STE verify on units;
       announcements use per-recipient `acknowledge` ("okudum anladım") with
       `progress_percent` = acknowledged/total. Plan imports need `program.import`.
+  - name: Media
+    description: |
+      Private Railway bucket uploads/downloads via short-lived presigned URLs.
+      Clients call `POST /api/v1/media/uploads` (`media.upload` or
+      `task.submit_test`), PUT the file to `upload_url`, then attach the
+      returned `object_key` (for work evidence: task evidence endpoints).
+      Objects never leave the bucket publicly; use `POST /api/v1/media/downloads`
+      for a time-limited GET URL. Key layout:
+      `tenants/{tenant_id}/work/evidence/...`, `media/photos/...`,
+      `media/documents/...`, `qr/labels/...`, `exports/...`.
   - name: Operations
     description: Health probes and this document.
 
@@ -2172,6 +2182,97 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/media/uploads:
+    post:
+      tags: [Media]
+      operationId: createMediaUpload
+      summary: Issue a presigned upload URL
+      description: |
+        Allocates a server-owned `object_key` under the caller's tenant and
+        returns a short-lived PUT URL. Requires `media.upload` or, for
+        `purpose=work_evidence`, `task.submit_test`. Errors: `media_upload_invalid`,
+        `media_content_type_invalid`, `media_store_disabled`, `forbidden`.
+        After PUT, attach `object_key` on the domain endpoint (e.g. task evidence).
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaUploadRequest"
+      responses:
+        "200":
+          description: Presigned upload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaUploadResponse"
+        "400":
+          description: "`media_upload_invalid` or `media_content_type_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`media_store_disabled`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/media/downloads:
+    post:
+      tags: [Media]
+      operationId: createMediaDownload
+      summary: Issue a presigned download URL
+      description: |
+        Returns a short-lived GET URL for a private object that belongs to
+        the caller's tenant. Errors: `media_object_invalid`, `media_store_disabled`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaDownloadRequest"
+      responses:
+        "200":
+          description: Presigned download.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaDownloadResponse"
+        "400":
+          description: "`media_object_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`media_store_disabled`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/sla-profiles:
     get:
       tags: [Work]
@@ -2693,9 +2794,13 @@ paths:
       operationId: addTaskEvidence
       summary: Attach photo/document evidence to a task
       description: |
-        Requires `task.submit_test` (or create/assign). Until Media (M6),
-        `object_key` is an opaque client-supplied storage reference.
-        Errors: `task_not_found`, `task_closed`, `task_evidence_invalid`, `out_of_scope`.
+        Requires `task.submit_test` (or create/assign). Prefer
+        `POST /api/v1/media/uploads` with `purpose=work_evidence` first, then
+        PUT the file, then pass the issued `object_key` here. When object
+        storage is configured the key must match this task unit and the object
+        must already exist (`media_object_invalid`, `media_object_missing`).
+        Errors: `task_not_found`, `task_closed`, `task_evidence_invalid`,
+        `media_object_invalid`, `media_object_missing`, `out_of_scope`.
       requestBody:
         required: true
         content:
@@ -2879,8 +2984,11 @@ paths:
       operationId: addTaskUnitEvidence
       summary: Attach photo evidence for one place of a task
       description: |
-        Requires `task.submit_test`. Errors: `task_not_found`, `task_unit_not_found`,
-        `task_closed`, `task_evidence_invalid`, `out_of_scope`.
+        Requires `task.submit_test`. Prefer `POST /api/v1/media/uploads` with
+        `purpose=work_evidence` for this unit, then PUT, then attach the issued
+        `object_key`. Errors: `task_not_found`, `task_unit_not_found`,
+        `task_closed`, `task_evidence_invalid`, `media_object_invalid`,
+        `media_object_missing`, `out_of_scope`.
       requestBody:
         required: true
         content:
@@ -4780,12 +4888,49 @@ components:
           items:
             $ref: "#/components/schemas/Task"
         next_cursor: { type: [string, "null"], format: uuid }
+    MediaUploadRequest:
+      type: object
+      required: [purpose, content_type]
+      properties:
+        purpose:
+          type: string
+          enum: [work_evidence, photo, document, qr_label, export]
+        kind: { type: string, enum: [photo, document] }
+        content_type: { type: string, minLength: 3, maxLength: 120 }
+        task_id: { type: string, format: uuid, description: Required when purpose is work_evidence. }
+        unit_id: { type: string, format: uuid, description: Required when purpose is work_evidence. }
+    MediaUploadResponse:
+      type: object
+      required: [object_key, object_id, kind, content_type, upload_url, headers, expires_at]
+      properties:
+        object_key: { type: string }
+        object_id: { type: string, format: uuid }
+        kind: { type: string, enum: [photo, document] }
+        content_type: { type: string }
+        upload_url: { type: string, format: uri }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Headers the client must send with the PUT (at least Content-Type).
+        expires_at: { type: string, format: date-time }
+    MediaDownloadRequest:
+      type: object
+      required: [object_key]
+      properties:
+        object_key: { type: string, minLength: 1, maxLength: 512 }
+    MediaDownloadResponse:
+      type: object
+      required: [object_key, url, expires_at]
+      properties:
+        object_key: { type: string }
+        url: { type: string, format: uri }
+        expires_at: { type: string, format: date-time }
     TaskEvidenceRequest:
       type: object
       required: [object_key]
       properties:
         kind: { type: string, enum: [photo, document], default: photo }
-        object_key: { type: string, minLength: 1, maxLength: 512 }
+        object_key: { type: string, minLength: 1, maxLength: 512, description: Prefer a key from POST /api/v1/media/uploads. }
         content_type: { type: string, maxLength: 120 }
     TaskEvidence:
       type: object

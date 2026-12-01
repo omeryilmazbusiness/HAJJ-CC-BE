@@ -29,6 +29,7 @@ const (
 	TopologyManage       Permission = "topology.manage"
 	SeasonManage         Permission = "season.manage"
 	SLAManage            Permission = "sla.manage"
+	MediaUpload          Permission = "media.upload"
 )
 
 // PermissionInfo describes a catalog entry to role administrators.
@@ -54,6 +55,7 @@ var catalog = []PermissionInfo{
 	{TopologyManage, "Create, change and remove the sectors, regions, camps and tents of the own scope."},
 	{SeasonManage, "Open, change and close seasons."},
 	{SLAManage, "Manage SLA profiles for the company."},
+	{MediaUpload, "Request presigned uploads for photos, documents and labels."},
 }
 
 // Catalog returns every permission the product knows, in a stable order.
