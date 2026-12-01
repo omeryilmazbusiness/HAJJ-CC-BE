@@ -97,9 +97,14 @@ type (
 		SectorID uuid.UUID
 		RegionID uuid.UUID
 		CampID   uuid.UUID
-		Type     domain.TentType
+		Audience domain.Audience
 		After    uuid.UUID
 		Limit    int
+	}
+	ContractorFilter struct {
+		Visible scope.Set // unused; contractors are tenant-wide
+		After   uuid.UUID
+		Limit   int
 	}
 )
 
@@ -170,16 +175,25 @@ type (
 		Delete(ctx context.Context, id uuid.UUID) error
 		List(ctx context.Context, f TentFilter) ([]*domain.Tent, error)
 	}
+	contractorStore interface {
+		Insert(ctx context.Context, c *domain.Contractor) error
+		FindByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error)
+		LockByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error)
+		Update(ctx context.Context, c *domain.Contractor) error
+		Delete(ctx context.Context, id uuid.UUID) error
+		List(ctx context.Context, f ContractorFilter) ([]*domain.Contractor, error)
+	}
 )
 
 // Names of the records audited actions are about. An action's name is the
 // record's name and what happened to it: "camp.created".
 const (
-	entitySeason = "season"
-	entitySector = "sector"
-	entityRegion = "region"
-	entityCamp   = "camp"
-	entityTent   = "tent"
+	entitySeason     = "season"
+	entitySector     = "sector"
+	entityRegion     = "region"
+	entityCamp       = "camp"
+	entityTent       = "tent"
+	entityContractor = "contractor"
 
 	didCreate   = ".created"
 	didUpdate   = ".updated"

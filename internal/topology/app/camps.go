@@ -30,6 +30,7 @@ func NewCamps(tx Transactor, regions regionStore, seasons seasonGate, camps camp
 type NewCamp struct {
 	RegionID uuid.UUID
 	SeasonID uuid.UUID
+	Number   int
 	Name     string
 }
 
@@ -58,7 +59,7 @@ func (s *Camps) Create(ctx context.Context, in NewCamp) (Seen[*domain.Camp], err
 		if err != nil {
 			return err
 		}
-		if camp, err = domain.NewCamp(id, region, season, in.Name, s.now()); err != nil {
+		if camp, err = domain.NewCamp(id, region, season, in.Number, in.Name, s.now()); err != nil {
 			return err
 		}
 		if err := s.camps.Insert(ctx, camp); err != nil {
@@ -196,5 +197,8 @@ func (s *Camps) List(ctx context.Context, in ListCamps) (Page[Seen[*domain.Camp]
 }
 
 func campRecord(c *domain.Camp) map[string]any {
-	return map[string]any{"season_id": c.SeasonID, "sector_id": c.SectorID, "region_id": c.RegionID, "name": c.Name}
+	return map[string]any{
+		"season_id": c.SeasonID, "sector_id": c.SectorID, "region_id": c.RegionID,
+		"number": c.Number, "name": c.Name,
+	}
 }

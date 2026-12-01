@@ -8,3 +8,8 @@ import _ "embed"
 //
 //go:embed openapi.yaml
 var OpenAPI []byte
+
+// SwaggerUI is the HTML page that renders OpenAPI in the browser at /docs.
+//
+//go:embed swagger.html
+var SwaggerUI []byte

@@ -155,5 +155,5 @@ func (s *Regions) List(ctx context.Context, in ListRegions) (Page[Seen[*domain.R
 }
 
 func regionRecord(r *domain.Region) map[string]any {
-	return map[string]any{"sector_id": r.SectorID, "name": r.Name, "country_code": r.CountryCode}
+	return map[string]any{"sector_id": r.SectorID, "code": r.Code, "name": r.Name, "country_code": r.CountryCode}
 }

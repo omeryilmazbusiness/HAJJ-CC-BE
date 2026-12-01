@@ -17,8 +17,14 @@ type nameRequest struct {
 	Name string `json:"name"`
 }
 
+type sectorRequest struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
 type sectorResponse struct {
 	ID   uuid.UUID `json:"id"`
+	Code string    `json:"code"`
 	Name string    `json:"name"`
 	// InScope is false when the caller sees the node only as the place
 	// their own part of the organization is in.
@@ -28,7 +34,10 @@ type sectorResponse struct {
 }
 
 func toSectorResponse(s app.Seen[*domain.Sector]) sectorResponse {
-	return sectorResponse{ID: s.Node.ID, Name: s.Node.Name, InScope: s.InScope, CreatedAt: s.Node.CreatedAt, UpdatedAt: s.Node.UpdatedAt}
+	return sectorResponse{
+		ID: s.Node.ID, Code: s.Node.Code, Name: s.Node.Name, InScope: s.InScope,
+		CreatedAt: s.Node.CreatedAt, UpdatedAt: s.Node.UpdatedAt,
+	}
 }
 
 func (h *Handler) listSectors(w http.ResponseWriter, r *http.Request) error {
@@ -57,11 +66,11 @@ func (h *Handler) getSector(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) createSector(w http.ResponseWriter, r *http.Request) error {
-	var req nameRequest
+	var req sectorRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	sector, err := h.sectors.Create(r.Context(), req.Name)
+	sector, err := h.sectors.Create(r.Context(), req.Code, req.Name)
 	if err != nil {
 		return err
 	}
@@ -73,11 +82,11 @@ func (h *Handler) updateSector(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var req nameRequest
+	var req sectorRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	sector, err := h.sectors.Rename(r.Context(), id, req.Name)
+	sector, err := h.sectors.Update(r.Context(), id, req.Code, req.Name)
 	if err != nil {
 		return err
 	}
@@ -98,6 +107,7 @@ func (h *Handler) deleteSector(w http.ResponseWriter, r *http.Request) error {
 // --- regions ----------------------------------------------------------------
 
 type regionRequest struct {
+	Code        string `json:"code"`
 	Name        string `json:"name"`
 	CountryCode string `json:"country_code"`
 }
@@ -108,12 +118,13 @@ type createRegionRequest struct {
 }
 
 func (r regionRequest) attributes() domain.RegionAttributes {
-	return domain.RegionAttributes{Name: r.Name, CountryCode: r.CountryCode}
+	return domain.RegionAttributes{Code: r.Code, Name: r.Name, CountryCode: r.CountryCode}
 }
 
 type regionResponse struct {
 	ID          uuid.UUID `json:"id"`
 	SectorID    uuid.UUID `json:"sector_id"`
+	Code        string    `json:"code"`
 	Name        string    `json:"name"`
 	CountryCode string    `json:"country_code"`
 	InScope     bool      `json:"in_scope"`
@@ -124,7 +135,7 @@ type regionResponse struct {
 func toRegionResponse(s app.Seen[*domain.Region]) regionResponse {
 	n := s.Node
 	return regionResponse{
-		ID: n.ID, SectorID: n.SectorID, Name: n.Name, CountryCode: n.CountryCode, InScope: s.InScope,
+		ID: n.ID, SectorID: n.SectorID, Code: n.Code, Name: n.Name, CountryCode: n.CountryCode, InScope: s.InScope,
 		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }
@@ -198,6 +209,7 @@ func (h *Handler) deleteRegion(w http.ResponseWriter, r *http.Request) error {
 type createCampRequest struct {
 	RegionID uuid.UUID `json:"region_id"`
 	SeasonID uuid.UUID `json:"season_id"`
+	Number   int       `json:"number"`
 	Name     string    `json:"name"`
 }
 
@@ -206,6 +218,7 @@ type campResponse struct {
 	SeasonID  uuid.UUID `json:"season_id"`
 	SectorID  uuid.UUID `json:"sector_id"`
 	RegionID  uuid.UUID `json:"region_id"`
+	Number    int       `json:"number"`
 	Name      string    `json:"name"`
 	InScope   bool      `json:"in_scope"`
 	CreatedAt time.Time `json:"created_at"`
@@ -215,7 +228,8 @@ type campResponse struct {
 func toCampResponse(s app.Seen[*domain.Camp]) campResponse {
 	n := s.Node
 	return campResponse{
-		ID: n.ID, SeasonID: n.SeasonID, SectorID: n.SectorID, RegionID: n.RegionID, Name: n.Name, InScope: s.InScope,
+		ID: n.ID, SeasonID: n.SeasonID, SectorID: n.SectorID, RegionID: n.RegionID,
+		Number: n.Number, Name: n.Name, InScope: s.InScope,
 		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }
@@ -253,7 +267,9 @@ func (h *Handler) createCamp(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	camp, err := h.camps.Create(r.Context(), app.NewCamp{RegionID: req.RegionID, SeasonID: req.SeasonID, Name: req.Name})
+	camp, err := h.camps.Create(r.Context(), app.NewCamp{
+		RegionID: req.RegionID, SeasonID: req.SeasonID, Number: req.Number, Name: req.Name,
+	})
 	if err != nil {
 		return err
 	}

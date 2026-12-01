@@ -867,6 +867,10 @@ func TestOperationalEndpoints(t *testing.T) {
 	if !bytes.HasPrefix(res.body, []byte("openapi: 3.1")) {
 		t.Errorf("/openapi.yaml does not serve the specification: %.40s", res.body)
 	}
+	res = s.do("GET", "/docs", request{}).want(http.StatusOK, "")
+	if !bytes.Contains(res.body, []byte("swagger-ui")) || !bytes.Contains(res.body, []byte("/openapi.yaml")) {
+		t.Errorf("/docs does not serve Swagger UI: %.80s", res.body)
+	}
 
 	res = s.do("GET", "/api/v1/nothing-here", request{headers: map[string]string{"X-Request-ID": "trace-me-42"}})
 	res.want(http.StatusNotFound, "route_not_found")

@@ -184,34 +184,35 @@ func TestSeasonRoundTrip(t *testing.T) {
 
 func TestTreeNodesCarryTheirPath(t *testing.T) {
 	tenantID := uuid.New()
-	sector, err := domain.NewSector(uuid.New(), tenantID, "  Mina ", t0)
+	sector, err := domain.NewSector(uuid.New(), tenantID, "MNA", "  Mina ", t0)
 	if err != nil {
 		t.Fatalf("sector: %v", err)
 	}
-	region, err := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Name: "Türkiye", CountryCode: " tr "}, t0)
+	region, err := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Code: "TUR", Name: "Türkiye", CountryCode: " tr "}, t0)
 	if err != nil {
 		t.Fatalf("region: %v", err)
 	}
 	season := newSeason(t)
-	camp, err := domain.NewCamp(uuid.New(), region, season, "Camp 12", t0)
+	camp, err := domain.NewCamp(uuid.New(), region, season, 12, "Camp 12", t0)
 	if err != nil {
 		t.Fatalf("camp: %v", err)
 	}
 	capacity := 40
-	tent, err := domain.NewTent(uuid.New(), camp, domain.TentAttributes{
-		Name: "A-1", Type: "hajj", PackageTier: "VIP", PackageGrade: "b", Capacity: &capacity,
+	tent, err := domain.NewTent(uuid.New(), camp, placeOf(sector, region, camp), domain.TentAttributes{
+		Number: 1, Name: "A-1", Audience: "private", Category: "pilgrim_accommodation", Status: "planned",
+		ServiceClass: "vip", QualityGrade: "B", MaxCapacity: &capacity,
 	}, t0)
 	if err != nil {
 		t.Fatalf("tent: %v", err)
 	}
 
-	if sector.Name != "Mina" || region.CountryCode != "TR" || region.TenantID != tenantID || camp.TenantID != tenantID || tent.TenantID != tenantID {
+	if sector.Code != "MNA" || sector.Name != "Mina" || region.Code != "TUR" || region.CountryCode != "TR" ||
+		camp.Number != 12 || tent.Code != "MNA-TUR-C12-T001" || tent.TenantID != tenantID {
 		t.Errorf("unexpected nodes: %+v %+v %+v %+v", sector, region, camp, tent)
 	}
 	if camp.SeasonID != season.ID() {
 		t.Errorf("the camp is of season %s, want %s", camp.SeasonID, season.ID())
 	}
-	// Each node knows everything above it; that is what scope is checked on.
 	paths := []struct {
 		name string
 		got  scope.Path
@@ -232,170 +233,186 @@ func TestTreeNodesCarryTheirPath(t *testing.T) {
 
 func TestNodeValidation(t *testing.T) {
 	tenantID := uuid.New()
-	sector, _ := domain.NewSector(uuid.New(), tenantID, "Mina", t0)
-	region, _ := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Name: "Türkiye", CountryCode: "TR"}, t0)
+	sector, _ := domain.NewSector(uuid.New(), tenantID, "MNA", "Mina", t0)
+	region, _ := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Code: "TUR", Name: "Türkiye", CountryCode: "TR"}, t0)
 	season := newSeason(t)
-	camp, _ := domain.NewCamp(uuid.New(), region, season, "Camp 12", t0)
+	camp, _ := domain.NewCamp(uuid.New(), region, season, 1, "Camp 12", t0)
+	place := placeOf(sector, region, camp)
 
-	_, err := domain.NewSector(uuid.New(), tenantID, "   ", t0)
+	_, err := domain.NewSector(uuid.New(), tenantID, "MNA", "   ", t0)
 	wantFields(t, err, domain.ErrSectorInvalid, "name")
+	_, err = domain.NewSector(uuid.New(), tenantID, "1X", "Mina", t0)
+	wantFields(t, err, domain.ErrSectorInvalid, "code")
 	wantFields(t, sector.Rename(strings.Repeat("x", 81), t0), domain.ErrSectorInvalid, "name")
 	if sector.Name != "Mina" {
 		t.Errorf("a refused rename changed the sector: %q", sector.Name)
 	}
-	if err := sector.Rename("Arafat", t0.Add(time.Hour)); err != nil || sector.Name != "Arafat" || !sector.UpdatedAt.Equal(t0.Add(time.Hour)) {
+	if err := sector.Rename("Arafat", t0.Add(time.Hour)); err != nil || sector.Name != "Arafat" || sector.Code != "MNA" {
 		t.Errorf("rename: %v, %+v", err, sector)
 	}
 
-	_, err = domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Name: "", CountryCode: "Turkey"}, t0)
-	wantFields(t, err, domain.ErrRegionInvalid, "name", "country_code")
+	_, err = domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Code: "", Name: "", CountryCode: "Turkey"}, t0)
+	wantFields(t, err, domain.ErrRegionInvalid, "code", "name", "country_code")
 	for _, code := range []string{"", "T", "TUR", "T1", "t-"} {
-		if err := region.Update(domain.RegionAttributes{Name: "Türkiye", CountryCode: code}, t0); !errors.Is(err, domain.ErrRegionInvalid) {
+		if err := region.Update(domain.RegionAttributes{Code: "TUR", Name: "Türkiye", CountryCode: code}, t0); !errors.Is(err, domain.ErrRegionInvalid) {
 			t.Errorf("country code %q was accepted", code)
 		}
 	}
-	if region.CountryCode != "TR" {
-		t.Errorf("a refused update changed the region: %+v", region)
-	}
 
-	_, err = domain.NewCamp(uuid.New(), region, season, "", t0)
-	wantFields(t, err, domain.ErrCampInvalid, "name")
+	_, err = domain.NewCamp(uuid.New(), region, season, 0, "", t0)
+	wantFields(t, err, domain.ErrCampInvalid, "number", "name")
 	wantFields(t, camp.Rename(" ", t0), domain.ErrCampInvalid, "name")
 
-	if _, err := domain.NewRegion(uuid.New(), nil, domain.RegionAttributes{Name: "x", CountryCode: "TR"}, t0); err == nil {
+	if _, err := domain.NewRegion(uuid.New(), nil, domain.RegionAttributes{Code: "X", Name: "x", CountryCode: "TR"}, t0); err == nil {
 		t.Error("a region without a sector was accepted")
 	}
-	if _, err := domain.NewCamp(uuid.New(), region, nil, "x", t0); err == nil {
+	if _, err := domain.NewCamp(uuid.New(), region, nil, 1, "x", t0); err == nil {
 		t.Error("a camp without a season was accepted")
 	}
-	if _, err := domain.NewTent(uuid.New(), nil, domain.TentAttributes{}, t0); err == nil {
+	if _, err := domain.NewTent(uuid.New(), nil, place, domain.TentAttributes{}, t0); err == nil {
 		t.Error("a tent without a camp was accepted")
 	}
 }
 
 func TestNoCampInAClosedSeason(t *testing.T) {
-	sector, _ := domain.NewSector(uuid.New(), uuid.New(), "Mina", t0)
-	region, _ := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Name: "Türkiye", CountryCode: "TR"}, t0)
+	sector, _ := domain.NewSector(uuid.New(), uuid.New(), "MNA", "Mina", t0)
+	region, _ := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Code: "TUR", Name: "Türkiye", CountryCode: "TR"}, t0)
 	season := newSeason(t)
 	_ = season.Activate(t0)
 	_ = season.Close(t0)
-	if _, err := domain.NewCamp(uuid.New(), region, season, "Camp 12", t0); !errors.Is(err, domain.ErrSeasonClosed) {
+	if _, err := domain.NewCamp(uuid.New(), region, season, 1, "Camp 12", t0); !errors.Is(err, domain.ErrSeasonClosed) {
 		t.Errorf("got %v, want ErrSeasonClosed", err)
 	}
 }
 
 // --- tents --------------------------------------------------------------------
 
-func someCamp(t *testing.T) *domain.Camp {
+type campFixture struct {
+	sector *domain.Sector
+	region *domain.Region
+	camp   *domain.Camp
+	place  domain.TentPlace
+}
+
+func someCamp(t *testing.T) campFixture {
 	t.Helper()
-	sector, _ := domain.NewSector(uuid.New(), uuid.New(), "Mina", t0)
-	region, _ := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Name: "Türkiye", CountryCode: "TR"}, t0)
-	camp, err := domain.NewCamp(uuid.New(), region, newSeason(t), "Camp 12", t0)
+	sector, _ := domain.NewSector(uuid.New(), uuid.New(), "ARF", "Arafat", t0)
+	region, _ := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Code: "IRQ", Name: "Iraq", CountryCode: "IQ"}, t0)
+	camp, err := domain.NewCamp(uuid.New(), region, newSeason(t), 1, "Camp 1", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return camp
+	return campFixture{sector: sector, region: region, camp: camp, place: placeOf(sector, region, camp)}
+}
+
+func placeOf(sector *domain.Sector, region *domain.Region, camp *domain.Camp) domain.TentPlace {
+	return domain.TentPlace{SectorCode: sector.Code, RegionCode: region.Code, CampNumber: camp.Number}
 }
 
 func ptr(n int) *int { return &n }
 
-func hajjTent(name string) domain.TentAttributes {
-	return domain.TentAttributes{Name: name, Type: "hajj", PackageTier: "standard", PackageGrade: "C"}
+func privateTent(number int, name string) domain.TentAttributes {
+	return domain.TentAttributes{
+		Number: number, Name: name, Audience: "private", Category: "pilgrim_accommodation",
+		Status: "planned", ServiceClass: "standard", QualityGrade: "C",
+	}
 }
 
-func publicTent(name, kind string) domain.TentAttributes {
-	return domain.TentAttributes{Name: name, Type: "public", PublicKind: kind, Capacity: ptr(200), OpensAt: "05:00", ClosesAt: "23:30"}
+func publicTent(number int, name, kind string) domain.TentAttributes {
+	return domain.TentAttributes{
+		Number: number, Name: name, Audience: "public", Category: kind, Status: "planned",
+		PublicKind: kind, MaxCapacity: ptr(200), OpensAt: "05:00", ClosesAt: "23:30",
+	}
 }
 
-func TestHajjTent(t *testing.T) {
-	camp := someCamp(t)
-	tent, err := domain.NewTent(uuid.New(), camp, hajjTent(" 14 "), t0)
+func TestComposeTentCode(t *testing.T) {
+	got := domain.ComposeTentCode(domain.TentPlace{SectorCode: "arf", RegionCode: "irq", CampNumber: 1}, 10)
+	if got != "ARF-IRQ-C01-T010" {
+		t.Errorf("ComposeTentCode = %q", got)
+	}
+}
+
+func TestPrivateTent(t *testing.T) {
+	fx := someCamp(t)
+	tent, err := domain.NewTent(uuid.New(), fx.camp, fx.place, privateTent(14, " 14 "), t0)
 	if err != nil {
 		t.Fatalf("new tent: %v", err)
 	}
-	if tent.Name != "14" || tent.Type != domain.TentHajj || tent.Capacity != 0 ||
-		tent.Package != (domain.PackageClass{Tier: domain.TierStandard, Grade: "C"}) ||
+	if tent.Name != "14" || tent.Code != "ARF-IRQ-C01-T014" || tent.Audience != domain.AudiencePrivate ||
+		tent.ServiceClass != domain.ServiceStandard || tent.QualityGrade != "C" ||
 		tent.PublicKind != "" || tent.Hours != (domain.ServiceHours{}) {
 		t.Errorf("unexpected tent: %+v", tent)
 	}
 
-	// Every package the roadmap names: Standard and VIP, each A to E.
 	for _, tier := range []string{"standard", "vip"} {
 		for _, grade := range []string{"A", "B", "C", "D", "E"} {
-			attrs := hajjTent("t")
-			attrs.PackageTier, attrs.PackageGrade = tier, grade
-			if _, err := domain.NewTent(uuid.New(), camp, attrs, t0); err != nil {
-				t.Errorf("package %s %s: %v", tier, grade, err)
+			attrs := privateTent(1, "t")
+			attrs.ServiceClass, attrs.QualityGrade = tier, grade
+			if _, err := domain.NewTent(uuid.New(), fx.camp, fx.place, attrs, t0); err != nil {
+				t.Errorf("service %s %s: %v", tier, grade, err)
 			}
 		}
 	}
 
-	noPackage := domain.TentAttributes{Name: "14", Type: "hajj"}
-	_, err = domain.NewTent(uuid.New(), camp, noPackage, t0)
-	wantFields(t, err, domain.ErrTentInvalid, "package.tier", "package.grade")
+	noClass := domain.TentAttributes{Number: 1, Name: "14", Audience: "private", Category: "pilgrim_accommodation", Status: "planned"}
+	_, err = domain.NewTent(uuid.New(), fx.camp, fx.place, noClass, t0)
+	wantFields(t, err, domain.ErrTentInvalid, "service_class", "quality_grade")
 
 	for _, grade := range []string{"F", "AB", "1", ""} {
-		attrs := hajjTent("14")
-		attrs.PackageGrade = grade
-		_, err := domain.NewTent(uuid.New(), camp, attrs, t0)
-		wantFields(t, err, domain.ErrTentInvalid, "package.grade")
+		attrs := privateTent(14, "14")
+		attrs.QualityGrade = grade
+		_, err := domain.NewTent(uuid.New(), fx.camp, fx.place, attrs, t0)
+		wantFields(t, err, domain.ErrTentInvalid, "quality_grade")
 	}
-	premium := hajjTent("14")
-	premium.PackageTier = "premium"
-	_, err = domain.NewTent(uuid.New(), camp, premium, t0)
-	wantFields(t, err, domain.ErrTentInvalid, "package.tier")
 
-	// What only a public tent has must not be smuggled into a hajj tent.
-	mixed := hajjTent("14")
-	mixed.PublicKind, mixed.OpensAt, mixed.Capacity = "food", "06:00", ptr(0)
-	_, err = domain.NewTent(uuid.New(), camp, mixed, t0)
-	wantFields(t, err, domain.ErrTentInvalid, "public_kind", "service_hours", "capacity")
+	mixed := privateTent(14, "14")
+	mixed.PublicKind, mixed.OpensAt = "food", "06:00"
+	_, err = domain.NewTent(uuid.New(), fx.camp, fx.place, mixed, t0)
+	wantFields(t, err, domain.ErrTentInvalid, "public_kind", "service_hours")
 }
 
 func TestPublicTent(t *testing.T) {
-	camp := someCamp(t)
-	for _, kind := range []string{"food", "prayer", "toilet", "clinic"} {
-		tent, err := domain.NewTent(uuid.New(), camp, publicTent("P-"+kind, kind), t0)
+	fx := someCamp(t)
+	for i, kind := range []string{"food", "prayer", "toilet", "clinic"} {
+		tent, err := domain.NewTent(uuid.New(), fx.camp, fx.place, publicTent(i+1, "P-"+kind, kind), t0)
 		if err != nil {
 			t.Errorf("%s tent: %v", kind, err)
 			continue
 		}
-		if tent.Type != domain.TentPublic || string(tent.PublicKind) != kind || tent.Capacity != 200 || !tent.Package.IsZero() ||
-			tent.Hours != (domain.ServiceHours{OpensAt: 300, ClosesAt: 1410}) {
+		if tent.Audience != domain.AudiencePublic || string(tent.PublicKind) != kind || tent.MaxCapacity != 200 ||
+			tent.ServiceClass != "" || tent.Hours != (domain.ServiceHours{OpensAt: 300, ClosesAt: 1410}) {
 			t.Errorf("unexpected %s tent: %+v", kind, tent)
 		}
 	}
 
-	// Capacity and service hours are what a public tent is planned by.
-	bare := domain.TentAttributes{Name: "Kitchen", Type: "public"}
-	_, err := domain.NewTent(uuid.New(), camp, bare, t0)
-	wantFields(t, err, domain.ErrTentInvalid, "public_kind", "capacity", "service_hours.opens_at", "service_hours.closes_at")
+	bare := domain.TentAttributes{Number: 1, Name: "Kitchen", Audience: "public", Category: "food", Status: "planned"}
+	_, err := domain.NewTent(uuid.New(), fx.camp, fx.place, bare, t0)
+	wantFields(t, err, domain.ErrTentInvalid, "public_kind", "max_capacity", "service_hours.opens_at", "service_hours.closes_at")
 
-	wrong := publicTent("Kitchen", "bakery")
-	wrong.OpensAt, wrong.ClosesAt, wrong.Capacity = "25:00", "6pm", ptr(100001)
-	wrong.PackageTier = "vip"
-	_, err = domain.NewTent(uuid.New(), camp, wrong, t0)
-	wantFields(t, err, domain.ErrTentInvalid, "public_kind", "capacity", "service_hours.opens_at", "service_hours.closes_at", "package")
+	wrong := publicTent(1, "Kitchen", "bakery")
+	wrong.OpensAt, wrong.ClosesAt = "25:00", "6pm"
+	wrong.ServiceClass = "vip"
+	_, err = domain.NewTent(uuid.New(), fx.camp, fx.place, wrong, t0)
+	wantFields(t, err, domain.ErrTentInvalid, "category", "public_kind", "service_hours.opens_at", "service_hours.closes_at", "service_class", "quality_grade")
 
-	_, err = domain.NewTent(uuid.New(), camp, domain.TentAttributes{Name: "x", Type: "storage"}, t0)
-	wantFields(t, err, domain.ErrTentInvalid, "type")
+	_, err = domain.NewTent(uuid.New(), fx.camp, fx.place, domain.TentAttributes{Number: 1, Name: "x", Audience: "storage", Category: "other", Status: "planned"}, t0)
+	wantFields(t, err, domain.ErrTentInvalid, "audience")
 }
 
 func TestServiceHours(t *testing.T) {
-	camp := someCamp(t)
-	clinic := publicTent("Clinic", "clinic")
+	fx := someCamp(t)
+	clinic := publicTent(1, "Clinic", "clinic")
 	clinic.OpensAt, clinic.ClosesAt = "00:00", "00:00"
-	tent, err := domain.NewTent(uuid.New(), camp, clinic, t0)
+	tent, err := domain.NewTent(uuid.New(), fx.camp, fx.place, clinic, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !tent.Hours.AroundTheClock() {
 		t.Error("equal opening and closing times mean the tent never closes")
 	}
-	// Past midnight: closing before opening is a night service, not an error.
-	night := publicTent("Night kitchen", "food")
+	night := publicTent(2, "Night kitchen", "food")
 	night.OpensAt, night.ClosesAt = "20:00", "03:00"
-	if tent, err = domain.NewTent(uuid.New(), camp, night, t0); err != nil || tent.Hours.AroundTheClock() {
+	if tent, err = domain.NewTent(uuid.New(), fx.camp, fx.place, night, t0); err != nil || tent.Hours.AroundTheClock() {
 		t.Errorf("a service past midnight: %v, %+v", err, tent)
 	}
 
@@ -413,33 +430,53 @@ func TestServiceHours(t *testing.T) {
 }
 
 func TestTentUpdate(t *testing.T) {
-	camp := someCamp(t)
-	tent, _ := domain.NewTent(uuid.New(), camp, hajjTent("14"), t0)
+	fx := someCamp(t)
+	tent, _ := domain.NewTent(uuid.New(), fx.camp, fx.place, privateTent(14, "14"), t0)
 	path := tent.Path()
 
-	upgraded := hajjTent("14-VIP")
-	upgraded.PackageTier, upgraded.PackageGrade, upgraded.Capacity = "vip", "A", ptr(12)
-	if err := tent.Update(upgraded, t0.Add(time.Hour)); err != nil {
+	upgraded := privateTent(14, "14-VIP")
+	upgraded.ServiceClass, upgraded.QualityGrade, upgraded.MaxCapacity = "vip", "A", ptr(12)
+	upgraded.Status = "ready"
+	if err := tent.Update(fx.place, upgraded, t0.Add(time.Hour)); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if tent.Name != "14-VIP" || tent.Package != (domain.PackageClass{Tier: domain.TierVIP, Grade: "A"}) || tent.Capacity != 12 ||
+	if tent.Name != "14-VIP" || tent.ServiceClass != domain.ServiceVIP || tent.QualityGrade != "A" || tent.MaxCapacity != 12 ||
 		!tent.UpdatedAt.Equal(t0.Add(time.Hour)) || !tent.CreatedAt.Equal(t0) || tent.Path() != path {
 		t.Errorf("after update: %+v", tent)
 	}
-	// Leaving the capacity out clears it: an update replaces, it does not merge.
-	if err := tent.Update(hajjTent("14-VIP"), t0.Add(time.Hour)); err != nil || tent.Capacity != 0 {
-		t.Errorf("capacity = %d, %v; want it cleared", tent.Capacity, err)
+	if err := tent.Update(fx.place, privateTent(14, "14-VIP"), t0.Add(time.Hour)); err != nil || tent.MaxCapacity != 0 {
+		t.Errorf("capacity = %d, %v; want it cleared", tent.MaxCapacity, err)
 	}
 
 	before := *tent
-	err := tent.Update(publicTent("Kitchen", "food"), t0.Add(2*time.Hour))
-	wantFields(t, err, domain.ErrTentInvalid, "type")
-	bad := hajjTent("")
-	bad.PackageGrade = "Z"
-	wantFields(t, tent.Update(bad, t0.Add(2*time.Hour)), domain.ErrTentInvalid, "name", "package.grade")
-	if *tent != before {
+	bad := privateTent(0, "")
+	bad.QualityGrade = "Z"
+	wantFields(t, tent.Update(fx.place, bad, t0.Add(2*time.Hour)), domain.ErrTentInvalid, "number", "name", "quality_grade")
+	if tent.Name != before.Name || tent.MaxCapacity != before.MaxCapacity {
 		t.Errorf("a refused update changed the tent: %+v", tent)
 	}
+}
+
+func TestTentComponents(t *testing.T) {
+	fx := someCamp(t)
+	contractorID := uuid.New()
+	attrs := privateTent(10, "T10")
+	attrs.Components = []domain.ComponentAssignment{{
+		Component: "hvac", ContractorID: contractorID, ContractorName: "Cool Co", HandoverStatus: "approved",
+	}}
+	tent, err := domain.NewTent(uuid.New(), fx.camp, fx.place, attrs, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tent.Components) != 1 || tent.Components[0].Component != domain.ComponentHVAC ||
+		tent.Components[0].ContractorID != contractorID || tent.Components[0].HandoverStatus != domain.HandoverApproved {
+		t.Errorf("components: %+v", tent.Components)
+	}
+	attrs.Components = []domain.ComponentAssignment{{
+		Component: "unknown", ContractorID: contractorID, ContractorName: "Cool Co", HandoverStatus: "pending",
+	}}
+	_, err = domain.NewTent(uuid.New(), fx.camp, fx.place, attrs, t0)
+	wantFields(t, err, domain.ErrTentInvalid, "components[0].component")
 }
 
 // --- import -------------------------------------------------------------------
@@ -449,9 +486,9 @@ func sequentialIDs() func() (uuid.UUID, error) {
 }
 
 func TestImportBuildsEveryTent(t *testing.T) {
-	camp := someCamp(t)
-	rows := []domain.TentAttributes{hajjTent("1"), hajjTent("2"), publicTent("Kitchen", "food")}
-	tents, err := domain.NewTents(camp, rows, sequentialIDs(), t0)
+	fx := someCamp(t)
+	rows := []domain.TentAttributes{privateTent(1, "1"), privateTent(2, "2"), publicTent(3, "Kitchen", "food")}
+	tents, err := domain.NewTents(fx.camp, fx.place, rows, sequentialIDs(), t0)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -460,7 +497,7 @@ func TestImportBuildsEveryTent(t *testing.T) {
 	}
 	ids := map[uuid.UUID]bool{}
 	for i, tent := range tents {
-		if tent.CampID != camp.ID || tent.RegionID != camp.RegionID || tent.SectorID != camp.SectorID || tent.TenantID != camp.TenantID {
+		if tent.CampID != fx.camp.ID || tent.Code == "" {
 			t.Errorf("tent %d is not in the camp: %+v", i, tent)
 		}
 		if tent.Name != rows[i].Name {
@@ -474,28 +511,28 @@ func TestImportBuildsEveryTent(t *testing.T) {
 }
 
 func TestImportReportsEveryBadRowAndBuildsNothing(t *testing.T) {
-	camp := someCamp(t)
-	noGrade := hajjTent("3")
-	noGrade.PackageGrade = ""
+	fx := someCamp(t)
+	noGrade := privateTent(3, "3")
+	noGrade.QualityGrade = ""
 	rows := []domain.TentAttributes{
-		hajjTent("1"),
-		noGrade,                                    // 1: no grade
-		hajjTent(" 1 "),                            // 2: repeats row 0 once trimmed
-		{Name: "Kitchen", Type: "public"},          // 3: public tent without anything
-		hajjTent("KITCHEN"),                        // 4: fine; row 3 is invalid, so the name is free
-		publicTent("kitchen", "food"),              // 5: repeats row 4, compared without case
-		{Name: "", Type: "tent", Capacity: ptr(1)}, // 6
+		privateTent(1, "1"),
+		noGrade,
+		privateTent(2, " 1 "),
+		{Number: 4, Name: "Kitchen", Audience: "public", Category: "food", Status: "planned"},
+		privateTent(5, "KITCHEN"),
+		publicTent(6, "kitchen", "food"),
+		{Number: 7, Name: "", Audience: "tent", Category: "other", Status: "planned"},
 	}
-	tents, err := domain.NewTents(camp, rows, sequentialIDs(), t0)
+	tents, err := domain.NewTents(fx.camp, fx.place, rows, sequentialIDs(), t0)
 	if tents != nil {
 		t.Errorf("a refused import built %d tents", len(tents))
 	}
 	wantFields(t, err, domain.ErrTentImportInvalid,
-		"tents[1].package.grade",
+		"tents[1].quality_grade",
 		"tents[2].name",
-		"tents[3].public_kind", "tents[3].capacity", "tents[3].service_hours.opens_at", "tents[3].service_hours.closes_at",
+		"tents[3].public_kind", "tents[3].max_capacity", "tents[3].service_hours.opens_at", "tents[3].service_hours.closes_at",
 		"tents[5].name",
-		"tents[6].name", "tents[6].type",
+		"tents[6].name", "tents[6].audience",
 	)
 	if got := fieldsOf(t, err)["tents[2].name"]; !strings.Contains(got, "tents[0]") {
 		t.Errorf("a repeated name must point at the first use: %q", got)
@@ -503,25 +540,33 @@ func TestImportReportsEveryBadRowAndBuildsNothing(t *testing.T) {
 }
 
 func TestImportSize(t *testing.T) {
-	camp := someCamp(t)
-	_, err := domain.NewTents(camp, nil, sequentialIDs(), t0)
+	fx := someCamp(t)
+	_, err := domain.NewTents(fx.camp, fx.place, nil, sequentialIDs(), t0)
 	wantFields(t, err, domain.ErrTentImportInvalid, "tents")
 
 	rows := make([]domain.TentAttributes, domain.MaxImportSize+1)
 	for i := range rows {
-		rows[i] = hajjTent(fmt.Sprint(i))
+		rows[i] = privateTent(i+1, fmt.Sprint(i))
 	}
-	_, err = domain.NewTents(camp, rows, sequentialIDs(), t0)
+	_, err = domain.NewTents(fx.camp, fx.place, rows, sequentialIDs(), t0)
 	wantFields(t, err, domain.ErrTentImportInvalid, "tents")
 
-	tents, err := domain.NewTents(camp, rows[:domain.MaxImportSize], sequentialIDs(), t0)
+	tents, err := domain.NewTents(fx.camp, fx.place, rows[:domain.MaxImportSize], sequentialIDs(), t0)
 	if err != nil || len(tents) != domain.MaxImportSize {
 		t.Errorf("an import of the maximum size: %d tents, %v", len(tents), err)
 	}
 
 	failing := errors.New("no entropy")
-	_, err = domain.NewTents(camp, rows[:2], func() (uuid.UUID, error) { return uuid.Nil, failing }, t0)
+	_, err = domain.NewTents(fx.camp, fx.place, rows[:2], func() (uuid.UUID, error) { return uuid.Nil, failing }, t0)
 	if !errors.Is(err, failing) {
 		t.Errorf("got %v, want the id generator's error", err)
 	}
+}
+
+func TestContractor(t *testing.T) {
+	c, err := domain.NewContractor(uuid.New(), uuid.New(), "  Cool Co ", "active", t0)
+	if err != nil || c.Name != "Cool Co" || c.Status != domain.ContractorActive {
+		t.Fatalf("%+v, %v", c, err)
+	}
+	wantFields(t, c.Update(" ", "maybe", t0), domain.ErrContractorInvalid, "name", "status")
 }

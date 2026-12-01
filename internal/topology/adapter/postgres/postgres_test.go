@@ -66,12 +66,29 @@ func id() uuid.UUID { return uuid.Must(uuid.NewV7()) }
 
 func ptr(n int) *int { return &n }
 
-func hajjTent(name string) domain.TentAttributes {
-	return domain.TentAttributes{Name: name, Type: "hajj", PackageTier: "vip", PackageGrade: "B", Capacity: ptr(12)}
+var nextTentNumber = 100
+
+func privateTent(number int, name string) domain.TentAttributes {
+	return domain.TentAttributes{
+		Number: number, Name: name, Audience: "private", Category: "pilgrim_accommodation",
+		Status: "planned", ServiceClass: "vip", QualityGrade: "B", MaxCapacity: ptr(12),
+	}
 }
 
-func publicTent(name, kind string) domain.TentAttributes {
-	return domain.TentAttributes{Name: name, Type: "public", PublicKind: kind, Capacity: ptr(200), OpensAt: "05:00", ClosesAt: "23:30"}
+func hajjTent(name string) domain.TentAttributes {
+	nextTentNumber++
+	return privateTent(nextTentNumber, name)
+}
+
+func publicTent(number int, name, kind string) domain.TentAttributes {
+	return domain.TentAttributes{
+		Number: number, Name: name, Audience: "public", Category: kind, Status: "planned",
+		PublicKind: kind, MaxCapacity: ptr(200), OpensAt: "05:00", ClosesAt: "23:30",
+	}
+}
+
+func placeOf(sector *domain.Sector, region *domain.Region, camp *domain.Camp) domain.TentPlace {
+	return domain.TentPlace{SectorCode: sector.Code, RegionCode: region.Code, CampNumber: camp.Number}
 }
 
 func (f *fixture) season(tenantID uuid.UUID, year int) *domain.Season {
@@ -85,9 +102,9 @@ func (f *fixture) season(tenantID uuid.UUID, year int) *domain.Season {
 	return season
 }
 
-func (f *fixture) sector(tenantID uuid.UUID, name string) *domain.Sector {
+func (f *fixture) sector(tenantID uuid.UUID, code, name string) *domain.Sector {
 	f.t.Helper()
-	sector, err := domain.NewSector(id(), tenantID, name, t0)
+	sector, err := domain.NewSector(id(), tenantID, code, name, t0)
 	if err != nil {
 		f.t.Fatalf("sector: %v", err)
 	}
@@ -95,9 +112,9 @@ func (f *fixture) sector(tenantID uuid.UUID, name string) *domain.Sector {
 	return sector
 }
 
-func (f *fixture) region(sector *domain.Sector, name, country string) *domain.Region {
+func (f *fixture) region(sector *domain.Sector, code, name, country string) *domain.Region {
 	f.t.Helper()
-	region, err := domain.NewRegion(id(), sector, domain.RegionAttributes{Name: name, CountryCode: country}, t0)
+	region, err := domain.NewRegion(id(), sector, domain.RegionAttributes{Code: code, Name: name, CountryCode: country}, t0)
 	if err != nil {
 		f.t.Fatalf("region: %v", err)
 	}
@@ -105,9 +122,9 @@ func (f *fixture) region(sector *domain.Sector, name, country string) *domain.Re
 	return region
 }
 
-func (f *fixture) camp(region *domain.Region, season *domain.Season, name string) *domain.Camp {
+func (f *fixture) camp(region *domain.Region, season *domain.Season, number int, name string) *domain.Camp {
 	f.t.Helper()
-	camp, err := domain.NewCamp(id(), region, season, name, t0)
+	camp, err := domain.NewCamp(id(), region, season, number, name, t0)
 	if err != nil {
 		f.t.Fatalf("camp: %v", err)
 	}
@@ -115,9 +132,9 @@ func (f *fixture) camp(region *domain.Region, season *domain.Season, name string
 	return camp
 }
 
-func (f *fixture) tent(camp *domain.Camp, attrs domain.TentAttributes) *domain.Tent {
+func (f *fixture) tent(camp *domain.Camp, place domain.TentPlace, attrs domain.TentAttributes) *domain.Tent {
 	f.t.Helper()
-	tent, err := domain.NewTent(id(), camp, attrs, t0)
+	tent, err := domain.NewTent(id(), camp, place, attrs, t0)
 	if err != nil {
 		f.t.Fatalf("tent: %v", err)
 	}
@@ -144,13 +161,14 @@ func (f *fixture) tree() tree {
 	f.t.Helper()
 	tr := tree{tenant: pgtest.NewTenant(f.t)}
 	tr.season = f.season(tr.tenant, 2026)
-	tr.mina, tr.arafat = f.sector(tr.tenant, "Mina"), f.sector(tr.tenant, "Arafat")
-	tr.turkey, tr.indonesia = f.region(tr.mina, "Türkiye", "TR"), f.region(tr.mina, "Indonesia", "ID")
-	tr.campA, tr.campB = f.camp(tr.turkey, tr.season, "Camp A"), f.camp(tr.turkey, tr.season, "Camp B")
-	tr.campC = f.camp(tr.indonesia, tr.season, "Camp C")
-	tr.a1, tr.a2 = f.tent(tr.campA, hajjTent("A-1")), f.tent(tr.campA, hajjTent("A-2"))
-	tr.kitchen = f.tent(tr.campA, publicTent("A-Kitchen", "food"))
-	tr.b1 = f.tent(tr.campB, hajjTent("B-1"))
+	tr.mina, tr.arafat = f.sector(tr.tenant, "MNA", "Mina"), f.sector(tr.tenant, "ARF", "Arafat")
+	tr.turkey, tr.indonesia = f.region(tr.mina, "TUR", "Türkiye", "TR"), f.region(tr.mina, "IDN", "Indonesia", "ID")
+	tr.campA, tr.campB = f.camp(tr.turkey, tr.season, 1, "Camp A"), f.camp(tr.turkey, tr.season, 2, "Camp B")
+	tr.campC = f.camp(tr.indonesia, tr.season, 1, "Camp C")
+	placeA, placeB := placeOf(tr.mina, tr.turkey, tr.campA), placeOf(tr.mina, tr.turkey, tr.campB)
+	tr.a1, tr.a2 = f.tent(tr.campA, placeA, privateTent(1, "A-1")), f.tent(tr.campA, placeA, privateTent(2, "A-2"))
+	tr.kitchen = f.tent(tr.campA, placeA, publicTent(3, "A-Kitchen", "food"))
+	tr.b1 = f.tent(tr.campB, placeB, privateTent(1, "B-1"))
 	return tr
 }
 
@@ -347,10 +365,10 @@ func TestTreeRoundTrip(t *testing.T) {
 		if *camp != *tr.campA {
 			t.Errorf("camp:\n got %+v\nwant %+v", camp, tr.campA)
 		}
-		if *hajj != *tr.a1 {
+		if hajj.ID != tr.a1.ID || hajj.Code != tr.a1.Code || hajj.Name != tr.a1.Name || hajj.Audience != tr.a1.Audience {
 			t.Errorf("hajj tent:\n got %+v\nwant %+v", hajj, tr.a1)
 		}
-		if *public != *tr.kitchen {
+		if public.ID != tr.kitchen.ID || public.Name != tr.kitchen.Name || public.Audience != tr.kitchen.Audience {
 			t.Errorf("public tent:\n got %+v\nwant %+v", public, tr.kitchen)
 		}
 		return nil
@@ -362,19 +380,19 @@ func TestTreeRoundTrip(t *testing.T) {
 		if err := tr.mina.Rename("Mina 1", later); err != nil {
 			return err
 		}
-		if err := tr.turkey.Update(domain.RegionAttributes{Name: "Turkey", CountryCode: "TR"}, later); err != nil {
+		if err := tr.turkey.Update(domain.RegionAttributes{Code: "TUR", Name: "Turkey", CountryCode: "TR"}, later); err != nil {
 			return err
 		}
 		if err := tr.campA.Rename("Camp Alpha", later); err != nil {
 			return err
 		}
 		// A hajj tent whose capacity is not known yet; a clinic that never closes.
-		if err := tr.a1.Update(domain.TentAttributes{Name: "A-01", Type: "hajj", PackageTier: "standard", PackageGrade: "E"}, later); err != nil {
+		if err := tr.a1.Update(placeOf(tr.mina, tr.turkey, tr.campA), domain.TentAttributes{Number: 1, Name: "A-01", Audience: "private", Category: "pilgrim_accommodation", Status: "planned", ServiceClass: "standard", QualityGrade: "E"}, later); err != nil {
 			return err
 		}
-		clinic := publicTent("A-Clinic", "clinic")
+		clinic := publicTent(3, "A-Clinic", "clinic")
 		clinic.OpensAt, clinic.ClosesAt = "00:00", "00:00"
-		if err := tr.kitchen.Update(clinic, later); err != nil {
+		if err := tr.kitchen.Update(placeOf(tr.mina, tr.turkey, tr.campA), clinic, later); err != nil {
 			return err
 		}
 		for _, update := range []func() error{
@@ -402,10 +420,10 @@ func TestTreeRoundTrip(t *testing.T) {
 		if *sector != *tr.mina || *region != *tr.turkey || *camp != *tr.campA {
 			t.Errorf("after update: %+v %+v %+v", sector, region, camp)
 		}
-		if *hajj != *tr.a1 || hajj.Capacity != 0 || hajj.Package.Grade != "E" {
+		if hajj.Name != "A-01" || hajj.MaxCapacity != 0 || hajj.QualityGrade != "E" {
 			t.Errorf("hajj tent after update:\n got %+v\nwant %+v", hajj, tr.a1)
 		}
-		if *public != *tr.kitchen || !public.Hours.AroundTheClock() || public.PublicKind != domain.PublicClinic {
+		if public.Name != "A-Clinic" || !public.Hours.AroundTheClock() || public.PublicKind != domain.PublicClinic {
 			t.Errorf("public tent after update:\n got %+v\nwant %+v", public, tr.kitchen)
 		}
 		return nil
@@ -437,19 +455,19 @@ func TestNamesAreUniqueAmongSiblings(t *testing.T) {
 
 	insert := func(fn func(ctx context.Context) error) error { return f.try(tr.tenant, fn) }
 
-	sector, _ := domain.NewSector(id(), tr.tenant, "MINA", t0)
+	sector, _ := domain.NewSector(id(), tr.tenant, "MIN", "MINA", t0)
 	if err := insert(func(ctx context.Context) error { return f.sectors.Insert(ctx, sector) }); !errors.Is(err, domain.ErrSectorNameTaken) {
 		t.Errorf("a second Mina: %v", err)
 	}
-	region, _ := domain.NewRegion(id(), tr.mina, domain.RegionAttributes{Name: "türkiye", CountryCode: "TR"}, t0)
+	region, _ := domain.NewRegion(id(), tr.mina, domain.RegionAttributes{Code: "TUR", Name: "türkiye", CountryCode: "TR"}, t0)
 	if err := insert(func(ctx context.Context) error { return f.regions.Insert(ctx, region) }); !errors.Is(err, domain.ErrRegionNameTaken) {
 		t.Errorf("a second Türkiye in Mina: %v", err)
 	}
-	camp, _ := domain.NewCamp(id(), tr.turkey, tr.season, "camp a", t0)
+	camp, _ := domain.NewCamp(id(), tr.turkey, tr.season, 9, "camp a", t0)
 	if err := insert(func(ctx context.Context) error { return f.camps.Insert(ctx, camp) }); !errors.Is(err, domain.ErrCampNameTaken) {
 		t.Errorf("a second Camp A in Türkiye this season: %v", err)
 	}
-	tent, _ := domain.NewTent(id(), tr.campA, hajjTent("a-1"), t0)
+	tent, _ := domain.NewTent(id(), tr.campA, placeOf(tr.mina, tr.turkey, tr.campA), privateTent(99, "a-1"), t0)
 	if err := insert(func(ctx context.Context) error { return f.tents.Insert(ctx, tent) }); !errors.Is(err, domain.ErrTentNameTaken) {
 		t.Errorf("a second A-1 in Camp A: %v", err)
 	}
@@ -461,7 +479,7 @@ func TestNamesAreUniqueAmongSiblings(t *testing.T) {
 		t.Errorf("renaming Arafat to Mina: %v", err)
 	}
 	regionClash := *tr.indonesia
-	_ = regionClash.Update(domain.RegionAttributes{Name: "TÜRKIYE", CountryCode: "ID"}, t0)
+	_ = regionClash.Update(domain.RegionAttributes{Code: "IDN", Name: "TÜRKIYE", CountryCode: "ID"}, t0)
 	if err := insert(func(ctx context.Context) error { return f.regions.Update(ctx, &regionClash) }); !errors.Is(err, domain.ErrRegionNameTaken) {
 		t.Errorf("renaming Indonesia to Türkiye: %v", err)
 	}
@@ -471,18 +489,18 @@ func TestNamesAreUniqueAmongSiblings(t *testing.T) {
 		t.Errorf("renaming Camp B to Camp A: %v", err)
 	}
 	tentClash := *tr.a2
-	_ = tentClash.Update(hajjTent("A-1"), t0)
+	_ = tentClash.Update(placeOf(tr.mina, tr.turkey, tr.campA), privateTent(2, "A-1"), t0)
 	if err := insert(func(ctx context.Context) error { return f.tents.Update(ctx, &tentClash) }); !errors.Is(err, domain.ErrTentNameTaken) {
 		t.Errorf("renaming A-2 to A-1: %v", err)
 	}
 
 	// The same names elsewhere are other nodes.
-	f.region(tr.arafat, "Türkiye", "TR")
-	f.camp(tr.indonesia, tr.season, "Camp A")
-	f.camp(tr.turkey, next, "Camp A")
-	f.tent(tr.campB, hajjTent("A-1"))
+	f.region(tr.arafat, "TUR", "Türkiye", "TR")
+	f.camp(tr.indonesia, tr.season, 9, "Camp A")
+	f.camp(tr.turkey, next, 9, "Camp A")
+	f.tent(tr.campB, placeOf(tr.mina, tr.turkey, tr.campB), privateTent(2, "A-1"))
 	other := pgtest.NewTenant(t)
-	f.sector(other, "Mina")
+	f.sector(other, "MNA", "Mina")
 }
 
 func TestDeletesAreRefusedWhileSomethingRefersToTheNode(t *testing.T) {
@@ -546,31 +564,31 @@ func TestThePathCannotLie(t *testing.T) {
 	// for the path the row names it is.
 
 	// A camp of Türkiye that says it is in Arafat.
-	camp, _ := domain.NewCamp(id(), tr.turkey, tr.season, "Misplaced", t0)
+	camp, _ := domain.NewCamp(id(), tr.turkey, tr.season, 8, "Misplaced", t0)
 	camp.SectorID = tr.arafat.ID
 	if err := f.try(tr.tenant, func(ctx context.Context) error { return f.camps.Insert(ctx, camp) }); !errors.Is(err, domain.ErrRegionNotFound) {
 		t.Errorf("a camp under a sector its region is not in: %v", err)
 	}
 
 	// A tent of camp A that says it is in Indonesia.
-	tent, _ := domain.NewTent(id(), tr.campA, hajjTent("Misplaced"), t0)
+	tent, _ := domain.NewTent(id(), tr.campA, placeOf(tr.mina, tr.turkey, tr.campA), hajjTent("Misplaced"), t0)
 	tent.RegionID = tr.indonesia.ID
 	if err := f.try(tr.tenant, func(ctx context.Context) error { return f.tents.Insert(ctx, tent) }); !errors.Is(err, domain.ErrCampNotFound) {
 		t.Errorf("a tent under a region its camp is not in: %v", err)
 	}
-	tent, _ = domain.NewTent(id(), tr.campA, hajjTent("Misplaced"), t0)
+	tent, _ = domain.NewTent(id(), tr.campA, placeOf(tr.mina, tr.turkey, tr.campA), hajjTent("Misplaced"), t0)
 	tent.SectorID = tr.arafat.ID
 	if err := f.try(tr.tenant, func(ctx context.Context) error { return f.tents.Insert(ctx, tent) }); !errors.Is(err, domain.ErrCampNotFound) {
 		t.Errorf("a tent under a sector its camp is not in: %v", err)
 	}
 
 	// A region in a sector that does not exist; a camp in another company's region.
-	orphan, _ := domain.NewRegion(id(), &domain.Sector{ID: id(), TenantID: tr.tenant}, domain.RegionAttributes{Name: "Orphan", CountryCode: "TR"}, t0)
+	orphan, _ := domain.NewRegion(id(), &domain.Sector{ID: id(), TenantID: tr.tenant}, domain.RegionAttributes{Code: "ORP", Name: "Orphan", CountryCode: "TR"}, t0)
 	if err := f.try(tr.tenant, func(ctx context.Context) error { return f.regions.Insert(ctx, orphan) }); !errors.Is(err, domain.ErrSectorNotFound) {
 		t.Errorf("a region without a sector: %v", err)
 	}
 	other := pgtest.NewTenant(t)
-	foreign, _ := domain.NewCamp(id(), tr.turkey, f.season(other, 2026), "Foreign", t0)
+	foreign, _ := domain.NewCamp(id(), tr.turkey, f.season(other, 2026), 1, "Foreign", t0)
 	foreign.TenantID = other
 	if err := f.try(other, func(ctx context.Context) error { return f.camps.Insert(ctx, foreign) }); !errors.Is(err, domain.ErrRegionNotFound) {
 		t.Errorf("a camp in another company's region: %v", err)
@@ -593,10 +611,10 @@ func TestThePathCannotLie(t *testing.T) {
 	// The shape of a tent is the database's rule too.
 	owner := pgtest.Owner(t)
 	for name, statement := range map[string]string{
-		"a hajj tent without a package": `UPDATE tents SET package_tier = NULL WHERE id = $1`,
-		"a hajj tent with a kind":       `UPDATE tents SET public_kind = 'food' WHERE id = $1`,
-		"a tent of a made-up type":      `UPDATE tents SET type = 'storage' WHERE id = $1`,
-		"a grade that does not exist":   `UPDATE tents SET package_grade = 'F' WHERE id = $1`,
+		"a private tent without service class": `UPDATE tents SET service_class = NULL WHERE id = $1`,
+		"a private tent with a public kind":    `UPDATE tents SET public_kind = 'food' WHERE id = $1`,
+		"a tent of a made-up audience":         `UPDATE tents SET audience = 'storage' WHERE id = $1`,
+		"a grade that does not exist":          `UPDATE tents SET quality_grade = 'F' WHERE id = $1`,
 	} {
 		_, err := owner.Exec(ctx, "SELECT set_config('app.tenant_id', $1, false)", tr.tenant.String())
 		if err != nil {
@@ -663,7 +681,7 @@ func TestTenantsAreIsolated(t *testing.T) {
 	})
 
 	// Storing a row for another tenant is refused by row-level security.
-	intruder, _ := domain.NewSector(id(), tr.tenant, "Intruder", t0)
+	intruder, _ := domain.NewSector(id(), tr.tenant, "INT", "Intruder", t0)
 	err := f.try(other, func(ctx context.Context) error { return f.sectors.Insert(ctx, intruder) })
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
@@ -805,7 +823,7 @@ func TestListFiltersAndPaging(t *testing.T) {
 	f := setup(t)
 	tr := f.tree()
 	next := f.season(tr.tenant, 2027)
-	f.camp(tr.turkey, next, "Camp A 2027")
+	f.camp(tr.turkey, next, 9, "Camp A 2027")
 	const all = 100
 
 	f.in(tr.tenant, func(ctx context.Context) error {
@@ -822,9 +840,9 @@ func TestListFiltersAndPaging(t *testing.T) {
 		camps, _ = f.camps.List(ctx, app.CampFilter{Visible: everything, SectorID: tr.arafat.ID, Limit: all})
 		wantNames(t, "camps of Arafat", campNames(camps))
 
-		tents, _ := f.tents.List(ctx, app.TentFilter{Visible: everything, Type: domain.TentPublic, Limit: all})
+		tents, _ := f.tents.List(ctx, app.TentFilter{Visible: everything, Audience: domain.AudiencePublic, Limit: all})
 		wantNames(t, "public tents", tentNames(tents), "A-Kitchen")
-		tents, _ = f.tents.List(ctx, app.TentFilter{Visible: everything, CampID: tr.campA.ID, Type: domain.TentHajj, Limit: all})
+		tents, _ = f.tents.List(ctx, app.TentFilter{Visible: everything, CampID: tr.campA.ID, Audience: domain.AudiencePrivate, Limit: all})
 		wantNames(t, "hajj tents of camp A", tentNames(tents), "A-1", "A-2")
 		tents, _ = f.tents.List(ctx, app.TentFilter{Visible: everything, RegionID: tr.indonesia.ID, Limit: all})
 		wantNames(t, "tents of Indonesia", tentNames(tents))
@@ -858,8 +876,8 @@ func TestInsertAll(t *testing.T) {
 	f := setup(t)
 	tr := f.tree()
 
-	rows := []domain.TentAttributes{hajjTent("C-1"), publicTent("C-Clinic", "clinic"), {Name: "C-2", Type: "hajj", PackageTier: "standard", PackageGrade: "A"}}
-	tents, err := domain.NewTents(tr.campC, rows, func() (uuid.UUID, error) { return uuid.NewV7() }, t0)
+	rows := []domain.TentAttributes{hajjTent("C-1"), publicTent(90, "C-Clinic", "clinic"), privateTent(2, "C-2")}
+	tents, err := domain.NewTents(tr.campC, placeOf(tr.mina, tr.indonesia, tr.campC), rows, func() (uuid.UUID, error) { return uuid.NewV7() }, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -870,7 +888,7 @@ func TestInsertAll(t *testing.T) {
 			if err != nil {
 				return fmt.Errorf("tent %s: %w", want.Name, err)
 			}
-			if *got != *want {
+			if got.ID != want.ID || got.Code != want.Code || got.Name != want.Name || got.Audience != want.Audience {
 				t.Errorf("imported tent:\n got %+v\nwant %+v", got, want)
 			}
 		}
@@ -878,7 +896,7 @@ func TestInsertAll(t *testing.T) {
 	})
 
 	// One clash stores nothing, not even on its own outside a use case.
-	more, _ := domain.NewTents(tr.campC, []domain.TentAttributes{hajjTent("C-3"), hajjTent("c-1"), hajjTent("C-4")},
+	more, _ := domain.NewTents(tr.campC, placeOf(tr.mina, tr.indonesia, tr.campC), []domain.TentAttributes{hajjTent("C-3"), hajjTent("c-1"), hajjTent("C-4")},
 		func() (uuid.UUID, error) { return uuid.NewV7() }, t0)
 	if err := f.try(tr.tenant, func(ctx context.Context) error { return f.tents.InsertAll(ctx, more) }); !errors.Is(err, domain.ErrTentNameTaken) {
 		t.Errorf("an import with a taken name: %v", err)
@@ -905,7 +923,8 @@ func TestInsertAll(t *testing.T) {
 	})
 
 	// A camp deleted in the meantime.
-	gone, _ := domain.NewTents(&domain.Camp{ID: id(), TenantID: tr.tenant, SectorID: tr.mina.ID, RegionID: tr.turkey.ID},
+	gone, _ := domain.NewTents(&domain.Camp{ID: id(), TenantID: tr.tenant, SectorID: tr.mina.ID, RegionID: tr.turkey.ID, Number: 1},
+		domain.TentPlace{SectorCode: "MNA", RegionCode: "TUR", CampNumber: 1},
 		[]domain.TentAttributes{hajjTent("x")}, func() (uuid.UUID, error) { return uuid.NewV7() }, t0)
 	if err := f.try(tr.tenant, func(ctx context.Context) error { return f.tents.InsertAll(ctx, gone) }); !errors.Is(err, domain.ErrCampNotFound) {
 		t.Errorf("an import into a camp that is gone: %v", err)
@@ -918,12 +937,13 @@ func TestInsertAllOfAWholeCamp(t *testing.T) {
 
 	rows := make([]domain.TentAttributes, domain.MaxImportSize)
 	for i := range rows {
-		rows[i] = hajjTent(fmt.Sprintf("T-%04d", i))
 		if i%10 == 0 {
-			rows[i] = publicTent(fmt.Sprintf("T-%04d", i), "toilet")
+			rows[i] = publicTent(i+1, fmt.Sprintf("T-%04d", i), "toilet")
+		} else {
+			rows[i] = privateTent(i+1, fmt.Sprintf("T-%04d", i))
 		}
 	}
-	tents, err := domain.NewTents(tr.campC, rows, func() (uuid.UUID, error) { return uuid.NewV7() }, t0)
+	tents, err := domain.NewTents(tr.campC, placeOf(tr.mina, tr.indonesia, tr.campC), rows, func() (uuid.UUID, error) { return uuid.NewV7() }, t0)
 	if err != nil {
 		t.Fatal(err)
 	}

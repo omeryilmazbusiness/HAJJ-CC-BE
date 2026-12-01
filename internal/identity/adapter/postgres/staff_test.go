@@ -59,20 +59,38 @@ func (f *fixture) tree() tree {
 		}
 		exec(`INSERT INTO seasons (id, tenant_id, year, name, starts_on, ends_on, phase, status, created_at, updated_at)
 		      VALUES ($1, $2, 2026, 'Hajj 1447', '2026-05-01', '2026-06-30', 'pre', 'planned', now(), now())`, season, tr.tenant)
-		for name, sector := range map[string]scope.Path{"Mina": tr.mina, "Arafat": tr.arafat} {
-			exec(`INSERT INTO sectors (id, tenant_id, name, created_at, updated_at) VALUES ($1, $2, $3, now(), now())`,
-				sector.SectorID, tr.tenant, name)
+		for code, sector := range map[string]scope.Path{"MNA": tr.mina, "ARF": tr.arafat} {
+			name := map[string]string{"MNA": "Mina", "ARF": "Arafat"}[code]
+			exec(`INSERT INTO sectors (id, tenant_id, code, name, created_at, updated_at) VALUES ($1, $2, $3, $4, now(), now())`,
+				sector.SectorID, tr.tenant, code, name)
 		}
-		exec(`INSERT INTO regions (id, tenant_id, sector_id, name, country_code, created_at, updated_at)
-		      VALUES ($1, $2, $3, 'Türkiye', 'TR', now(), now())`, tr.turkey.RegionID, tr.tenant, tr.turkey.SectorID)
-		for name, camp := range map[string]scope.Path{"Camp A": tr.campA, "Camp B": tr.campB} {
-			exec(`INSERT INTO camps (id, tenant_id, season_id, sector_id, region_id, name, created_at, updated_at)
-			      VALUES ($1, $2, $3, $4, $5, $6, now(), now())`, camp.CampID, tr.tenant, season, camp.SectorID, camp.RegionID, name)
+		exec(`INSERT INTO regions (id, tenant_id, sector_id, code, name, country_code, created_at, updated_at)
+		      VALUES ($1, $2, $3, 'TUR', 'Türkiye', 'TR', now(), now())`, tr.turkey.RegionID, tr.tenant, tr.turkey.SectorID)
+		for _, row := range []struct {
+			name   string
+			number int
+			path   scope.Path
+		}{
+			{"Camp A", 1, tr.campA},
+			{"Camp B", 2, tr.campB},
+		} {
+			exec(`INSERT INTO camps (id, tenant_id, season_id, sector_id, region_id, number, name, created_at, updated_at)
+			      VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())`,
+				row.path.CampID, tr.tenant, season, row.path.SectorID, row.path.RegionID, row.number, row.name)
 		}
-		for name, tent := range map[string]scope.Path{"A-1": tr.a1, "A-2": tr.a2, "B-1": tr.b1} {
-			exec(`INSERT INTO tents (id, tenant_id, sector_id, region_id, camp_id, name, type, package_tier, package_grade, created_at, updated_at)
-			      VALUES ($1, $2, $3, $4, $5, $6, 'hajj', 'standard', 'C', now(), now())`,
-				tent.TentID, tr.tenant, tent.SectorID, tent.RegionID, tent.CampID, name)
+		for _, row := range []struct {
+			name, code string
+			number     int
+			path       scope.Path
+		}{
+			{"A-1", "MNA-TUR-C01-T001", 1, tr.a1},
+			{"A-2", "MNA-TUR-C01-T002", 2, tr.a2},
+			{"B-1", "MNA-TUR-C02-T001", 1, tr.b1},
+		} {
+			exec(`INSERT INTO tents (id, tenant_id, sector_id, region_id, camp_id, code, number, name,
+			      audience, category, service_class, quality_grade, status, created_at, updated_at)
+			      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'private', 'pilgrim_accommodation', 'standard', 'C', 'planned', now(), now())`,
+				row.path.TentID, tr.tenant, row.path.SectorID, row.path.RegionID, row.path.CampID, row.code, row.number, row.name)
 		}
 		return err
 	})

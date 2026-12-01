@@ -17,40 +17,63 @@ import (
 
 var errNodeIDs = errors.New("topology: node id and tenant id are required")
 
-// Sector is the top level of a company's organization.
+// Sector is the top level of a company's organization (typically Arafat or Mina).
 type Sector struct {
 	ID        uuid.UUID
 	TenantID  uuid.UUID
+	Code      string // short place code, e.g. ARF
 	Name      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
-func NewSector(id, tenantID uuid.UUID, name string, now time.Time) (*Sector, error) {
+func NewSector(id, tenantID uuid.UUID, code, name string, now time.Time) (*Sector, error) {
 	if id == uuid.Nil || tenantID == uuid.Nil {
 		return nil, errNodeIDs
 	}
+	fields := map[string]string{}
+	cleanCode, problem := cleanPlaceCode(code)
+	if problem != "" {
+		fields["code"] = problem
+	}
 	clean, problem := cleanName(name)
 	if problem != "" {
-		return nil, ErrSectorInvalid.WithFields(map[string]string{"name": problem})
+		fields["name"] = problem
+	}
+	if len(fields) > 0 {
+		return nil, ErrSectorInvalid.WithFields(fields)
 	}
 	now = storable(now)
-	return &Sector{ID: id, TenantID: tenantID, Name: clean, CreatedAt: now, UpdatedAt: now}, nil
+	return &Sector{ID: id, TenantID: tenantID, Code: cleanCode, Name: clean, CreatedAt: now, UpdatedAt: now}, nil
 }
 
-func (s *Sector) Rename(name string, now time.Time) error {
+func (s *Sector) Update(code, name string, now time.Time) error {
+	fields := map[string]string{}
+	cleanCode, problem := cleanPlaceCode(code)
+	if problem != "" {
+		fields["code"] = problem
+	}
 	clean, problem := cleanName(name)
 	if problem != "" {
-		return ErrSectorInvalid.WithFields(map[string]string{"name": problem})
+		fields["name"] = problem
 	}
-	s.Name, s.UpdatedAt = clean, storable(now)
+	if len(fields) > 0 {
+		return ErrSectorInvalid.WithFields(fields)
+	}
+	s.Code, s.Name, s.UpdatedAt = cleanCode, clean, storable(now)
 	return nil
+}
+
+// Rename keeps the place code and changes only the display name.
+func (s *Sector) Rename(name string, now time.Time) error {
+	return s.Update(s.Code, name, now)
 }
 
 func (s *Sector) Path() scope.Path { return scope.Path{SectorID: s.ID} }
 
 // RegionAttributes are the editable properties of a region.
 type RegionAttributes struct {
+	Code string
 	Name string
 	// CountryCode is the ISO 3166-1 alpha-2 code of the country whose
 	// pilgrims the region serves.
@@ -58,10 +81,12 @@ type RegionAttributes struct {
 }
 
 // Region groups the camps of one country's pilgrims within a sector.
+// How many regions a sector has is unbounded.
 type Region struct {
 	ID          uuid.UUID
 	TenantID    uuid.UUID
 	SectorID    uuid.UUID
+	Code        string // short place code, e.g. IRQ
 	Name        string
 	CountryCode string
 	CreatedAt   time.Time
@@ -81,6 +106,10 @@ func NewRegion(id uuid.UUID, sector *Sector, attrs RegionAttributes, now time.Ti
 
 func (r *Region) Update(attrs RegionAttributes, now time.Time) error {
 	fields := map[string]string{}
+	code, problem := cleanPlaceCode(attrs.Code)
+	if problem != "" {
+		fields["code"] = problem
+	}
 	name, problem := cleanName(attrs.Name)
 	if problem != "" {
 		fields["name"] = problem
@@ -92,7 +121,7 @@ func (r *Region) Update(attrs RegionAttributes, now time.Time) error {
 	if len(fields) > 0 {
 		return ErrRegionInvalid.WithFields(fields)
 	}
-	r.Name, r.CountryCode, r.UpdatedAt = name, country, storable(now)
+	r.Code, r.Name, r.CountryCode, r.UpdatedAt = code, name, country, storable(now)
 	return nil
 }
 
@@ -113,33 +142,42 @@ func isCountryCode(code string) bool {
 	return true
 }
 
-// Camp is a site allocated to the company for one season.
+// Camp is a site allocated to the company for one season. How many camps a
+// region has, and how many tents a camp has, is unbounded.
 type Camp struct {
 	ID        uuid.UUID
 	TenantID  uuid.UUID
 	SeasonID  uuid.UUID
 	SectorID  uuid.UUID
 	RegionID  uuid.UUID
+	Number    int // place number within the region for the season, e.g. 1 → C01
 	Name      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
-func NewCamp(id uuid.UUID, region *Region, season *Season, name string, now time.Time) (*Camp, error) {
+func NewCamp(id uuid.UUID, region *Region, season *Season, number int, name string, now time.Time) (*Camp, error) {
 	if id == uuid.Nil || region == nil || season == nil {
 		return nil, errNodeIDs
 	}
 	if err := season.EnsureOpen(); err != nil {
 		return nil, err
 	}
+	fields := map[string]string{}
+	if number < 1 || number > 9999 {
+		fields["number"] = "must be between 1 and 9999"
+	}
 	clean, problem := cleanName(name)
 	if problem != "" {
-		return nil, ErrCampInvalid.WithFields(map[string]string{"name": problem})
+		fields["name"] = problem
+	}
+	if len(fields) > 0 {
+		return nil, ErrCampInvalid.WithFields(fields)
 	}
 	now = storable(now)
 	return &Camp{
 		ID: id, TenantID: region.TenantID, SeasonID: season.ID(), SectorID: region.SectorID, RegionID: region.ID,
-		Name: clean, CreatedAt: now, UpdatedAt: now,
+		Number: number, Name: clean, CreatedAt: now, UpdatedAt: now,
 	}, nil
 }
 

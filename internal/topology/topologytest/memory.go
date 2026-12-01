@@ -37,24 +37,26 @@ type AuditRecord struct {
 }
 
 type state struct {
-	seasons map[uuid.UUID]domain.SeasonSnapshot
-	sectors map[uuid.UUID]domain.Sector
-	regions map[uuid.UUID]domain.Region
-	camps   map[uuid.UUID]domain.Camp
-	tents   map[uuid.UUID]domain.Tent
-	staffed map[uuid.UUID]bool
-	audit   []AuditRecord
+	seasons     map[uuid.UUID]domain.SeasonSnapshot
+	sectors     map[uuid.UUID]domain.Sector
+	regions     map[uuid.UUID]domain.Region
+	camps       map[uuid.UUID]domain.Camp
+	tents       map[uuid.UUID]domain.Tent
+	contractors map[uuid.UUID]domain.Contractor
+	staffed     map[uuid.UUID]bool
+	audit       []AuditRecord
 }
 
 func (s state) clone() state {
 	return state{
-		seasons: maps.Clone(s.seasons),
-		sectors: maps.Clone(s.sectors),
-		regions: maps.Clone(s.regions),
-		camps:   maps.Clone(s.camps),
-		tents:   maps.Clone(s.tents),
-		staffed: maps.Clone(s.staffed),
-		audit:   slices.Clone(s.audit),
+		seasons:     maps.Clone(s.seasons),
+		sectors:     maps.Clone(s.sectors),
+		regions:     maps.Clone(s.regions),
+		camps:       maps.Clone(s.camps),
+		tents:       maps.Clone(s.tents),
+		contractors: maps.Clone(s.contractors),
+		staffed:     maps.Clone(s.staffed),
+		audit:       slices.Clone(s.audit),
 	}
 }
 
@@ -66,12 +68,13 @@ type Store struct {
 
 func NewStore() *Store {
 	return &Store{state: state{
-		seasons: map[uuid.UUID]domain.SeasonSnapshot{},
-		sectors: map[uuid.UUID]domain.Sector{},
-		regions: map[uuid.UUID]domain.Region{},
-		camps:   map[uuid.UUID]domain.Camp{},
-		tents:   map[uuid.UUID]domain.Tent{},
-		staffed: map[uuid.UUID]bool{},
+		seasons:     map[uuid.UUID]domain.SeasonSnapshot{},
+		sectors:     map[uuid.UUID]domain.Sector{},
+		regions:     map[uuid.UUID]domain.Region{},
+		camps:       map[uuid.UUID]domain.Camp{},
+		tents:       map[uuid.UUID]domain.Tent{},
+		contractors: map[uuid.UUID]domain.Contractor{},
+		staffed:     map[uuid.UUID]bool{},
 	}}
 }
 
@@ -113,12 +116,13 @@ func (s *Store) begin(ctx context.Context) (tenantID uuid.UUID, done func(), err
 	return tenantID, s.mu.Unlock, nil
 }
 
-func (s *Store) Seasons() *Seasons { return &Seasons{s} }
-func (s *Store) Sectors() *Sectors { return &Sectors{s} }
-func (s *Store) Regions() *Regions { return &Regions{s} }
-func (s *Store) Camps() *Camps     { return &Camps{s} }
-func (s *Store) Tents() *Tents     { return &Tents{s} }
-func (s *Store) Audit() *Audit     { return &Audit{s} }
+func (s *Store) Seasons() *Seasons         { return &Seasons{s} }
+func (s *Store) Sectors() *Sectors         { return &Sectors{s} }
+func (s *Store) Regions() *Regions         { return &Regions{s} }
+func (s *Store) Camps() *Camps             { return &Camps{s} }
+func (s *Store) Tents() *Tents             { return &Tents{s} }
+func (s *Store) Contractors() *Contractors { return &Contractors{s} }
+func (s *Store) Audit() *Audit             { return &Audit{s} }
 
 // Staff marks a node as having someone assigned to it, which keeps it from
 // being deleted the way the assignment's foreign key does.
@@ -269,6 +273,15 @@ func (r *Sectors) nameTaken(tenantID, except uuid.UUID, name string) bool {
 	return false
 }
 
+func (r *Sectors) codeTaken(tenantID, except uuid.UUID, code string) bool {
+	for _, other := range r.s.sectors {
+		if other.TenantID == tenantID && other.ID != except && strings.EqualFold(other.Code, code) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Sectors) Insert(ctx context.Context, sector *domain.Sector) error {
 	tenantID, done, err := r.s.begin(ctx)
 	if err != nil {
@@ -280,6 +293,9 @@ func (r *Sectors) Insert(ctx context.Context, sector *domain.Sector) error {
 	}
 	if r.nameTaken(tenantID, sector.ID, sector.Name) {
 		return domain.ErrSectorNameTaken
+	}
+	if r.codeTaken(tenantID, sector.ID, sector.Code) {
+		return domain.ErrSectorCodeTaken
 	}
 	r.s.sectors[sector.ID] = *sector
 	return nil
@@ -313,6 +329,9 @@ func (r *Sectors) Update(ctx context.Context, sector *domain.Sector) error {
 	}
 	if r.nameTaken(tenantID, sector.ID, sector.Name) {
 		return domain.ErrSectorNameTaken
+	}
+	if r.codeTaken(tenantID, sector.ID, sector.Code) {
+		return domain.ErrSectorCodeTaken
 	}
 	r.s.sectors[sector.ID] = *sector
 	return nil
@@ -369,6 +388,15 @@ func (r *Regions) nameTaken(region *domain.Region) bool {
 	return false
 }
 
+func (r *Regions) codeTaken(region *domain.Region) bool {
+	for _, other := range r.s.regions {
+		if other.TenantID == region.TenantID && other.SectorID == region.SectorID && other.ID != region.ID && strings.EqualFold(other.Code, region.Code) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Regions) Insert(ctx context.Context, region *domain.Region) error {
 	tenantID, done, err := r.s.begin(ctx)
 	if err != nil {
@@ -383,6 +411,9 @@ func (r *Regions) Insert(ctx context.Context, region *domain.Region) error {
 	}
 	if r.nameTaken(region) {
 		return domain.ErrRegionNameTaken
+	}
+	if r.codeTaken(region) {
+		return domain.ErrRegionCodeTaken
 	}
 	r.s.regions[region.ID] = *region
 	return nil
@@ -416,6 +447,9 @@ func (r *Regions) Update(ctx context.Context, region *domain.Region) error {
 	}
 	if r.nameTaken(region) {
 		return domain.ErrRegionNameTaken
+	}
+	if r.codeTaken(region) {
+		return domain.ErrRegionCodeTaken
 	}
 	r.s.regions[region.ID] = *region
 	return nil
@@ -477,6 +511,16 @@ func (r *Camps) nameTaken(camp *domain.Camp) bool {
 	return false
 }
 
+func (r *Camps) numberTaken(camp *domain.Camp) bool {
+	for _, other := range r.s.camps {
+		if other.TenantID == camp.TenantID && other.SeasonID == camp.SeasonID && other.RegionID == camp.RegionID &&
+			other.ID != camp.ID && other.Number == camp.Number {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Camps) Insert(ctx context.Context, camp *domain.Camp) error {
 	tenantID, done, err := r.s.begin(ctx)
 	if err != nil {
@@ -494,6 +538,9 @@ func (r *Camps) Insert(ctx context.Context, camp *domain.Camp) error {
 	}
 	if r.nameTaken(camp) {
 		return domain.ErrCampNameTaken
+	}
+	if r.numberTaken(camp) {
+		return domain.ErrCampNumberTaken
 	}
 	r.s.camps[camp.ID] = *camp
 	return nil
@@ -589,6 +636,24 @@ func (r *Tents) nameTaken(tent *domain.Tent) bool {
 	return false
 }
 
+func (r *Tents) codeTaken(tent *domain.Tent) bool {
+	for _, other := range r.s.tents {
+		if other.TenantID == tent.TenantID && other.ID != tent.ID && strings.EqualFold(other.Code, tent.Code) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Tents) numberTaken(tent *domain.Tent) bool {
+	for _, other := range r.s.tents {
+		if other.TenantID == tent.TenantID && other.CampID == tent.CampID && other.ID != tent.ID && other.Number == tent.Number {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Tents) insert(tenantID uuid.UUID, tent *domain.Tent) error {
 	if tent.TenantID != tenantID {
 		return errTenantScopeMismatch
@@ -596,8 +661,19 @@ func (r *Tents) insert(tenantID uuid.UUID, tent *domain.Tent) error {
 	if camp, ok := r.s.camps[tent.CampID]; !ok || camp.TenantID != tenantID || camp.RegionID != tent.RegionID || camp.SectorID != tent.SectorID {
 		return domain.ErrCampNotFound
 	}
+	for _, c := range tent.Components {
+		if _, ok := r.s.contractors[c.ContractorID]; !ok {
+			return domain.ErrContractorNotFound
+		}
+	}
 	if r.nameTaken(tent) {
 		return domain.ErrTentNameTaken
+	}
+	if r.codeTaken(tent) {
+		return domain.ErrTentCodeTaken
+	}
+	if r.numberTaken(tent) {
+		return domain.ErrTentNumberTaken
 	}
 	r.s.tents[tent.ID] = *tent
 	return nil
@@ -675,6 +751,12 @@ func (r *Tents) Update(ctx context.Context, tent *domain.Tent) error {
 	if r.nameTaken(tent) {
 		return domain.ErrTentNameTaken
 	}
+	if r.codeTaken(tent) {
+		return domain.ErrTentCodeTaken
+	}
+	if r.numberTaken(tent) {
+		return domain.ErrTentNumberTaken
+	}
 	r.s.tents[tent.ID] = *tent
 	return nil
 }
@@ -709,12 +791,111 @@ func (r *Tents) List(ctx context.Context, f app.TentFilter) ([]*domain.Tent, err
 		if (f.SectorID != uuid.Nil && tent.SectorID != f.SectorID) ||
 			(f.RegionID != uuid.Nil && tent.RegionID != f.RegionID) ||
 			(f.CampID != uuid.Nil && tent.CampID != f.CampID) ||
-			(f.Type != "" && tent.Type != f.Type) {
+			(f.Audience != "" && tent.Audience != f.Audience) {
 			continue
 		}
 		out = append(out, &tent)
 	}
 	slices.SortFunc(out, func(a, b *domain.Tent) int { return byID(a.ID, b.ID) })
+	return limited(out, f.Limit), nil
+}
+
+// --- contractors ------------------------------------------------------------
+
+// Contractors stands in for the contractors table.
+type Contractors struct{ s *Store }
+
+func (r *Contractors) nameTaken(tenantID, except uuid.UUID, name string) bool {
+	for _, other := range r.s.contractors {
+		if other.TenantID == tenantID && other.ID != except && sameName(other.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Contractors) Insert(ctx context.Context, c *domain.Contractor) error {
+	tenantID, done, err := r.s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if c.TenantID != tenantID {
+		return errTenantScopeMismatch
+	}
+	if r.nameTaken(tenantID, c.ID, c.Name) {
+		return domain.ErrContractorNameTaken
+	}
+	r.s.contractors[c.ID] = *c
+	return nil
+}
+
+func (r *Contractors) FindByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error) {
+	tenantID, done, err := r.s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	c, ok := r.s.contractors[id]
+	if !ok || c.TenantID != tenantID {
+		return nil, domain.ErrContractorNotFound
+	}
+	return &c, nil
+}
+
+func (r *Contractors) LockByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error) {
+	return r.FindByID(ctx, id)
+}
+
+func (r *Contractors) Update(ctx context.Context, c *domain.Contractor) error {
+	tenantID, done, err := r.s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if stored, ok := r.s.contractors[c.ID]; !ok || stored.TenantID != tenantID {
+		return domain.ErrContractorNotFound
+	}
+	if r.nameTaken(tenantID, c.ID, c.Name) {
+		return domain.ErrContractorNameTaken
+	}
+	r.s.contractors[c.ID] = *c
+	return nil
+}
+
+func (r *Contractors) Delete(ctx context.Context, id uuid.UUID) error {
+	tenantID, done, err := r.s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if stored, ok := r.s.contractors[id]; !ok || stored.TenantID != tenantID {
+		return domain.ErrContractorNotFound
+	}
+	for _, tent := range r.s.tents {
+		for _, comp := range tent.Components {
+			if comp.ContractorID == id {
+				return domain.ErrContractorInUse
+			}
+		}
+	}
+	delete(r.s.contractors, id)
+	return nil
+}
+
+func (r *Contractors) List(ctx context.Context, f app.ContractorFilter) ([]*domain.Contractor, error) {
+	tenantID, done, err := r.s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var out []*domain.Contractor
+	for _, c := range r.s.contractors {
+		if c.TenantID == tenantID && after(c.ID, f.After) {
+			out = append(out, &c)
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Contractor) int { return byID(a.ID, b.ID) })
 	return limited(out, f.Limit), nil
 }
 

@@ -23,7 +23,7 @@ func NewSectors(tx Transactor, sectors sectorStore, log audit.Recorder, now func
 
 // Create adds a sector. A sector hangs off the company itself, so only
 // someone who manages the whole tree may add one.
-func (s *Sectors) Create(ctx context.Context, name string) (Seen[*domain.Sector], error) {
+func (s *Sectors) Create(ctx context.Context, code, name string) (Seen[*domain.Sector], error) {
 	var none Seen[*domain.Sector]
 	actor, err := caller(ctx)
 	if err != nil {
@@ -36,7 +36,7 @@ func (s *Sectors) Create(ctx context.Context, name string) (Seen[*domain.Sector]
 	if err != nil {
 		return none, err
 	}
-	sector, err := domain.NewSector(id, actor.TenantID, name, s.now())
+	sector, err := domain.NewSector(id, actor.TenantID, code, name, s.now())
 	if err != nil {
 		return none, err
 	}
@@ -52,6 +52,37 @@ func (s *Sectors) Create(ctx context.Context, name string) (Seen[*domain.Sector]
 	return seen(actor, sector, sector.Path()), nil
 }
 
+// Update replaces the place code and display name of a sector.
+func (s *Sectors) Update(ctx context.Context, id uuid.UUID, code, name string) (Seen[*domain.Sector], error) {
+	var none Seen[*domain.Sector]
+	actor, err := caller(ctx)
+	if err != nil {
+		return none, err
+	}
+	var sector *domain.Sector
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		if sector, err = s.sectors.LockByID(ctx, id); err != nil {
+			return err
+		}
+		if err := ensureManageable(actor, sector.Path(), domain.ErrSectorNotFound); err != nil {
+			return err
+		}
+		before := sectorRecord(sector)
+		if err := sector.Update(code, name, s.now()); err != nil {
+			return err
+		}
+		if err := s.sectors.Update(ctx, sector); err != nil {
+			return err
+		}
+		return s.record(ctx, actor, entitySector, didUpdate, id, before, sectorRecord(sector), nil)
+	})
+	if err != nil {
+		return none, err
+	}
+	return seen(actor, sector, sector.Path()), nil
+}
+
+// Rename keeps the place code and changes only the display name.
 func (s *Sectors) Rename(ctx context.Context, id uuid.UUID, name string) (Seen[*domain.Sector], error) {
 	var none Seen[*domain.Sector]
 	actor, err := caller(ctx)
@@ -142,5 +173,5 @@ func (s *Sectors) List(ctx context.Context, in PageRequest) (Page[Seen[*domain.S
 }
 
 func sectorRecord(s *domain.Sector) map[string]any {
-	return map[string]any{"name": s.Name}
+	return map[string]any{"code": s.Code, "name": s.Name}
 }

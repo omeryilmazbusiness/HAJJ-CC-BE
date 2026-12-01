@@ -127,6 +127,20 @@ paths:
             application/yaml:
               schema:
                 type: string
+  /docs:
+    get:
+      tags: [Operations]
+      operationId: getSwaggerUI
+      summary: Interactive API documentation
+      description: Swagger UI for this OpenAPI document. Open without authentication.
+      security: []
+      responses:
+        "200":
+          description: The Swagger UI page.
+          content:
+            text/html:
+              schema:
+                type: string
 
   /api/v1/tenant:
     get:
@@ -1159,7 +1173,7 @@ paths:
       summary: Create a sector
       description: |
         Requires `topology.manage`. Errors: `sector_invalid`, `sector_name_taken`,
-        `out_of_scope`.
+        `sector_code_taken`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:
@@ -1167,7 +1181,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/NameRequest"
+              $ref: "#/components/schemas/SectorAttributes"
       responses:
         "201":
           description: The sector was created.
@@ -1238,17 +1252,17 @@ paths:
     put:
       tags: [Topology]
       operationId: updateSector
-      summary: Rename a sector
+      summary: Update a sector
       description: Requires `topology.manage`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/NameRequest"
+              $ref: "#/components/schemas/SectorAttributes"
       responses:
         "200":
-          description: The renamed sector.
+          description: The updated sector.
           content:
             application/json:
               schema:
@@ -1349,7 +1363,7 @@ paths:
       operationId: createRegion
       summary: Create a region
       description: |
-        Requires `topology.manage`. Errors: `region_invalid`, `region_name_taken`,
+        Requires `topology.manage`. Errors: `region_invalid`, `region_name_taken`, `region_code_taken`,
         `sector_not_found`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
@@ -1548,7 +1562,7 @@ paths:
       operationId: createCamp
       summary: Create a camp
       description: |
-        Requires `topology.manage`. Errors: `camp_invalid`, `camp_name_taken`,
+        Requires `topology.manage`. Errors: `camp_invalid`, `camp_name_taken`, `camp_number_taken`,
         `region_not_found`, `season_not_found`, `season_closed`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
@@ -1777,9 +1791,9 @@ paths:
         - name: camp_id
           in: query
           schema: { type: string, format: uuid }
-        - name: type
+        - name: audience
           in: query
-          schema: { type: string, enum: [hajj, public] }
+          schema: { type: string, enum: [private, public] }
       responses:
         "200":
           description: One page of tents.
@@ -1802,10 +1816,11 @@ paths:
       operationId: createTent
       summary: Create a tent
       description: |
-        Requires `topology.manage`. Hajj tents carry a package (`tier` + `grade`);
-        public tents carry `public_kind` and `service_hours`. Errors:
-        `tent_invalid`, `tent_name_taken`, `camp_not_found`, `season_closed`,
-        `out_of_scope`.
+        Requires `topology.manage`. Private tents carry `service_class` + `quality_grade`;
+        public tents carry `public_kind`, `max_capacity` and `service_hours`. The
+        resolvable code (e.g. ARF-IRQ-C01-T018) is composed from the camp's place
+        codes. Errors: `tent_invalid`, `tent_name_taken`, `tent_code_taken`,
+        `camp_not_found`, `season_closed`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:
@@ -1845,7 +1860,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "`tent_name_taken` or `season_closed`."
+          description: "`tent_name_taken`, `tent_code_taken`, `tent_number_taken` or `season_closed`."
           content:
             application/problem+json:
               schema:
@@ -1963,6 +1978,186 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /api/v1/contractors:
+    get:
+      tags: [Topology]
+      operationId: listContractors
+      summary: List contractors
+      description: Thin directory of contractors that can be assigned to tent components.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of contractors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContractorPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Topology]
+      operationId: createContractor
+      summary: Create a contractor
+      description: "Requires `topology.manage`. Errors: `contractor_invalid`, `contractor_name_taken`, `out_of_scope`."
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContractorRequest"
+      responses:
+        "201":
+          description: The contractor was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contractor"
+        "400":
+          description: "`contractor_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`contractor_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/contractors/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Topology]
+      operationId: getContractor
+      summary: One contractor
+      responses:
+        "200":
+          description: The contractor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contractor"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`contractor_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Topology]
+      operationId: updateContractor
+      summary: Update a contractor
+      description: "Requires `topology.manage`. Errors: `contractor_invalid`, `contractor_name_taken`, `contractor_not_found`, `out_of_scope`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContractorRequest"
+      responses:
+        "200":
+          description: The updated contractor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contractor"
+        "400":
+          description: "`contractor_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`contractor_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`contractor_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Topology]
+      operationId: deleteContractor
+      summary: Delete a contractor
+      description: Requires `topology.manage`. Refused when still assigned to tent components (`contractor_in_use`).
+      responses:
+        "204":
+          description: The contractor was deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`contractor_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`contractor_in_use`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/users:
     get:
       tags: [Users]
@@ -3033,11 +3228,21 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Season"
+    SectorAttributes:
+      type: object
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          description: Short place code used in resolvable tent addresses (e.g. ARF, MNA).
+          example: ARF
+        name: { type: string, example: Arafat }
     Sector:
       type: object
-      required: [id, name, in_scope, created_at, updated_at]
+      required: [id, code, name, in_scope, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
+        code: { type: string, example: ARF }
         name: { type: string }
         in_scope:
           type: boolean
@@ -3055,13 +3260,17 @@ components:
         next_cursor: { type: [string, "null"], format: uuid }
     RegionAttributes:
       type: object
-      required: [name, country_code]
+      required: [code, name, country_code]
       properties:
+        code:
+          type: string
+          description: Short place code within the sector (e.g. IRQ, TUR).
+          example: IRQ
         name: { type: string }
         country_code:
           type: string
           description: ISO 3166-1 alpha-2.
-          example: TR
+          example: IQ
     CreateRegionRequest:
       allOf:
         - type: object
@@ -3071,10 +3280,11 @@ components:
         - $ref: "#/components/schemas/RegionAttributes"
     Region:
       type: object
-      required: [id, sector_id, name, country_code, in_scope, created_at, updated_at]
+      required: [id, sector_id, code, name, country_code, in_scope, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         sector_id: { type: string, format: uuid }
+        code: { type: string }
         name: { type: string }
         country_code: { type: string }
         in_scope: { type: boolean }
@@ -3091,19 +3301,24 @@ components:
         next_cursor: { type: [string, "null"], format: uuid }
     CreateCampRequest:
       type: object
-      required: [region_id, season_id, name]
+      required: [region_id, season_id, number, name]
       properties:
         region_id: { type: string, format: uuid }
         season_id: { type: string, format: uuid }
+        number:
+          type: integer
+          minimum: 1
+          description: Place number within the region for the season (C01, C02, …).
         name: { type: string }
     Camp:
       type: object
-      required: [id, season_id, sector_id, region_id, name, in_scope, created_at, updated_at]
+      required: [id, season_id, sector_id, region_id, number, name, in_scope, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         season_id: { type: string, format: uuid }
         sector_id: { type: string, format: uuid }
         region_id: { type: string, format: uuid }
+        number: { type: integer }
         name: { type: string }
         in_scope: { type: boolean }
         created_at: { type: string, format: date-time }
@@ -3117,12 +3332,6 @@ components:
           items:
             $ref: "#/components/schemas/Camp"
         next_cursor: { type: [string, "null"], format: uuid }
-    PackageClass:
-      type: object
-      required: [tier, grade]
-      properties:
-        tier: { type: string, enum: [standard, vip] }
-        grade: { type: string, enum: [A, B, C, D, E] }
     ServiceHours:
       type: object
       required: [opens_at, closes_at, around_the_clock]
@@ -3130,21 +3339,107 @@ components:
         opens_at: { type: string, example: "08:00" }
         closes_at: { type: string, example: "22:00" }
         around_the_clock: { type: boolean }
+    TentComponentAssignment:
+      type: object
+      required: [component, contractor_id, contractor_name, handover_status]
+      properties:
+        component:
+          type: string
+          enum:
+            - tent_structure_and_insulation
+            - hvac
+            - electrical_and_lighting
+            - water_and_sanitation
+            - cleaning_and_catering_support
+            - furniture_and_fitout
+            - fire_and_safety
+            - other
+        contractor_id: { type: string, format: uuid }
+        contractor_name: { type: string }
+        handover_status: { type: string, enum: [pending, in_progress, approved, rejected] }
     TentAttributes:
       type: object
-      required: [name, type]
+      required: [number, name, audience, category, status]
+      description: |
+        Master data of a tent. Private = pilgrim accommodation (service_class + quality_grade).
+        Public = shared facility (public_kind + max_capacity + service_hours).
+        Live occupancy, measured temps, QR scans and QMS scores are not part of this model.
       properties:
+        number: { type: integer, minimum: 1, example: 18 }
         name: { type: string }
-        type: { type: string, enum: [hajj, public] }
-        package:
-          $ref: "#/components/schemas/PackageClass"
-        public_kind: { type: string }
-        capacity: { type: [integer, "null"] }
+        audience: { type: string, enum: [private, public] }
+        category:
+          type: string
+          enum: [pilgrim_accommodation, food, prayer, toilet, clinic, other]
+        status: { type: string, enum: [planned, ready, operational, maintenance, closed] }
+        service_class: { type: string, enum: [standard, vip] }
+        quality_grade: { type: string, enum: [A, B, C, D, E] }
+        public_kind: { type: string, enum: [food, prayer, toilet, clinic, other] }
+        max_capacity: { type: [integer, "null"] }
+        accessible_slots: { type: [integer, "null"] }
         service_hours:
           type: object
           properties:
             opens_at: { type: string }
             closes_at: { type: string }
+        coordinates:
+          type: object
+          properties:
+            lat: { type: number }
+            lng: { type: number }
+            elevation_m: { type: number }
+        dimensions:
+          type: object
+          properties:
+            length_m: { type: number }
+            width_m: { type: number }
+            area_sqm: { type: number }
+            peak_height_m: { type: number }
+        scene_3d:
+          type: object
+          properties:
+            model_ref: { type: string }
+            node_id: { type: string }
+            position: { type: array, items: { type: number }, minItems: 3, maxItems: 3 }
+            rotation_y_deg: { type: number }
+            scale: { type: array, items: { type: number }, minItems: 3, maxItems: 3 }
+        structure:
+          type: object
+          properties:
+            fabric_spec: { type: string }
+            double_roof_layer: { type: [boolean, "null"] }
+            thermal_insulation_rating: { type: string }
+            fire_retardant_standard: { type: string }
+            flooring_type: { type: string }
+            seating_or_sleeping_type: { type: string }
+        utilities:
+          type: object
+          properties:
+            hvac_system_type: { type: string }
+            hvac_unit_count: { type: [integer, "null"] }
+            hvac_target_temp_c: { type: [number, "null"] }
+            electrical_main_breaker_amps: { type: [integer, "null"] }
+            electrical_lighting_zones: { type: [integer, "null"] }
+            electrical_outlets_count: { type: [integer, "null"] }
+            electrical_ups_backed: { type: [boolean, "null"] }
+            drinking_water_dispense: { type: [boolean, "null"] }
+            adjacent_restroom_block_id: { type: string }
+            greywater_drainage_ok: { type: [boolean, "null"] }
+        safety:
+          type: object
+          properties:
+            smoke_detectors_count: { type: [integer, "null"] }
+            fire_extinguishers_count: { type: [integer, "null"] }
+            emergency_exits_count: { type: [integer, "null"] }
+        qr:
+          type: object
+          properties:
+            entry_token: { type: string }
+            sofa_token: { type: string }
+        components:
+          type: array
+          items:
+            $ref: "#/components/schemas/TentComponentAssignment"
     CreateTentRequest:
       allOf:
         - type: object
@@ -3167,24 +3462,47 @@ components:
         imported: { type: integer }
     Tent:
       type: object
-      required: [id, sector_id, region_id, camp_id, name, type, package, public_kind, capacity, service_hours, in_scope, created_at, updated_at]
+      required: [id, sector_id, region_id, camp_id, code, number, name, audience, category, status, components, in_scope, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         sector_id: { type: string, format: uuid }
         region_id: { type: string, format: uuid }
         camp_id: { type: string, format: uuid }
+        code:
+          type: string
+          description: Resolvable address, e.g. ARF-IRQ-C01-T018.
+          example: ARF-IRQ-C01-T018
+        number: { type: integer }
         name: { type: string }
-        type: { type: string, enum: [hajj, public] }
-        package:
-          oneOf:
-            - $ref: "#/components/schemas/PackageClass"
-            - type: "null"
+        audience: { type: string, enum: [private, public] }
+        category: { type: string }
+        status: { type: string }
+        service_class: { type: [string, "null"] }
+        quality_grade: { type: [string, "null"] }
         public_kind: { type: [string, "null"] }
-        capacity: { type: [integer, "null"] }
+        max_capacity: { type: [integer, "null"] }
+        accessible_slots: { type: [integer, "null"] }
         service_hours:
           oneOf:
             - $ref: "#/components/schemas/ServiceHours"
             - type: "null"
+        coordinates: { type: [object, "null"] }
+        dimensions: { type: [object, "null"] }
+        scene_3d: { type: [object, "null"] }
+        structure: { type: [object, "null"] }
+        utilities: { type: [object, "null"] }
+        safety: { type: [object, "null"] }
+        qr: { type: [object, "null"] }
+        components:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              component: { type: string }
+              contractor_id: { type: string, format: uuid }
+              contractor_name: { type: string }
+              handover_status: { type: string }
         in_scope: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -3196,6 +3514,30 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Tent"
+        next_cursor: { type: [string, "null"], format: uuid }
+    Contractor:
+      type: object
+      required: [id, name, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, inactive] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ContractorRequest:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [active, inactive] }
+    ContractorPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Contractor"
         next_cursor: { type: [string, "null"], format: uuid }
     AssignmentRequest:
       type: object

@@ -21,12 +21,26 @@ type Tents struct {
 	camps interface {
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.Camp, error)
 	}
+	sectors interface {
+		FindByID(ctx context.Context, id uuid.UUID) (*domain.Sector, error)
+	}
+	regions interface {
+		FindByID(ctx context.Context, id uuid.UUID) (*domain.Region, error)
+	}
+	contractors interface {
+		FindByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error)
+	}
 	seasons seasonGate
 	tents   tentStore
 }
 
-func NewTents(tx Transactor, camps campStore, seasons seasonGate, tents tentStore, log audit.Recorder, now func() time.Time) *Tents {
-	return &Tents{base: base{tx: tx, log: log, now: now}, camps: camps, seasons: seasons, tents: tents}
+func NewTents(tx Transactor, camps campStore, sectors sectorStore, regions regionStore,
+	contractors contractorStore, seasons seasonGate, tents tentStore, log audit.Recorder, now func() time.Time) *Tents {
+	return &Tents{
+		base:  base{tx: tx, log: log, now: now},
+		camps: camps, sectors: sectors, regions: regions, contractors: contractors,
+		seasons: seasons, tents: tents,
+	}
 }
 
 // Create adds a tent to a camp the caller manages.
@@ -42,11 +56,14 @@ func (s *Tents) Create(ctx context.Context, campID uuid.UUID, attrs domain.TentA
 	}
 	var tent *domain.Tent
 	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
-		camp, err := s.campToAddTo(ctx, actor, campID)
+		camp, place, err := s.campToAddTo(ctx, actor, campID)
 		if err != nil {
 			return err
 		}
-		if tent, err = domain.NewTent(id, camp, attrs, s.now()); err != nil {
+		if err := s.ensureContractors(ctx, attrs.Components); err != nil {
+			return err
+		}
+		if tent, err = domain.NewTent(id, camp, place, attrs, s.now()); err != nil {
 			return err
 		}
 		if err := s.tents.Insert(ctx, tent); err != nil {
@@ -60,20 +77,23 @@ func (s *Tents) Create(ctx context.Context, campID uuid.UUID, attrs domain.TentA
 	return seen(actor, tent, tent.Path()), nil
 }
 
-// Import adds many tents to one camp at once, or none of them: a camp is
-// set up from a list, and half a list is worse than none. Every problem is
-// reported with the position of its row.
+// Import adds many tents to one camp at once, or none of them.
 func (s *Tents) Import(ctx context.Context, campID uuid.UUID, rows []domain.TentAttributes) (int, error) {
 	actor, err := caller(ctx)
 	if err != nil {
 		return 0, err
 	}
 	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
-		camp, err := s.campToAddTo(ctx, actor, campID)
+		camp, place, err := s.campToAddTo(ctx, actor, campID)
 		if err != nil {
 			return err
 		}
-		tents, err := domain.NewTents(camp, rows, newID, s.now())
+		for _, row := range rows {
+			if err := s.ensureContractors(ctx, row.Components); err != nil {
+				return err
+			}
+		}
+		tents, err := domain.NewTents(camp, place, rows, newID, s.now())
 		if err != nil {
 			return err
 		}
@@ -83,8 +103,6 @@ func (s *Tents) Import(ctx context.Context, campID uuid.UUID, rows []domain.Tent
 		if err := s.tents.InsertAll(ctx, tents); err != nil {
 			return err
 		}
-		// One entry for the import, not one per tent: the log says who set
-		// the camp up and when, the tents themselves say what was added.
 		return s.record(ctx, actor, entityCamp, didImport, camp.ID, nil, nil, map[string]any{"tents": len(tents)})
 	})
 	if err != nil {
@@ -114,20 +132,48 @@ func (s *Tents) ensureNamesFree(ctx context.Context, campID uuid.UUID, tents []*
 	return domain.ErrTentImportInvalid.WithFields(fields)
 }
 
-// campToAddTo loads the camp for adding tents to it: the caller must manage
-// it and its season must not be closed.
-func (s *Tents) campToAddTo(ctx context.Context, actor authz.Principal, campID uuid.UUID) (*domain.Camp, error) {
+func (s *Tents) ensureContractors(ctx context.Context, assignments []domain.ComponentAssignment) error {
+	for _, a := range assignments {
+		if a.ContractorID == uuid.Nil {
+			continue
+		}
+		if _, err := s.contractors.FindByID(ctx, a.ContractorID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// campToAddTo loads the camp for adding tents to it and the place codes used
+// to compose the tent's resolvable address.
+func (s *Tents) campToAddTo(ctx context.Context, actor authz.Principal, campID uuid.UUID) (*domain.Camp, domain.TentPlace, error) {
 	camp, err := s.camps.FindByID(ctx, campID)
 	if err != nil {
-		return nil, err
+		return nil, domain.TentPlace{}, err
 	}
 	if err := ensureManageable(actor, camp.Path(), domain.ErrCampNotFound); err != nil {
-		return nil, err
+		return nil, domain.TentPlace{}, err
 	}
 	if err := ensureSeasonOpen(ctx, s.seasons, camp.SeasonID); err != nil {
-		return nil, err
+		return nil, domain.TentPlace{}, err
 	}
-	return camp, nil
+	place, err := s.placeOf(ctx, camp)
+	if err != nil {
+		return nil, domain.TentPlace{}, err
+	}
+	return camp, place, nil
+}
+
+func (s *Tents) placeOf(ctx context.Context, camp *domain.Camp) (domain.TentPlace, error) {
+	sector, err := s.sectors.FindByID(ctx, camp.SectorID)
+	if err != nil {
+		return domain.TentPlace{}, err
+	}
+	region, err := s.regions.FindByID(ctx, camp.RegionID)
+	if err != nil {
+		return domain.TentPlace{}, err
+	}
+	return domain.TentPlace{SectorCode: sector.Code, RegionCode: region.Code, CampNumber: camp.Number}, nil
 }
 
 func (s *Tents) Update(ctx context.Context, id uuid.UUID, attrs domain.TentAttributes) (Seen[*domain.Tent], error) {
@@ -141,8 +187,19 @@ func (s *Tents) Update(ctx context.Context, id uuid.UUID, attrs domain.TentAttri
 		if tent, err = s.changeable(ctx, actor, id); err != nil {
 			return err
 		}
+		camp, err := s.camps.FindByID(ctx, tent.CampID)
+		if err != nil {
+			return err
+		}
+		place, err := s.placeOf(ctx, camp)
+		if err != nil {
+			return err
+		}
+		if err := s.ensureContractors(ctx, attrs.Components); err != nil {
+			return err
+		}
 		before := tentRecord(tent)
-		if err := tent.Update(attrs, s.now()); err != nil {
+		if err := tent.Update(place, attrs, s.now()); err != nil {
 			return err
 		}
 		if err := s.tents.Update(ctx, tent); err != nil {
@@ -174,8 +231,6 @@ func (s *Tents) Delete(ctx context.Context, id uuid.UUID) error {
 	})
 }
 
-// changeable locks the tent for a change by the caller: it must be theirs
-// to manage, and its camp's season must not be closed.
 func (s *Tents) changeable(ctx context.Context, actor authz.Principal, id uuid.UUID) (*domain.Tent, error) {
 	tent, err := s.tents.LockByID(ctx, id)
 	if err != nil {
@@ -219,7 +274,7 @@ type ListTents struct {
 	SectorID uuid.UUID
 	RegionID uuid.UUID
 	CampID   uuid.UUID
-	Type     domain.TentType
+	Audience domain.Audience
 }
 
 func (s *Tents) List(ctx context.Context, in ListTents) (Page[Seen[*domain.Tent]], error) {
@@ -232,8 +287,8 @@ func (s *Tents) List(ctx context.Context, in ListTents) (Page[Seen[*domain.Tent]
 	var tents []*domain.Tent
 	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
 		tents, err = s.tents.List(ctx, TentFilter{
-			Visible: actor.Scope(), SectorID: in.SectorID, RegionID: in.RegionID, CampID: in.CampID, Type: in.Type,
-			After: in.After, Limit: limit + 1,
+			Visible: actor.Scope(), SectorID: in.SectorID, RegionID: in.RegionID, CampID: in.CampID,
+			Audience: in.Audience, After: in.After, Limit: limit + 1,
 		})
 		return err
 	})
@@ -245,16 +300,31 @@ func (s *Tents) List(ctx context.Context, in ListTents) (Page[Seen[*domain.Tent]
 }
 
 func tentRecord(t *domain.Tent) map[string]any {
-	record := map[string]any{"camp_id": t.CampID, "name": t.Name, "type": string(t.Type)}
-	if t.Capacity > 0 {
-		record["capacity"] = t.Capacity
+	record := map[string]any{
+		"camp_id": t.CampID, "code": t.Code, "number": t.Number, "name": t.Name,
+		"audience": string(t.Audience), "category": string(t.Category), "status": string(t.Status),
 	}
-	switch t.Type {
-	case domain.TentHajj:
-		record["package_tier"], record["package_grade"] = string(t.Package.Tier), string(t.Package.Grade)
-	case domain.TentPublic:
+	if t.ServiceClass != "" {
+		record["service_class"] = string(t.ServiceClass)
+	}
+	if t.QualityGrade != "" {
+		record["quality_grade"] = string(t.QualityGrade)
+	}
+	if t.PublicKind != "" {
 		record["public_kind"] = string(t.PublicKind)
-		record["opens_at"], record["closes_at"] = t.Hours.OpensAt.String(), t.Hours.ClosesAt.String()
+	}
+	if t.MaxCapacity > 0 {
+		record["max_capacity"] = t.MaxCapacity
+	}
+	if len(t.Components) > 0 {
+		comps := make([]map[string]any, 0, len(t.Components))
+		for _, c := range t.Components {
+			comps = append(comps, map[string]any{
+				"component": string(c.Component), "contractor_id": c.ContractorID,
+				"handover_status": string(c.HandoverStatus),
+			})
+		}
+		record["components"] = comps
 	}
 	return record
 }

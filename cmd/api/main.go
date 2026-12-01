@@ -190,12 +190,14 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	regions := topologypg.NewRegionRepository(db)
 	camps := topologypg.NewCampRepository(db)
 	tents := topologypg.NewTentRepository(db)
+	contractors := topologypg.NewContractorRepository(db)
 	topologyhttp.NewHandler(rsp,
 		topologyapp.NewSeasons(db, seasons, auditLog, time.Now),
 		topologyapp.NewSectors(db, sectors, auditLog, time.Now),
 		topologyapp.NewRegions(db, sectors, regions, auditLog, time.Now),
 		topologyapp.NewCamps(db, regions, seasons, camps, auditLog, time.Now),
-		topologyapp.NewTents(db, camps, seasons, tents, auditLog, time.Now),
+		topologyapp.NewTents(db, camps, sectors, regions, contractors, seasons, tents, auditLog, time.Now),
+		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- identity: user management, which needs to know the tree ---
@@ -249,6 +251,10 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	mux.Handle("GET /openapi.yaml", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
 		_, _ = w.Write(api.OpenAPI)
+	}))
+	mux.Handle("GET /docs", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(api.SwaggerUI)
 	}))
 
 	var apiLimiter *httpx.RateLimiter

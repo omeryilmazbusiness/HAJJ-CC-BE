@@ -26,8 +26,9 @@ var (
 // --- sectors ----------------------------------------------------------------
 
 const (
-	sectorColumns        = "id, tenant_id, name, created_at, updated_at"
+	sectorColumns        = "id, tenant_id, code, name, created_at, updated_at"
 	sectorNameConstraint = "sectors_name_key"
+	sectorCodeConstraint = "sectors_code_key"
 )
 
 // SectorRepository implements the topology ports on the sectors table.
@@ -42,11 +43,13 @@ func (r *SectorRepository) Insert(ctx context.Context, s *domain.Sector) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO sectors ("+sectorColumns+") VALUES ($1, $2, $3, $4, $5)",
-		s.ID, s.TenantID, s.Name, s.CreatedAt, s.UpdatedAt)
+	_, err = q.Exec(ctx, "INSERT INTO sectors ("+sectorColumns+") VALUES ($1, $2, $3, $4, $5, $6)",
+		s.ID, s.TenantID, s.Code, s.Name, s.CreatedAt, s.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, sectorNameConstraint):
 		return domain.ErrSectorNameTaken
+	case pg.IsUniqueViolation(err, sectorCodeConstraint):
+		return domain.ErrSectorCodeTaken
 	case err != nil:
 		return fmt.Errorf("insert sector: %w", err)
 	}
@@ -67,10 +70,13 @@ func (r *SectorRepository) Update(ctx context.Context, s *domain.Sector) error {
 	if err != nil {
 		return err
 	}
-	tag, err := q.Exec(ctx, "UPDATE sectors SET name = $2, updated_at = $3 WHERE id = $1", s.ID, s.Name, s.UpdatedAt)
+	tag, err := q.Exec(ctx, "UPDATE sectors SET code = $2, name = $3, updated_at = $4 WHERE id = $1",
+		s.ID, s.Code, s.Name, s.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, sectorNameConstraint):
 		return domain.ErrSectorNameTaken
+	case pg.IsUniqueViolation(err, sectorCodeConstraint):
+		return domain.ErrSectorCodeTaken
 	case err != nil:
 		return fmt.Errorf("update sector: %w", err)
 	case tag.RowsAffected() == 0:
@@ -120,7 +126,7 @@ func (r *SectorRepository) findOne(ctx context.Context, query string, id uuid.UU
 
 func scanSector(row pgx.Row) (*domain.Sector, error) {
 	var s domain.Sector
-	if err := row.Scan(&s.ID, &s.TenantID, &s.Name, &s.CreatedAt, &s.UpdatedAt); err != nil {
+	if err := row.Scan(&s.ID, &s.TenantID, &s.Code, &s.Name, &s.CreatedAt, &s.UpdatedAt); err != nil {
 		return nil, err
 	}
 	s.CreatedAt, s.UpdatedAt = s.CreatedAt.UTC(), s.UpdatedAt.UTC()
@@ -130,8 +136,9 @@ func scanSector(row pgx.Row) (*domain.Sector, error) {
 // --- regions ----------------------------------------------------------------
 
 const (
-	regionColumns        = "id, tenant_id, sector_id, name, country_code, created_at, updated_at"
+	regionColumns        = "id, tenant_id, sector_id, code, name, country_code, created_at, updated_at"
 	regionNameConstraint = "regions_name_key"
+	regionCodeConstraint = "regions_code_key"
 )
 
 // RegionRepository implements the topology ports on the regions table.
@@ -146,11 +153,13 @@ func (r *RegionRepository) Insert(ctx context.Context, region *domain.Region) er
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO regions ("+regionColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7)",
-		region.ID, region.TenantID, region.SectorID, region.Name, region.CountryCode, region.CreatedAt, region.UpdatedAt)
+	_, err = q.Exec(ctx, "INSERT INTO regions ("+regionColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+		region.ID, region.TenantID, region.SectorID, region.Code, region.Name, region.CountryCode, region.CreatedAt, region.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, regionNameConstraint):
 		return domain.ErrRegionNameTaken
+	case pg.IsUniqueViolation(err, regionCodeConstraint):
+		return domain.ErrRegionCodeTaken
 	case pg.IsForeignKeyViolation(err):
 		// The sector was deleted between the check and the insert.
 		return domain.ErrSectorNotFound
@@ -174,11 +183,13 @@ func (r *RegionRepository) Update(ctx context.Context, region *domain.Region) er
 	if err != nil {
 		return err
 	}
-	tag, err := q.Exec(ctx, "UPDATE regions SET name = $2, country_code = $3, updated_at = $4 WHERE id = $1",
-		region.ID, region.Name, region.CountryCode, region.UpdatedAt)
+	tag, err := q.Exec(ctx, "UPDATE regions SET code = $2, name = $3, country_code = $4, updated_at = $5 WHERE id = $1",
+		region.ID, region.Code, region.Name, region.CountryCode, region.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, regionNameConstraint):
 		return domain.ErrRegionNameTaken
+	case pg.IsUniqueViolation(err, regionCodeConstraint):
+		return domain.ErrRegionCodeTaken
 	case err != nil:
 		return fmt.Errorf("update region: %w", err)
 	case tag.RowsAffected() == 0:
@@ -229,7 +240,7 @@ func (r *RegionRepository) findOne(ctx context.Context, query string, id uuid.UU
 
 func scanRegion(row pgx.Row) (*domain.Region, error) {
 	var r domain.Region
-	if err := row.Scan(&r.ID, &r.TenantID, &r.SectorID, &r.Name, &r.CountryCode, &r.CreatedAt, &r.UpdatedAt); err != nil {
+	if err := row.Scan(&r.ID, &r.TenantID, &r.SectorID, &r.Code, &r.Name, &r.CountryCode, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
 	}
 	r.CreatedAt, r.UpdatedAt = r.CreatedAt.UTC(), r.UpdatedAt.UTC()
@@ -239,8 +250,9 @@ func scanRegion(row pgx.Row) (*domain.Region, error) {
 // --- camps ------------------------------------------------------------------
 
 const (
-	campColumns        = "id, tenant_id, season_id, sector_id, region_id, name, created_at, updated_at"
-	campNameConstraint = "camps_name_key"
+	campColumns          = "id, tenant_id, season_id, sector_id, region_id, number, name, created_at, updated_at"
+	campNameConstraint   = "camps_name_key"
+	campNumberConstraint = "camps_number_key"
 )
 
 // CampRepository implements the topology ports on the camps table.
@@ -255,11 +267,13 @@ func (r *CampRepository) Insert(ctx context.Context, c *domain.Camp) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO camps ("+campColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-		c.ID, c.TenantID, c.SeasonID, c.SectorID, c.RegionID, c.Name, c.CreatedAt, c.UpdatedAt)
+	_, err = q.Exec(ctx, "INSERT INTO camps ("+campColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		c.ID, c.TenantID, c.SeasonID, c.SectorID, c.RegionID, c.Number, c.Name, c.CreatedAt, c.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, campNameConstraint):
 		return domain.ErrCampNameTaken
+	case pg.IsUniqueViolation(err, campNumberConstraint):
+		return domain.ErrCampNumberTaken
 	case pg.IsForeignKeyViolation(err):
 		// The region was deleted between the check and the insert; the
 		// season cannot have been, it is locked.
@@ -340,7 +354,7 @@ func (r *CampRepository) findOne(ctx context.Context, query string, id uuid.UUID
 
 func scanCamp(row pgx.Row) (*domain.Camp, error) {
 	var c domain.Camp
-	if err := row.Scan(&c.ID, &c.TenantID, &c.SeasonID, &c.SectorID, &c.RegionID, &c.Name, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.TenantID, &c.SeasonID, &c.SectorID, &c.RegionID, &c.Number, &c.Name, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()

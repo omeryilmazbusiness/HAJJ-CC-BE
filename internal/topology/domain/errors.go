@@ -28,30 +28,42 @@ var (
 	ErrSectorNotFound  = apperr.NotFound("sector_not_found", "Sector not found.")
 	ErrSectorInvalid   = apperr.Invalid("sector_invalid", "Sector data is invalid.")
 	ErrSectorNameTaken = apperr.Conflict("sector_name_taken", "A sector with this name already exists.")
+	ErrSectorCodeTaken = apperr.Conflict("sector_code_taken", "A sector with this code already exists.")
 	ErrSectorInUse     = apperr.Conflict("sector_in_use", "The sector still has regions, or people assigned to it.")
 
 	ErrRegionNotFound  = apperr.NotFound("region_not_found", "Region not found.")
 	ErrRegionInvalid   = apperr.Invalid("region_invalid", "Region data is invalid.")
 	ErrRegionNameTaken = apperr.Conflict("region_name_taken", "The sector already has a region with this name.")
+	ErrRegionCodeTaken = apperr.Conflict("region_code_taken", "The sector already has a region with this code.")
 	ErrRegionInUse     = apperr.Conflict("region_in_use", "The region still has camps, or people assigned to it.")
 
-	ErrCampNotFound  = apperr.NotFound("camp_not_found", "Camp not found.")
-	ErrCampInvalid   = apperr.Invalid("camp_invalid", "Camp data is invalid.")
-	ErrCampNameTaken = apperr.Conflict("camp_name_taken", "The region already has a camp with this name in this season.")
-	ErrCampInUse     = apperr.Conflict("camp_in_use", "The camp still has tents, or people assigned to it.")
+	ErrCampNotFound    = apperr.NotFound("camp_not_found", "Camp not found.")
+	ErrCampInvalid     = apperr.Invalid("camp_invalid", "Camp data is invalid.")
+	ErrCampNameTaken   = apperr.Conflict("camp_name_taken", "The region already has a camp with this name in this season.")
+	ErrCampNumberTaken = apperr.Conflict("camp_number_taken", "The region already has a camp with this number in this season.")
+	ErrCampInUse       = apperr.Conflict("camp_in_use", "The camp still has tents, or people assigned to it.")
 
-	ErrTentNotFound  = apperr.NotFound("tent_not_found", "Tent not found.")
-	ErrTentInvalid   = apperr.Invalid("tent_invalid", "Tent data is invalid.")
-	ErrTentNameTaken = apperr.Conflict("tent_name_taken", "The camp already has a tent with this name.")
-	ErrTentInUse     = apperr.Conflict("tent_in_use", "The tent still has people assigned to it.")
+	ErrTentNotFound    = apperr.NotFound("tent_not_found", "Tent not found.")
+	ErrTentInvalid     = apperr.Invalid("tent_invalid", "Tent data is invalid.")
+	ErrTentNameTaken   = apperr.Conflict("tent_name_taken", "The camp already has a tent with this name.")
+	ErrTentCodeTaken   = apperr.Conflict("tent_code_taken", "A tent with this code already exists.")
+	ErrTentNumberTaken = apperr.Conflict("tent_number_taken", "The camp already has a tent with this number.")
+	ErrTentInUse       = apperr.Conflict("tent_in_use", "The tent still has people assigned to it.")
 	// ErrTentImportInvalid reports every bad row of an import at once. An
 	// import is all or nothing: one bad row stores no tent.
 	ErrTentImportInvalid = apperr.Invalid("tent_import_invalid", "The import contains invalid tents. Nothing was imported.")
+
+	ErrContractorNotFound  = apperr.NotFound("contractor_not_found", "Contractor not found.")
+	ErrContractorInvalid   = apperr.Invalid("contractor_invalid", "Contractor data is invalid.")
+	ErrContractorNameTaken = apperr.Conflict("contractor_name_taken", "A contractor with this name already exists.")
+	ErrContractorInUse     = apperr.Conflict("contractor_in_use", "The contractor is still assigned to tent components.")
 )
 
 const (
 	minNameLength = 1
 	maxNameLength = 80
+	minCodeLength = 2
+	maxCodeLength = 8
 )
 
 // cleanName trims a node's name and reports what is wrong with it, if
@@ -62,6 +74,23 @@ func cleanName(raw string) (name, problem string) {
 		return "", "must be between 1 and 80 characters"
 	}
 	return name, ""
+}
+
+// cleanPlaceCode normalises a short place code used in resolvable tent
+// addresses: ARF, IRQ, MNA. Letters are upper-cased; length is bounded so
+// the composed tent code stays speakable.
+func cleanPlaceCode(raw string) (code, problem string) {
+	code = strings.ToUpper(strings.TrimSpace(raw))
+	if n := len(code); n < minCodeLength || n > maxCodeLength {
+		return "", "must be between 2 and 8 characters"
+	}
+	for i, c := range []byte(code) {
+		ok := c >= 'A' && c <= 'Z' || (i > 0 && c >= '0' && c <= '9')
+		if !ok {
+			return "", "must start with a letter and contain only A–Z and 0–9"
+		}
+	}
+	return code, ""
 }
 
 // storable normalises a timestamp to what PostgreSQL stores (UTC, microsecond

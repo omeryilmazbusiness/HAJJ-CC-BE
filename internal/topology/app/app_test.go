@@ -59,7 +59,7 @@ func newWorld(t *testing.T) *world {
 	w.sectors = app.NewSectors(s, s.Sectors(), s.Audit(), clock)
 	w.regions = app.NewRegions(s, s.Sectors(), s.Regions(), s.Audit(), clock)
 	w.camps = app.NewCamps(s, s.Regions(), s.Seasons(), s.Camps(), s.Audit(), clock)
-	w.tents = app.NewTents(s, s.Camps(), s.Seasons(), s.Tents(), s.Audit(), clock)
+	w.tents = app.NewTents(s, s.Camps(), s.Sectors(), s.Regions(), s.Contractors(), s.Seasons(), s.Tents(), s.Audit(), clock)
 	w.locator = app.NewLocator(s.Sectors(), s.Regions(), s.Camps(), s.Tents())
 
 	w.admin = w.as(w.tenant, authz.Grant{Level: 0, FullAccess: true, Kind: scope.Company})
@@ -69,12 +69,12 @@ func newWorld(t *testing.T) *world {
 	if w.season, err = w.seasons.Create(w.admin, 2026, season2026()); err != nil {
 		t.Fatalf("season: %v", err)
 	}
-	w.mina, w.arafat = w.sector("Mina"), w.sector("Arafat")
-	w.turkey, w.indonesia = w.region(w.mina, "Türkiye", "TR"), w.region(w.mina, "Indonesia", "ID")
-	w.campA, w.campB, w.campC = w.camp(w.turkey, "Camp A"), w.camp(w.turkey, "Camp B"), w.camp(w.indonesia, "Camp C")
-	w.a1, w.a2 = w.tent(w.campA, hajjTent("A-1")), w.tent(w.campA, hajjTent("A-2"))
-	w.kitchen = w.tent(w.campA, publicTent("A-Kitchen", "food"))
-	w.b1 = w.tent(w.campB, hajjTent("B-1"))
+	w.mina, w.arafat = w.sector("MNA", "Mina"), w.sector("ARF", "Arafat")
+	w.turkey, w.indonesia = w.region(w.mina, "TUR", "Türkiye", "TR"), w.region(w.mina, "IDN", "Indonesia", "ID")
+	w.campA, w.campB, w.campC = w.camp(w.turkey, 1, "Camp A"), w.camp(w.turkey, 2, "Camp B"), w.camp(w.indonesia, 1, "Camp C")
+	w.a1, w.a2 = w.tent(w.campA, privateTent(1, "A-1")), w.tent(w.campA, privateTent(2, "A-2"))
+	w.kitchen = w.tent(w.campA, publicTent(3, "A-Kitchen", "food"))
+	w.b1 = w.tent(w.campB, privateTent(1, "B-1"))
 
 	manage := []authz.Permission{authz.TopologyManage, authz.SeasonManage}
 	w.minaGM = w.as(w.tenant, authz.Grant{Level: 20, Kind: scope.Sector, Path: w.mina.Path(), Permissions: manage})
@@ -96,27 +96,27 @@ func (w *world) as(tenantID uuid.UUID, grants ...authz.Grant) context.Context {
 	return authz.With(context.Background(), authz.NewPrincipal(uuid.New(), tenantID, uuid.New(), grants))
 }
 
-func (w *world) sector(name string) *domain.Sector {
+func (w *world) sector(code, name string) *domain.Sector {
 	w.t.Helper()
-	got, err := w.sectors.Create(w.admin, name)
+	got, err := w.sectors.Create(w.admin, code, name)
 	if err != nil {
 		w.t.Fatalf("sector %s: %v", name, err)
 	}
 	return got.Node
 }
 
-func (w *world) region(sector *domain.Sector, name, country string) *domain.Region {
+func (w *world) region(sector *domain.Sector, code, name, country string) *domain.Region {
 	w.t.Helper()
-	got, err := w.regions.Create(w.admin, sector.ID, domain.RegionAttributes{Name: name, CountryCode: country})
+	got, err := w.regions.Create(w.admin, sector.ID, domain.RegionAttributes{Code: code, Name: name, CountryCode: country})
 	if err != nil {
 		w.t.Fatalf("region %s: %v", name, err)
 	}
 	return got.Node
 }
 
-func (w *world) camp(region *domain.Region, name string) *domain.Camp {
+func (w *world) camp(region *domain.Region, number int, name string) *domain.Camp {
 	w.t.Helper()
-	got, err := w.camps.Create(w.admin, app.NewCamp{RegionID: region.ID, SeasonID: w.season.ID(), Name: name})
+	got, err := w.camps.Create(w.admin, app.NewCamp{RegionID: region.ID, SeasonID: w.season.ID(), Number: number, Name: name})
 	if err != nil {
 		w.t.Fatalf("camp %s: %v", name, err)
 	}
@@ -156,12 +156,27 @@ func season2026() domain.SeasonAttributes {
 
 func ptr(n int) *int { return &n }
 
-func hajjTent(name string) domain.TentAttributes {
-	return domain.TentAttributes{Name: name, Type: "hajj", PackageTier: "standard", PackageGrade: "C"}
+func privateTent(number int, name string) domain.TentAttributes {
+	return domain.TentAttributes{
+		Number: number, Name: name, Audience: "private", Category: "pilgrim_accommodation",
+		Status: "planned", ServiceClass: "standard", QualityGrade: "C",
+	}
 }
 
-func publicTent(name, kind string) domain.TentAttributes {
-	return domain.TentAttributes{Name: name, Type: "public", PublicKind: kind, Capacity: ptr(200), OpensAt: "05:00", ClosesAt: "23:30"}
+func publicTent(number int, name, kind string) domain.TentAttributes {
+	return domain.TentAttributes{
+		Number: number, Name: name, Audience: "public", Category: kind, Status: "planned",
+		PublicKind: kind, MaxCapacity: ptr(200), OpensAt: "05:00", ClosesAt: "23:30",
+	}
+}
+
+var nextTentNumber = 100
+
+// hajjTent builds a private tent with a fresh number for call sites that only
+// care about the name.
+func hajjTent(name string) domain.TentAttributes {
+	nextTentNumber++
+	return privateTent(nextTentNumber, name)
 }
 
 func wantErr(t *testing.T, err, want error) {
@@ -345,19 +360,19 @@ func TestBuildingTheTreeIsAudited(t *testing.T) {
 func TestNamesAreUniqueAmongSiblings(t *testing.T) {
 	w := newWorld(t)
 
-	_, err := w.sectors.Create(w.admin, "MINA")
+	_, err := w.sectors.Create(w.admin, "MIN", "MINA")
 	wantErr(t, err, domain.ErrSectorNameTaken)
 	_, err = w.sectors.Rename(w.admin, w.arafat.ID, " mina ")
 	wantErr(t, err, domain.ErrSectorNameTaken)
 
-	_, err = w.regions.Create(w.admin, w.mina.ID, domain.RegionAttributes{Name: "türkiye", CountryCode: "TR"})
+	_, err = w.regions.Create(w.admin, w.mina.ID, domain.RegionAttributes{Code: "TUR", Name: "türkiye", CountryCode: "TR"})
 	wantErr(t, err, domain.ErrRegionNameTaken)
 	// The same name in another sector is another region.
-	if _, err := w.regions.Create(w.admin, w.arafat.ID, domain.RegionAttributes{Name: "Türkiye", CountryCode: "TR"}); err != nil {
+	if _, err := w.regions.Create(w.admin, w.arafat.ID, domain.RegionAttributes{Code: "TUR2", Name: "Türkiye", CountryCode: "TR"}); err != nil {
 		t.Errorf("a region of the same name in another sector: %v", err)
 	}
 
-	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Name: "camp a"})
+	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Number: 9, Name: "camp a"})
 	wantErr(t, err, domain.ErrCampNameTaken)
 	_, err = w.camps.Rename(w.admin, w.campB.ID, "Camp A")
 	wantErr(t, err, domain.ErrCampNameTaken)
@@ -366,7 +381,7 @@ func TestNamesAreUniqueAmongSiblings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: next.ID(), Name: "Camp A"}); err != nil {
+	if _, err := w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: next.ID(), Number: 99, Name: "Camp A"}); err != nil {
 		t.Errorf("a camp of the same name in another season: %v", err)
 	}
 
@@ -387,25 +402,25 @@ func TestValidationReachesTheCaller(t *testing.T) {
 	w := newWorld(t)
 	mark := w.mark()
 
-	_, err := w.sectors.Create(w.admin, " ")
+	_, err := w.sectors.Create(w.admin, "XX", " ")
 	wantErr(t, err, domain.ErrSectorInvalid)
-	_, err = w.regions.Create(w.admin, w.mina.ID, domain.RegionAttributes{Name: "Pakistan", CountryCode: "PAK"})
+	_, err = w.regions.Create(w.admin, w.mina.ID, domain.RegionAttributes{Code: "BAD", Name: "Pakistan", CountryCode: "PAK"})
 	wantErr(t, err, domain.ErrRegionInvalid)
-	_, err = w.regions.Update(w.admin, w.turkey.ID, domain.RegionAttributes{Name: "", CountryCode: "TR"})
+	_, err = w.regions.Update(w.admin, w.turkey.ID, domain.RegionAttributes{Code: "TUR", Name: "", CountryCode: "TR"})
 	wantErr(t, err, domain.ErrRegionInvalid)
-	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Name: ""})
+	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Number: 9, Name: ""})
 	wantErr(t, err, domain.ErrCampInvalid)
-	_, err = w.tents.Create(w.admin, w.campA.ID, domain.TentAttributes{Name: "x", Type: "hajj"})
+	_, err = w.tents.Create(w.admin, w.campA.ID, domain.TentAttributes{Number: 9, Name: "x", Audience: "private", Category: "pilgrim_accommodation", Status: "planned"})
 	wantErr(t, err, domain.ErrTentInvalid)
-	_, err = w.tents.Update(w.admin, w.a1.ID, publicTent("A-1", "food"))
+	_, err = w.tents.Update(w.admin, w.a1.ID, domain.TentAttributes{Number: 1, Name: "A-1", Audience: "private", Category: "pilgrim_accommodation", Status: "planned"})
 	wantErr(t, err, domain.ErrTentInvalid)
 
 	// What a camp hangs on must exist.
-	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: uuid.New(), SeasonID: w.season.ID(), Name: "x"})
+	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: uuid.New(), SeasonID: w.season.ID(), Number: 99, Name: "x"})
 	wantErr(t, err, domain.ErrRegionNotFound)
-	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: uuid.New(), Name: "x"})
+	_, err = w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: uuid.New(), Number: 99, Name: "x"})
 	wantErr(t, err, domain.ErrSeasonNotFound)
-	_, err = w.regions.Create(w.admin, uuid.New(), domain.RegionAttributes{Name: "x", CountryCode: "TR"})
+	_, err = w.regions.Create(w.admin, uuid.New(), domain.RegionAttributes{Code: "XX", Name: "x", CountryCode: "TR"})
 	wantErr(t, err, domain.ErrSectorNotFound)
 	_, err = w.tents.Create(w.admin, uuid.New(), hajjTent("x"))
 	wantErr(t, err, domain.ErrCampNotFound)
@@ -422,11 +437,11 @@ func TestOnlyTheWholeCompanyGetsNewSectors(t *testing.T) {
 	for name, ctx := range map[string]context.Context{
 		"a sector GM": w.minaGM, "a camp manager": w.managerA, "an amir": w.amirA1, "a user without roles": w.nobody,
 	} {
-		if _, err := w.sectors.Create(ctx, "Muzdalifah"); !errors.Is(err, scope.ErrOutOfScope) {
+		if _, err := w.sectors.Create(ctx, "MUZ", "Muzdalifah"); !errors.Is(err, scope.ErrOutOfScope) {
 			t.Errorf("%s created a sector: %v", name, err)
 		}
 	}
-	if _, err := w.sectors.Create(w.gpm, "Muzdalifah"); err != nil {
+	if _, err := w.sectors.Create(w.gpm, "MUZ", "Muzdalifah"); err != nil {
 		t.Errorf("the GPM could not create a sector: %v", err)
 	}
 }
@@ -434,19 +449,19 @@ func TestOnlyTheWholeCompanyGetsNewSectors(t *testing.T) {
 func TestChangesStayInsideTheCallersSubtree(t *testing.T) {
 	w := newWorld(t)
 	mark := w.mark()
-	indonesia := domain.RegionAttributes{Name: "Endonezya", CountryCode: "ID"}
+	indonesia := domain.RegionAttributes{Code: "IDN", Name: "Endonezya", CountryCode: "ID"}
 
 	// The general manager of Mina runs everything below Mina.
 	if _, err := w.sectors.Rename(w.minaGM, w.mina.ID, "Mina 1"); err != nil {
 		t.Errorf("renaming one's own sector: %v", err)
 	}
-	if _, err := w.regions.Create(w.minaGM, w.mina.ID, domain.RegionAttributes{Name: "Pakistan", CountryCode: "PK"}); err != nil {
+	if _, err := w.regions.Create(w.minaGM, w.mina.ID, domain.RegionAttributes{Code: "PAK", Name: "Pakistan", CountryCode: "PK"}); err != nil {
 		t.Errorf("a region in one's own sector: %v", err)
 	}
 	if _, err := w.regions.Update(w.minaGM, w.indonesia.ID, indonesia); err != nil {
 		t.Errorf("a region of one's own sector: %v", err)
 	}
-	if _, err := w.camps.Create(w.minaGM, app.NewCamp{RegionID: w.indonesia.ID, SeasonID: w.season.ID(), Name: "Camp D"}); err != nil {
+	if _, err := w.camps.Create(w.minaGM, app.NewCamp{RegionID: w.indonesia.ID, SeasonID: w.season.ID(), Number: 99, Name: "Camp D"}); err != nil {
 		t.Errorf("a camp below one's own sector: %v", err)
 	}
 	if _, err := w.tents.Update(w.minaGM, w.b1.ID, hajjTent("B-01")); err != nil {
@@ -469,7 +484,7 @@ func TestChangesStayInsideTheCallersSubtree(t *testing.T) {
 		{"rename the other sector", func(ctx context.Context) error { _, err := w.sectors.Rename(ctx, w.arafat.ID, "Mine"); return err }, domain.ErrSectorNotFound},
 		{"delete the other sector", func(ctx context.Context) error { return w.sectors.Delete(ctx, w.arafat.ID) }, domain.ErrSectorNotFound},
 		{"add a region to the other sector", func(ctx context.Context) error {
-			_, err := w.regions.Create(ctx, w.arafat.ID, domain.RegionAttributes{Name: "Mine", CountryCode: "TR"})
+			_, err := w.regions.Create(ctx, w.arafat.ID, domain.RegionAttributes{Code: "MIN", Name: "Mine", CountryCode: "TR"})
 			return err
 		}, domain.ErrSectorNotFound},
 	}
@@ -509,7 +524,7 @@ func TestChangesStayInsideTheCallersSubtree(t *testing.T) {
 			return err
 		}, domain.ErrRegionNotFound},
 		{"add a camp to the other region", func(ctx context.Context) error {
-			_, err := w.camps.Create(ctx, app.NewCamp{RegionID: w.indonesia.ID, SeasonID: w.season.ID(), Name: "Mine"})
+			_, err := w.camps.Create(ctx, app.NewCamp{RegionID: w.indonesia.ID, SeasonID: w.season.ID(), Number: 99, Name: "Mine"})
 			return err
 		}, domain.ErrRegionNotFound},
 
@@ -518,16 +533,16 @@ func TestChangesStayInsideTheCallersSubtree(t *testing.T) {
 		{"rename the sector above", func(ctx context.Context) error { _, err := w.sectors.Rename(ctx, w.mina.ID, "Mine"); return err }, scope.ErrOutOfScope},
 		{"delete the sector above", func(ctx context.Context) error { return w.sectors.Delete(ctx, w.mina.ID) }, scope.ErrOutOfScope},
 		{"change the region above", func(ctx context.Context) error {
-			_, err := w.regions.Update(ctx, w.turkey.ID, domain.RegionAttributes{Name: "Mine", CountryCode: "TR"})
+			_, err := w.regions.Update(ctx, w.turkey.ID, domain.RegionAttributes{Code: "MIN", Name: "Mine", CountryCode: "TR"})
 			return err
 		}, scope.ErrOutOfScope},
 		{"delete the region above", func(ctx context.Context) error { return w.regions.Delete(ctx, w.turkey.ID) }, scope.ErrOutOfScope},
 		{"add a region to the sector above", func(ctx context.Context) error {
-			_, err := w.regions.Create(ctx, w.mina.ID, domain.RegionAttributes{Name: "Mine", CountryCode: "TR"})
+			_, err := w.regions.Create(ctx, w.mina.ID, domain.RegionAttributes{Code: "MIN", Name: "Mine", CountryCode: "TR"})
 			return err
 		}, scope.ErrOutOfScope},
 		{"add a camp to the region above", func(ctx context.Context) error {
-			_, err := w.camps.Create(ctx, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Name: "Mine"})
+			_, err := w.camps.Create(ctx, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Number: 9, Name: "Mine"})
 			return err
 		}, scope.ErrOutOfScope},
 	}
@@ -666,7 +681,7 @@ func TestFiltersCannotReachOutsideTheScope(t *testing.T) {
 	wantNames(t, "tents of camp A, for the amir of A-1", names(amirs, tentName), "A-1")
 
 	// Filters do narrow.
-	public, err := w.tents.List(w.admin, app.ListTents{Type: domain.TentPublic})
+	public, err := w.tents.List(w.admin, app.ListTents{Audience: domain.AudiencePublic})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,7 +773,7 @@ func TestAnotherCompanySeesAndChangesNothing(t *testing.T) {
 		"rename a sector":   func() error { _, err := w.sectors.Rename(w.outside, w.mina.ID, "Ours"); return err },
 		"delete a sector":   func() error { return w.sectors.Delete(w.outside, w.arafat.ID) },
 		"add a region": func() error {
-			_, err := w.regions.Create(w.outside, w.mina.ID, domain.RegionAttributes{Name: "Ours", CountryCode: "TR"})
+			_, err := w.regions.Create(w.outside, w.mina.ID, domain.RegionAttributes{Code: "OUR", Name: "Ours", CountryCode: "TR"})
 			return err
 		},
 		"read a region":   func() error { _, err := w.regions.Get(w.outside, w.turkey.ID); return err },
@@ -775,7 +790,7 @@ func TestAnotherCompanySeesAndChangesNothing(t *testing.T) {
 		"delete a tent": func() error { return w.tents.Delete(w.outside, w.a1.ID) },
 		"locate a camp": func() error { return w.locate(w.outside, scope.Camp, w.campA.ID) },
 		"add a camp to a region": func() error {
-			_, err := w.camps.Create(w.outside, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Name: "Ours"})
+			_, err := w.camps.Create(w.outside, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Number: 9, Name: "Ours"})
 			return err
 		},
 	} {
@@ -847,7 +862,7 @@ func TestAClosedSeasonIsReadOnly(t *testing.T) {
 
 	for name, do := range map[string]func() error{
 		"add a camp": func() error {
-			_, err := w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Name: "Late"})
+			_, err := w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Number: 9, Name: "Late"})
 			return err
 		},
 		"rename a camp": func() error { _, err := w.camps.Rename(w.admin, w.campA.ID, "Renamed"); return err },
@@ -895,7 +910,7 @@ func TestAClosedSeasonIsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	camp, err := w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: next.ID(), Name: "Camp A"})
+	camp, err := w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: next.ID(), Number: 99, Name: "Camp A"})
 	if err != nil {
 		t.Fatalf("a camp for the next season: %v", err)
 	}
@@ -952,7 +967,7 @@ func TestOnlyEmptyUnstaffedNodesAreDeleted(t *testing.T) {
 func TestImportAddsAllTentsAtOnce(t *testing.T) {
 	w := newWorld(t)
 	mark := w.mark()
-	rows := []domain.TentAttributes{hajjTent("C-1"), hajjTent("C-2"), publicTent("C-Clinic", "clinic"), hajjTent("C-3")}
+	rows := []domain.TentAttributes{hajjTent("C-1"), hajjTent("C-2"), publicTent(90, "C-Clinic", "clinic"), hajjTent("C-3")}
 
 	n, err := w.tents.Import(w.minaGM, w.campC.ID, rows)
 	if err != nil || n != 4 {
@@ -983,15 +998,15 @@ func TestImportIsAllOrNothing(t *testing.T) {
 
 	// One bad row among good ones.
 	bad := hajjTent("A-12")
-	bad.PackageGrade = "Z"
+	bad.QualityGrade = "Z"
 	_, err := w.tents.Import(w.admin, w.campA.ID, []domain.TentAttributes{hajjTent("A-10"), hajjTent("A-11"), bad})
 	wantErr(t, err, domain.ErrTentImportInvalid)
-	if fields := fieldsOf(t, err); len(fields) != 1 || fields["tents[2].package.grade"] == "" {
+	if fields := fieldsOf(t, err); len(fields) != 1 || fields["tents[2].quality_grade"] == "" {
 		t.Errorf("fields = %v, want the bad row named by its position", fields)
 	}
 
 	// Names the camp already uses, however they are written.
-	_, err = w.tents.Import(w.admin, w.campA.ID, []domain.TentAttributes{hajjTent("A-10"), hajjTent("a-1"), hajjTent("A-11"), publicTent("A-KITCHEN", "food")})
+	_, err = w.tents.Import(w.admin, w.campA.ID, []domain.TentAttributes{hajjTent("A-10"), hajjTent("a-1"), hajjTent("A-11"), publicTent(99, "A-KITCHEN", "food")})
 	wantErr(t, err, domain.ErrTentImportInvalid)
 	fields := fieldsOf(t, err)
 	if len(fields) != 2 || fields["tents[1].name"] == "" || fields["tents[3].name"] == "" {
@@ -1032,7 +1047,7 @@ func TestImportOfAWholeCamp(t *testing.T) {
 	}
 	_, err = w.tents.Import(w.admin, w.campB.ID, append(rows, hajjTent("one too many")))
 	wantErr(t, err, domain.ErrTentImportInvalid)
-	if !strings.Contains(fieldsOf(t, err)["tents"], "5000") {
+	if !strings.Contains(fieldsOf(t, err)["tents"], "2000") {
 		t.Errorf("the limit must be named: %v", fieldsOf(t, err))
 	}
 }
@@ -1101,7 +1116,7 @@ func TestNoPrincipalNoAction(t *testing.T) {
 		"list seasons":  func() error { _, err := w.seasons.List(ctx); return err },
 		"create season": func() error { _, err := w.seasons.Create(ctx, 2027, season2026()); return err },
 		"list sectors":  func() error { _, err := w.sectors.List(ctx, app.PageRequest{}); return err },
-		"create sector": func() error { _, err := w.sectors.Create(ctx, "x"); return err },
+		"create sector": func() error { _, err := w.sectors.Create(ctx, "XX", "x"); return err },
 		"get region":    func() error { _, err := w.regions.Get(ctx, w.turkey.ID); return err },
 		"rename camp":   func() error { _, err := w.camps.Rename(ctx, w.campA.ID, "x"); return err },
 		"list tents":    func() error { _, err := w.tents.List(ctx, app.ListTents{}); return err },

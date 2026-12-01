@@ -17,17 +17,21 @@ import (
 
 // Handler serves the topology routes.
 type Handler struct {
-	rsp     *httpx.Responder
-	seasons *app.Seasons
-	sectors *app.Sectors
-	regions *app.Regions
-	camps   *app.Camps
-	tents   *app.Tents
+	rsp         *httpx.Responder
+	seasons     *app.Seasons
+	sectors     *app.Sectors
+	regions     *app.Regions
+	camps       *app.Camps
+	tents       *app.Tents
+	contractors *app.Contractors
 }
 
 func NewHandler(rsp *httpx.Responder, seasons *app.Seasons, sectors *app.Sectors, regions *app.Regions,
-	camps *app.Camps, tents *app.Tents) *Handler {
-	return &Handler{rsp: rsp, seasons: seasons, sectors: sectors, regions: regions, camps: camps, tents: tents}
+	camps *app.Camps, tents *app.Tents, contractors *app.Contractors) *Handler {
+	return &Handler{
+		rsp: rsp, seasons: seasons, sectors: sectors, regions: regions,
+		camps: camps, tents: tents, contractors: contractors,
+	}
 }
 
 // Register mounts the routes behind the given middlewares, which must bind
@@ -78,6 +82,12 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("POST /api/v1/tents", authz.TopologyManage, h.createTent)
 	write("PUT /api/v1/tents/{id}", authz.TopologyManage, h.updateTent)
 	write("DELETE /api/v1/tents/{id}", authz.TopologyManage, h.deleteTent)
+
+	read("GET /api/v1/contractors", h.listContractors)
+	read("GET /api/v1/contractors/{id}", h.getContractor)
+	write("POST /api/v1/contractors", authz.TopologyManage, h.createContractor)
+	write("PUT /api/v1/contractors/{id}", authz.TopologyManage, h.updateContractor)
+	write("DELETE /api/v1/contractors/{id}", authz.TopologyManage, h.deleteContractor)
 }
 
 // pathID reads the {id} path segment. A malformed id cannot name anything,
