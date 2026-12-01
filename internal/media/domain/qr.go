@@ -34,13 +34,13 @@ const (
 
 // Site asset kinds (individual equipment, not contractor packages).
 const (
-	AssetACUnit            = "ac_unit"
-	AssetElectricalPanel   = "electrical_panel"
-	AssetFireExtinguisher  = "fire_extinguisher"
-	AssetWaterPoint        = "water_point"
-	AssetRestroomFixture   = "restroom_fixture"
-	AssetFurnitureUnit     = "furniture_unit"
-	AssetOther             = "other"
+	AssetACUnit           = "ac_unit"
+	AssetElectricalPanel  = "electrical_panel"
+	AssetFireExtinguisher = "fire_extinguisher"
+	AssetWaterPoint       = "water_point"
+	AssetRestroomFixture  = "restroom_fixture"
+	AssetFurnitureUnit    = "furniture_unit"
+	AssetOther            = "other"
 )
 
 const (
@@ -79,8 +79,8 @@ func ComposeAssetPlaceCode(tentCode, localCode string) string {
 
 // Access modes for anonymous reporting (REVOKED is RevokedAt set).
 const (
-	AccessActive = "active"
-	AccessStrict = "strict"
+	AccessActive  = "active"
+	AccessStrict  = "strict"
 	AccessRevoked = "revoked"
 )
 
@@ -184,7 +184,7 @@ func NewSiteAsset(id, tenantID uuid.UUID, place PlaceRef, kind, localCode, name,
 		SectorID: place.SectorID, RegionID: place.RegionID, CampID: place.CampID, TentID: place.TentID,
 		Kind: kind, LocalCode: localCode, Name: name,
 		PlaceCode: ComposeAssetPlaceCode(place.TentCode, localCode),
-		Status: AssetStatusActive, Notes: notes,
+		Status:    AssetStatusActive, Notes: notes,
 		CreatedAt: now.UTC(), UpdatedAt: now.UTC(),
 	}, nil
 }

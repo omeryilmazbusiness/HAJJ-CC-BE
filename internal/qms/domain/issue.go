@@ -2,6 +2,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -47,14 +48,15 @@ const (
 	EventIssueResolved     = "qms.issue.resolved"
 	EventIssueClosed       = "qms.issue.closed"
 	EventIssueRejected     = "qms.issue.rejected"
+	EventIssueClassified   = "qms.issue.classified"
 )
 
 var (
-	ErrIssueInvalid     = apperr.Invalid("qms_issue_invalid", "Issue data is invalid.")
-	ErrIssueNotFound    = apperr.NotFound("qms_issue_not_found", "Issue not found.")
-	ErrIssueClosed      = apperr.Conflict("qms_issue_closed", "Issue is already closed or rejected.")
-	ErrTransition       = apperr.Conflict("qms_issue_transition_invalid", "This status change is not allowed.")
-	ErrPhotoRequired    = apperr.Invalid("qms_issue_photo_required", "At least one photo attachment is required.")
+	ErrIssueInvalid      = apperr.Invalid("qms_issue_invalid", "Issue data is invalid.")
+	ErrIssueNotFound     = apperr.NotFound("qms_issue_not_found", "Issue not found.")
+	ErrIssueClosed       = apperr.Conflict("qms_issue_closed", "Issue is already closed or rejected.")
+	ErrTransition        = apperr.Conflict("qms_issue_transition_invalid", "This status change is not allowed.")
+	ErrPhotoRequired     = apperr.Invalid("qms_issue_photo_required", "At least one photo attachment is required.")
 	ErrQRRevoked         = apperr.Conflict("qms_qr_revoked", "This QR label has been revoked.")
 	ErrQRNotReportable   = apperr.Invalid("qms_qr_not_reportable", "This QR cannot accept public reports.")
 	ErrTooManyPhotos     = apperr.Invalid("qms_issue_too_many_photos", "Too many photo attachments.")
@@ -66,6 +68,14 @@ var (
 	ErrPhotoTooLarge     = apperr.Invalid("qms_photo_too_large", "Photo exceeds the maximum allowed size.")
 	ErrPhotoNotImage     = apperr.Invalid("qms_photo_not_image", "Uploaded object is not a valid image.")
 )
+
+// ErrMediaRejected marks quarantine media that can never become a valid
+// photo. Transient storage failures are deliberately not this error.
+var ErrMediaRejected = errors.New("qms: quarantine media rejected")
+
+// MaxVerifyAttempts bounds how long a public report waits for storage to
+// recover before it is rejected.
+const MaxVerifyAttempts = 10
 
 // Attachment is a media object already uploaded via M6.
 type Attachment struct {
@@ -92,22 +102,43 @@ type Issue struct {
 	Title       string
 	Description string
 	Status      string
-	Severity    string
-	Source      string
-	Path        scope.Path
-	AssetID     uuid.UUID
-	PlaceCode   string
-	ReportedBy  uuid.UUID // Nil when SourceQRPublic.
-	QRLabelID   uuid.UUID // Set for SourceQRPublic.
-	TaskID      uuid.UUID
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Severity is what the reporter chose. TriageSeverity is the severity a
+	// person set during classification; EffectiveSeverity prefers it when present.
+	Severity       string
+	TriageSeverity string
+	Source         string
+	Path           scope.Path
+	AssetID        uuid.UUID
+	PlaceCode      string
+	ReportedBy     uuid.UUID // Nil when SourceQRPublic.
+	QRLabelID      uuid.UUID // Set for SourceQRPublic.
+	TaskID         uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+
 	AcknowledgedAt *time.Time
 	ResolvedAt     *time.Time
 	ClosedAt       *time.Time
 
+	// Category is "" until a person classifies the issue.
+	Category       string
+	Classification string
+
+	// Quarantine retry bookkeeping for anonymous reports.
+	VerifyAttempts int
+	VerifyNextAt   *time.Time
+
 	Attachments []Attachment
 	Recipients  []Recipient
+}
+
+// EffectiveSeverity is the severity used for routing and SLA: the triaged one when a
+// classification applied, otherwise the reporter's.
+func (i *Issue) EffectiveSeverity() string {
+	if i.TriageSeverity != "" {
+		return i.TriageSeverity
+	}
+	return i.Severity
 }
 
 // CreateIssue validates a new staff-opened issue.
@@ -180,9 +211,7 @@ func buildIssue(
 	if severity == "" {
 		severity = SeverityNormal
 	}
-	switch severity {
-	case SeverityLow, SeverityNormal, SeverityHigh, SeverityCritical:
-	default:
+	if !validSeverity(severity) {
 		fields["severity"] = "must be low, normal, high or critical"
 	}
 	if path.CampID == uuid.Nil && path.RegionID == uuid.Nil {
@@ -219,9 +248,18 @@ func buildIssue(
 		ID: id, TenantID: tenantID, Title: title, Description: description,
 		Status: status, Severity: severity, Source: source, Path: path, AssetID: assetID,
 		PlaceCode: strings.TrimSpace(placeCode), ReportedBy: reporter, QRLabelID: labelID,
-		CreatedAt: now, UpdatedAt: now,
+		Classification: ClassNone,
+		CreatedAt:      now, UpdatedAt: now,
 		Attachments: photos, Recipients: recipients,
 	}, nil
+}
+
+func validSeverity(s string) bool {
+	switch s {
+	case SeverityLow, SeverityNormal, SeverityHigh, SeverityCritical:
+		return true
+	}
+	return false
 }
 
 // PromoteVerified moves a quarantine-passed public issue into the staff inbox.
@@ -231,11 +269,12 @@ func (i *Issue) PromoteVerified(now time.Time) error {
 	}
 	t := now.UTC()
 	i.Status = StatusOpen
+	i.VerifyNextAt = nil
 	i.UpdatedAt = t
 	return nil
 }
 
-// FailVerification rejects a public issue whose media failed quarantine checks.
+// FailVerification rejects a public issue whose media can never be verified.
 func (i *Issue) FailVerification(now time.Time) error {
 	if i.Status != StatusPendingVerification {
 		return ErrTransition
@@ -243,8 +282,43 @@ func (i *Issue) FailVerification(now time.Time) error {
 	t := now.UTC()
 	i.Status = StatusRejected
 	i.ClosedAt = &t
+	i.VerifyNextAt = nil
 	i.UpdatedAt = t
 	return nil
+}
+
+// RecordVerifyRetry notes a transient verification failure and schedules the next try.
+func (i *Issue) RecordVerifyRetry(now time.Time) {
+	i.VerifyAttempts++
+	t := now.UTC()
+	next := t.Add(VerifyRetryDelay(i.VerifyAttempts))
+	i.VerifyNextAt = &next
+	i.UpdatedAt = t
+}
+
+// VerifyDue reports whether a pending report may be verified now.
+func (i *Issue) VerifyDue(now time.Time) bool {
+	return i.VerifyNextAt == nil || !now.Before(*i.VerifyNextAt)
+}
+
+// VerifyRetryDelay is the wait before the next attempt: 30s, doubling, capped at 10m.
+func VerifyRetryDelay(attempts int) time.Duration {
+	return backoff(30*time.Second, 10*time.Minute, attempts)
+}
+
+// backoff returns base * 2^(attempts-1), capped at limit.
+func backoff(base, limit time.Duration, attempts int) time.Duration {
+	if attempts < 1 {
+		attempts = 1
+	}
+	d := base
+	for i := 1; i < attempts && d < limit; i++ {
+		d *= 2
+	}
+	if d > limit {
+		return limit
+	}
+	return d
 }
 
 func (i *Issue) Acknowledge(now time.Time) error {

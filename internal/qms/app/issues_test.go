@@ -35,7 +35,7 @@ func TestHardenedPublicSessionAndSubmit(t *testing.T) {
 		&memObjects{}, outbox, nil, time.Now).EnableHardenedPublic(&fixedScan{
 		site: &app.ScannedSite{
 			TenantID: tenant, LabelID: labelID, Active: true, Reportable: true, AccessMode: "active",
-			Path: scope.Path{SectorID: sectorID, RegionID: regionID, CampID: campID, TentID: tentID},
+			Path:      scope.Path{SectorID: sectorID, RegionID: regionID, CampID: campID, TentID: tentID},
 			PlaceCode: "ARF-IRQ-C01-T001",
 		},
 	}, sessionkv.Bridge{Store: memKV}, bypassBot{}, temps, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})

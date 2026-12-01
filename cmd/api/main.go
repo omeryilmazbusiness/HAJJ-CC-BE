@@ -27,11 +27,26 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/resetlog"
 	identityapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/app"
 	identitydomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/domain"
+	mediahttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/http"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/placedir"
+	mediapg "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/qrpng"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
+	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
+	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/turnstile"
+	qmshttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/http"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/mediaupload"
+	qmsplaces "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/places"
+	qmspg "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/scansite"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/sessionkv"
+	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 	tenancyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/http"
@@ -40,21 +55,6 @@ import (
 	topologyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/http"
 	topologypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/postgres"
 	topologyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
-	mediahttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/http"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/placedir"
-	mediapg "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/postgres"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/qrpng"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
-	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
-	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
-	qmshttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/http"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/mediaupload"
-	qmsplaces "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/places"
-	qmspg "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/postgres"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/scansite"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/sessionkv"
-	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	workhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/http"
 	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
 	workapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/app"
@@ -307,6 +307,9 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 			IPQRLimit: cfg.RateLimitPublicIPQRPerMinute, QRGlobalLimit: cfg.RateLimitPublicQRGlobalPerMinute,
 		},
 	)
+	// Human classification keeps an append-only history.
+	qmsIssues.WithClassificationLog(qmspg.NewClassificationLog(db))
+
 	qmsHandler := qmshttp.NewHandler(rsp, qmsIssues)
 	qmsHandler.Register(mux, guards.Tenant, guards.Authenticated)
 	var publicReportLimit httpx.Middleware

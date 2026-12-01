@@ -64,21 +64,21 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadOverrides(t *testing.T) {
 	cfg, err := config.Load(required(map[string]string{
-		"APP_ENV":            "production",
-		"HTTP_ADDR":          ":9000",
-		"DB_MAX_CONNS":       "25",
-		"PLATFORM_API_KEY":   strings.Repeat("k", config.MinPlatformAPIKeyLength),
-		"TENANT_BASE_DOMAIN": " .Hajj360.App. ",
-		"TENANT_CACHE_TTL":   "0",
-		"SHUTDOWN_TIMEOUT":   "5s",
-		"LOG_LEVEL":          "debug",
-		"AWS_ENDPOINT_URL":   "https://t3.storageapi.dev",
-		"AWS_S3_BUCKET_NAME": "hajj-cc-media-test",
-		"AWS_ACCESS_KEY_ID":  "tid_test",
+		"APP_ENV":               "production",
+		"HTTP_ADDR":             ":9000",
+		"DB_MAX_CONNS":          "25",
+		"PLATFORM_API_KEY":      strings.Repeat("k", config.MinPlatformAPIKeyLength),
+		"TENANT_BASE_DOMAIN":    " .Hajj360.App. ",
+		"TENANT_CACHE_TTL":      "0",
+		"SHUTDOWN_TIMEOUT":      "5s",
+		"LOG_LEVEL":             "debug",
+		"AWS_ENDPOINT_URL":      "https://t3.storageapi.dev",
+		"AWS_S3_BUCKET_NAME":    "hajj-cc-media-test",
+		"AWS_ACCESS_KEY_ID":     "tid_test",
 		"AWS_SECRET_ACCESS_KEY": "tsec_test",
-		"AWS_DEFAULT_REGION":  "auto",
-		"REDIS_URL":          "redis://127.0.0.1:6379/0",
-		"TURNSTILE_SECRET":   "test-turnstile-secret",
+		"AWS_DEFAULT_REGION":    "auto",
+		"REDIS_URL":             "redis://127.0.0.1:6379/0",
+		"TURNSTILE_SECRET":      "test-turnstile-secret",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)

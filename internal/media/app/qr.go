@@ -294,9 +294,9 @@ func (s *QRService) RevokeLabel(ctx context.Context, id uuid.UUID) (*domain.QRLa
 
 // ResolvedQR is the public scan response.
 type ResolvedQR struct {
-	Label     *domain.QRLabel
-	Asset     *domain.SiteAsset
-	Revoked   bool
+	Label      *domain.QRLabel
+	Asset      *domain.SiteAsset
+	Revoked    bool
 	Breadcrumb []string
 }
 

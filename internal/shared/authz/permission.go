@@ -51,7 +51,7 @@ var catalog = []PermissionInfo{
 	{AnnouncementPublish, "Publish announcements to the own scope."},
 	{QMSIssueCreate, "Open a QMS issue with photo evidence."},
 	{QMSIssueReadSubtree, "Read QMS issues in the own subtree."},
-	{QMSIssueManage, "Acknowledge, progress, resolve, reject or close QMS issues."},
+	{QMSIssueManage, "Acknowledge, progress, resolve, reject or close QMS issues, and confirm their classification."},
 	{ChecklistSubmit, "Submit checklist results."},
 	{UserProvisionChild, "Create users below the own level, within the own scope."},
 	{RoleManage, "Manage roles and their permissions."},

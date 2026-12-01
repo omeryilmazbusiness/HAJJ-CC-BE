@@ -15,8 +15,9 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
-const issueColumns = `id, tenant_id, title, description, status, severity, source,
+const issueColumns = `id, tenant_id, title, description, status, severity, triage_severity, source,
 	sector_id, region_id, camp_id, tent_id, asset_id, place_code, reported_by, qr_label_id, task_id,
+	category, classification_state, verify_attempts, verify_next_at,
 	created_at, updated_at, acknowledged_at, resolved_at, closed_at`
 
 // IssueRepository stores QMS issues.
@@ -30,10 +31,13 @@ func (r *IssueRepository) Insert(ctx context.Context, issue *domain.Issue) error
 		return err
 	}
 	_, err = q.Exec(ctx, `INSERT INTO qms_issues (`+issueColumns+`) VALUES (
-		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
-		issue.ID, issue.TenantID, issue.Title, issue.Description, issue.Status, issue.Severity, issue.Source,
+		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+		$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+		issue.ID, issue.TenantID, issue.Title, issue.Description, issue.Status, issue.Severity, issue.TriageSeverity, issue.Source,
 		nullUUID(issue.Path.SectorID), nullUUID(issue.Path.RegionID), nullUUID(issue.Path.CampID), nullUUID(issue.Path.TentID),
 		nullUUID(issue.AssetID), issue.PlaceCode, nullUUID(issue.ReportedBy), nullUUID(issue.QRLabelID), nullUUID(issue.TaskID),
+		issue.Category, issue.Classification,
+		issue.VerifyAttempts, issue.VerifyNextAt,
 		issue.CreatedAt, issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt,
 	)
 	if err != nil {
@@ -63,9 +67,14 @@ func (r *IssueRepository) Update(ctx context.Context, issue *domain.Issue) error
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, `UPDATE qms_issues SET status=$2, updated_at=$3, acknowledged_at=$4, resolved_at=$5, closed_at=$6, task_id=$7
+	_, err = q.Exec(ctx, `UPDATE qms_issues SET
+			status=$2, triage_severity=$3, category=$4, classification_state=$5,
+			verify_attempts=$6, verify_next_at=$7,
+			updated_at=$8, acknowledged_at=$9, resolved_at=$10, closed_at=$11, task_id=$12
 		WHERE id=$1`,
-		issue.ID, issue.Status, issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt, nullUUID(issue.TaskID))
+		issue.ID, issue.Status, issue.TriageSeverity, issue.Category, issue.Classification,
+		issue.VerifyAttempts, issue.VerifyNextAt,
+		issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt, nullUUID(issue.TaskID))
 	if err != nil {
 		return fmt.Errorf("update qms issue: %w", err)
 	}
@@ -86,8 +95,8 @@ func (r *IssueRepository) ReplaceObjectKey(ctx context.Context, attachmentID uui
 	return nil
 }
 
-// ListPendingVerification returns public issues awaiting media scrubbing.
-func (r *IssueRepository) ListPendingVerification(ctx context.Context, limit int) ([]*domain.Issue, error) {
+// ListPendingVerification returns public issues whose quarantine check is due.
+func (r *IssueRepository) ListPendingVerification(ctx context.Context, now time.Time, limit int) ([]*domain.Issue, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -96,8 +105,9 @@ func (r *IssueRepository) ListPendingVerification(ctx context.Context, limit int
 		return nil, err
 	}
 	rows, err := q.Query(ctx, `SELECT `+issueColumns+` FROM qms_issues
-		WHERE status=$1 ORDER BY created_at ASC, id ASC LIMIT $2`,
-		domain.StatusPendingVerification, limit)
+		WHERE status=$1 AND (verify_next_at IS NULL OR verify_next_at <= $2)
+		ORDER BY created_at ASC, id ASC LIMIT $3`,
+		domain.StatusPendingVerification, now.UTC(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending verification: %w", err)
 	}
@@ -145,6 +155,9 @@ func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domai
 	if f.Status != "" {
 		where += " AND i.status = " + arg(f.Status)
 	}
+	if f.Classification != "" {
+		where += " AND i.classification_state = " + arg(f.Classification)
+	}
 	if f.ReportedBy != uuid.Nil {
 		where += " AND i.reported_by = " + arg(f.ReportedBy)
 	}
@@ -155,9 +168,8 @@ func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domai
 		where += " AND EXISTS (SELECT 1 FROM qms_issue_recipients r WHERE r.issue_id = i.id AND r.user_id = " + arg(f.InboxFor) + ")"
 	}
 	if f.After != uuid.Nil {
-		where += " AND i.id > " + arg(f.After)
+		where += " AND i.id < " + arg(f.After)
 	}
-	// Scope narrowing when Visible is set and not "all".
 	limit := f.Limit
 	if limit <= 0 {
 		limit = app.DefaultPageSize
@@ -226,14 +238,17 @@ type scannable interface{ Scan(dest ...any) error }
 
 func scanIssue(row scannable) (*domain.Issue, error) {
 	var (
-		iss                                       domain.Issue
-		sector, region, camp, tent, asset, task   *uuid.UUID
-		reporter, label                           *uuid.UUID
-		ack, resolved, closed                     *time.Time
+		iss                                     domain.Issue
+		sector, region, camp, tent, asset, task *uuid.UUID
+		reporter, label                         *uuid.UUID
+		verifyNext                              *time.Time
+		ack, resolved, closed                   *time.Time
 	)
 	err := row.Scan(
-		&iss.ID, &iss.TenantID, &iss.Title, &iss.Description, &iss.Status, &iss.Severity, &iss.Source,
+		&iss.ID, &iss.TenantID, &iss.Title, &iss.Description, &iss.Status, &iss.Severity, &iss.TriageSeverity, &iss.Source,
 		&sector, &region, &camp, &tent, &asset, &iss.PlaceCode, &reporter, &label, &task,
+		&iss.Category, &iss.Classification,
+		&iss.VerifyAttempts, &verifyNext,
 		&iss.CreatedAt, &iss.UpdatedAt, &ack, &resolved, &closed,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -251,7 +266,16 @@ func scanIssue(row scannable) (*domain.Issue, error) {
 	iss.TaskID = deref(task)
 	iss.AcknowledgedAt, iss.ResolvedAt, iss.ClosedAt = ack, resolved, closed
 	iss.CreatedAt, iss.UpdatedAt = iss.CreatedAt.UTC(), iss.UpdatedAt.UTC()
+	iss.VerifyNextAt = utcPtr(verifyNext)
 	return &iss, nil
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 func nullUUID(id uuid.UUID) any {

@@ -40,16 +40,6 @@ type PublicPresignResult struct {
 	ExpiresAt   time.Time
 }
 
-// PublicUploader issues photo keys for QR-public reports (legacy permanent keys).
-type PublicUploader interface {
-	PresignPhoto(ctx context.Context, tenantID uuid.UUID, contentType string) (*PublicPresignResult, error)
-}
-
-// PhotoKeyGuard rejects non-photo keys on public submit.
-type PhotoKeyGuard interface {
-	CheckPhotoKey(tenantID uuid.UUID, objectKey string) error
-}
-
 // CreateFromQRCommand is the anonymous submit body (place comes from the token).
 type CreateFromQRCommand struct {
 	SessionToken string
@@ -57,14 +47,6 @@ type CreateFromQRCommand struct {
 	Severity     string
 	Photos       []PhotoInput
 	ClientIP     string
-}
-
-// EnablePublicReports wires token-bound anonymous intake (legacy). Prefer EnableHardenedPublic.
-func (s *Issues) EnablePublicReports(scan ScanSite, uploads PublicUploader, photoKeys PhotoKeyGuard) *Issues {
-	s.scan = scan
-	s.publicUploads = uploads
-	s.photoKeys = photoKeys
-	return s
 }
 
 // PresignFromQRSession allocates a quarantine photo upload for a live session.
@@ -90,6 +72,8 @@ func (s *Issues) PresignFromQRSession(ctx context.Context, qrToken, sessionToken
 }
 
 // CreateFromQR opens an anonymous issue in pending_verification after consuming the session.
+// Photos must be quarantine keys issued to this session; nothing is classified or
+// routed until the worker has verified them.
 func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQRCommand) (*domain.Issue, error) {
 	if strings.TrimSpace(cmd.SessionToken) == "" {
 		return nil, domain.ErrSessionRequired
@@ -108,6 +92,9 @@ func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQ
 	if site.LabelID != sess.LabelID || site.TenantID != sess.TenantID {
 		return nil, domain.ErrSessionInvalid
 	}
+	if s.tempUploads == nil {
+		return nil, errStoreDisabled()
+	}
 	id, err := s.newID()
 	if err != nil {
 		return nil, err
@@ -117,22 +104,11 @@ func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQ
 		photos := make([]domain.Attachment, 0, len(cmd.Photos))
 		for _, p := range cmd.Photos {
 			key := strings.TrimSpace(p.ObjectKey)
-			if s.tempUploads != nil {
-				if err := s.tempUploads.CheckTempKey(site.TenantID, key); err != nil {
-					return mapPhotoErr(err)
-				}
-				if err := s.tempUploads.EnsureTemp(ctx, site.TenantID, key, s.sessionCfg.MaxPhotoBytes); err != nil {
-					return mapPhotoErr(err)
-				}
-			} else if s.photoKeys != nil {
-				if err := s.photoKeys.CheckPhotoKey(site.TenantID, key); err != nil {
-					return err
-				}
-				if s.objects != nil {
-					if err := s.objects.EnsureUploaded(ctx, site.TenantID, key); err != nil {
-						return err
-					}
-				}
+			if err := s.tempUploads.CheckTempKey(site.TenantID, key); err != nil {
+				return mapPhotoErr(err)
+			}
+			if err := s.tempUploads.EnsureTemp(ctx, site.TenantID, key, s.sessionCfg.MaxPhotoBytes); err != nil {
+				return mapPhotoErr(err)
 			}
 			aid, err := s.newID()
 			if err != nil {
@@ -158,28 +134,13 @@ func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQ
 		if err := s.store.Insert(ctx, issue); err != nil {
 			return err
 		}
-		// Outbox opens only after quarantine promotion (worker).
+		// No outbox event yet: the manager is notified only after verification.
 		if s.log != nil {
 			_ = s.log.Record(ctx, auditPublic(issue, s.now()))
 		}
 		return nil
 	})
 	return issue, err
-}
-
-// Legacy PresignFromQR without session — rejected when hardened mode is on.
-func (s *Issues) PresignFromQR(ctx context.Context, token, contentType string) (*PublicPresignResult, error) {
-	if s.tempUploads != nil || s.kv != nil {
-		return nil, domain.ErrSessionRequired
-	}
-	site, err := s.requireReportSite(ctx, token)
-	if err != nil {
-		return nil, err
-	}
-	if s.publicUploads == nil {
-		return nil, errStoreDisabled()
-	}
-	return s.publicUploads.PresignPhoto(ctx, site.TenantID, contentType)
 }
 
 func (s *Issues) requireReportSite(ctx context.Context, token string) (*ScannedSite, error) {
@@ -222,12 +183,20 @@ func mapPhotoErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	msg := err.Error()
-	if strings.Contains(msg, "exceeds maximum size") {
-		return domain.ErrPhotoTooLarge
-	}
-	if strings.Contains(msg, "not an image") || strings.Contains(msg, "decode failed") {
-		return domain.ErrPhotoNotImage
+	if e, ok := apperr.As(err); ok {
+		// Storage-level codes from media pass through unchanged; only the
+		// size and content checks get QMS-specific wording.
+		switch {
+		case hasField(e, "object_key", "exceeds maximum size"):
+			return domain.ErrPhotoTooLarge
+		case hasField(e, "object_key", "not an image"), hasField(e, "object_key", "decode failed"),
+			hasField(e, "object_key", "dimensions out of range"):
+			return domain.ErrPhotoNotImage
+		}
 	}
 	return err
+}
+
+func hasField(e *apperr.Error, field, want string) bool {
+	return e.Fields[field] == want
 }

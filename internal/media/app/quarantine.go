@@ -5,16 +5,23 @@ import (
 	"context"
 	"image"
 	"image/jpeg"
-	_ "image/png"
+	_ "image/png" // PNG quarantine uploads
 	"io"
 	"time"
 
 	"github.com/google/uuid"
+	_ "golang.org/x/image/webp" // WebP quarantine uploads (decode only)
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
 )
 
-const maxQuarantineRead = 12 << 20 // 12 MiB hard cap when decoding
+const (
+	// maxQuarantineRead is the hard cap on bytes read from one object.
+	maxQuarantineRead = 12 << 20
+	// maxDecodePixels rejects decompression bombs: a tiny file can declare a
+	// huge canvas. 40 megapixels comfortably covers 12 MP phone photos.
+	maxDecodePixels = 40_000_000
+)
 
 // PresignTempPhoto issues a short-lived quarantine PUT for anonymous QR upload.
 func (s *Uploads) PresignTempPhoto(
@@ -30,8 +37,9 @@ func (s *Uploads) PresignTempPhoto(
 	switch ct {
 	case "image/jpeg", "image/png", "image/webp":
 	default:
+		// HEIC/HEIF is not accepted: the client converts to JPEG before upload.
 		return nil, domain.ErrContentType.WithFields(map[string]string{
-			"content_type": "must be image/jpeg, image/png or image/webp",
+			"content_type": "must be image/jpeg, image/png or image/webp (convert HEIC to JPEG on the device)",
 		})
 	}
 	if ttl <= 0 {
@@ -75,40 +83,44 @@ func (s *Uploads) EnsureTempUploaded(ctx context.Context, tenantID uuid.UUID, ob
 	return sz, ct, nil
 }
 
-// ScrubAndPromote reads a temp object, validates magic bytes, re-encodes to strip
-// EXIF/metadata, writes a permanent photo key, and deletes the temp object.
-func (s *Uploads) ScrubAndPromote(ctx context.Context, tenantID uuid.UUID, tempKey string, at time.Time) (permanentKey string, err error) {
+// Promote turns one quarantine object into a permanent JPEG photo. It checks
+// the magic bytes, decodes (which proves it is a real image), re-encodes to
+// drop EXIF and every other metadata block, and writes a new permanent key.
+//
+// The temporary object is deliberately left in place. The caller deletes it
+// with Discard only after the whole issue has committed, so a failed or
+// retried verification can run again against the same quarantine objects.
+//
+// Errors wrapping domain.ErrObjectInvalid or domain.ErrObjectMissing mean the
+// upload can never succeed. Any other error is transient and worth retrying.
+func (s *Uploads) Promote(ctx context.Context, tenantID uuid.UUID, tempKey string, at time.Time) (permanentKey string, err error) {
 	if s.store == nil {
 		return "", domain.ErrStoreDisabled
 	}
 	if err := domain.CheckTempPhotoKey(tenantID, tempKey); err != nil {
 		return "", err
 	}
-	body, _, size, err := s.store.Get(ctx, tempKey)
+	exists, _, size, err := s.store.Head(ctx, tempKey)
 	if err != nil {
 		return "", err
 	}
-	defer body.Close()
+	if !exists {
+		return "", domain.ErrObjectMissing
+	}
 	if size > maxQuarantineRead {
-		return "", domain.ErrObjectInvalid
+		return "", domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "exceeds maximum size"})
 	}
-	raw, err := io.ReadAll(io.LimitReader(body, maxQuarantineRead+1))
+	raw, err := s.readAll(ctx, tempKey)
 	if err != nil {
 		return "", err
 	}
-	if int64(len(raw)) > maxQuarantineRead {
-		return "", domain.ErrObjectInvalid
-	}
-	if !looksLikeImage(raw) {
-		return "", domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "not an image"})
-	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
+	img, err := decodeImage(raw)
 	if err != nil {
-		return "", domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "decode failed"})
+		return "", err
 	}
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 85}); err != nil {
-		return "", err
+		return "", domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "encode failed"})
 	}
 	id, err := s.newID()
 	if err != nil {
@@ -123,10 +135,61 @@ func (s *Uploads) ScrubAndPromote(ctx context.Context, tenantID uuid.UUID, tempK
 	}); err != nil {
 		return "", err
 	}
-	_ = s.store.Delete(ctx, tempKey)
 	return permanentKey, nil
 }
 
+// Discard deletes a quarantine or permanent photo object. It is best effort
+// cleanup; the caller logs failures and a bucket lifecycle rule backs it up.
+func (s *Uploads) Discard(ctx context.Context, tenantID uuid.UUID, objectKey string) error {
+	if s.store == nil {
+		return domain.ErrStoreDisabled
+	}
+	if domain.CheckTempPhotoKey(tenantID, objectKey) != nil && domain.CheckPhotoKey(tenantID, objectKey) != nil {
+		return domain.ErrObjectInvalid
+	}
+	return s.store.Delete(ctx, objectKey)
+}
+
+func (s *Uploads) readAll(ctx context.Context, key string) ([]byte, error) {
+	body, _, size, err := s.store.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	if size > maxQuarantineRead {
+		return nil, domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "exceeds maximum size"})
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, maxQuarantineRead+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxQuarantineRead {
+		return nil, domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "exceeds maximum size"})
+	}
+	return raw, nil
+}
+
+// decodeImage validates magic bytes, the declared dimensions and the pixel
+// data. Every failure is a permanent rejection, never a transient error.
+func decodeImage(raw []byte) (image.Image, error) {
+	if !looksLikeImage(raw) {
+		return nil, domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "not an image"})
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "decode failed"})
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxDecodePixels {
+		return nil, domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "dimensions out of range"})
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "decode failed"})
+	}
+	return img, nil
+}
+
+// looksLikeImage checks the leading magic bytes of JPEG, PNG and WebP.
 func looksLikeImage(b []byte) bool {
 	if len(b) < 3 {
 		return false

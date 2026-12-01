@@ -1245,12 +1245,12 @@ func TestMultiSiteTaskProgress(t *testing.T) {
 	}
 
 	var task struct {
-		ID              uuid.UUID `json:"id"`
+		ID              uuid.UUID  `json:"id"`
 		AssigneeID      *uuid.UUID `json:"assignee_id"`
-		UnitsTotal      int       `json:"units_total"`
-		UnitsDone       int       `json:"units_done"`
-		ProgressPercent int       `json:"progress_percent"`
-		Status          string    `json:"status"`
+		UnitsTotal      int        `json:"units_total"`
+		UnitsDone       int        `json:"units_done"`
+		ProgressPercent int        `json:"progress_percent"`
+		Status          string     `json:"status"`
 	}
 	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
 		"title": "Fire kit in every tent", "program": "cahiziye",
@@ -1265,9 +1265,9 @@ func TestMultiSiteTaskProgress(t *testing.T) {
 
 	var units struct {
 		Items []struct {
-			ID     uuid.UUID `json:"id"`
+			ID     uuid.UUID  `json:"id"`
 			TentID *uuid.UUID `json:"tent_id"`
-			Status string    `json:"status"`
+			Status string     `json:"status"`
 		} `json:"items"`
 	}
 	s.do("GET", "/api/v1/tasks/"+task.ID.String()+"/units", admin).want(http.StatusOK, "").decode(&units)
@@ -1316,7 +1316,7 @@ func TestAnnouncementReadUnderstood(t *testing.T) {
 	}
 	s.do("POST", "/api/v1/tasks", request{tenant: tenant, bearer: bearer, body: map[string]any{
 		"title": "Safety briefing", "program": "announcement",
-		"recipient_ids": []uuid.UUID{account.Admin.ID},
+		"recipient_ids":  []uuid.UUID{account.Admin.ID},
 		"sla_profile_id": nil,
 	}}).want(http.StatusCreated, "").decode(&task)
 	if task.Program != "announcement" || task.UnitsTotal != 1 {

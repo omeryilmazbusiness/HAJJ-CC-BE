@@ -47,13 +47,14 @@ type OutboxWriter interface {
 }
 
 type IssueFilter struct {
-	Visible    scope.Set
-	Status     string
-	InboxFor   uuid.UUID // recipient inbox
-	ReportedBy uuid.UUID
-	CampID     uuid.UUID
-	After      uuid.UUID
-	Limit      int
+	Visible        scope.Set
+	Status         string
+	Classification string    // classification state, e.g. manual
+	InboxFor       uuid.UUID // recipient inbox
+	ReportedBy     uuid.UUID
+	CampID         uuid.UUID
+	After          uuid.UUID
+	Limit          int
 }
 
 const (
@@ -64,18 +65,17 @@ const (
 
 // Issues is the QMS issue application service.
 type Issues struct {
-	tx            Transactor
-	store         IssueStore
-	places        PlaceLocator
-	staff         StaffRouter
-	objects       ObjectGuard
-	outbox        OutboxWriter
-	log           audit.Recorder
-	now           func() time.Time
-	newID         func() (uuid.UUID, error)
-	scan          ScanSite
-	publicUploads PublicUploader
-	photoKeys     PhotoKeyGuard
+	tx          Transactor
+	store       IssueStore
+	places      PlaceLocator
+	staff       StaffRouter
+	objects     ObjectGuard
+	outbox      OutboxWriter
+	log         audit.Recorder
+	now         func() time.Time
+	newID       func() (uuid.UUID, error)
+	history     ClassificationLog
+	scan        ScanSite
 	kv          OneTimeStore
 	bots        BotGuard
 	tempUploads PublicTempUploader
@@ -166,6 +166,7 @@ func (s *Issues) Create(ctx context.Context, cmd CreateCommand) (*domain.Issue, 
 		if err != nil {
 			return err
 		}
+		issue.MarkClassificationManual()
 		if err := s.store.Insert(ctx, issue); err != nil {
 			return err
 		}
@@ -236,12 +237,14 @@ func (s *Issues) List(ctx context.Context, f IssueFilter) ([]*domain.Issue, erro
 	return rows, err
 }
 
-func (s *Issues) Inbox(ctx context.Context, status string, after uuid.UUID, limit int) ([]*domain.Issue, error) {
+func (s *Issues) Inbox(ctx context.Context, status, classification string, after uuid.UUID, limit int) ([]*domain.Issue, error) {
 	actor, err := caller(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.List(ctx, IssueFilter{InboxFor: actor.UserID, Status: status, After: after, Limit: limit})
+	return s.List(ctx, IssueFilter{
+		InboxFor: actor.UserID, Status: status, Classification: classification, After: after, Limit: limit,
+	})
 }
 
 func (s *Issues) Acknowledge(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {

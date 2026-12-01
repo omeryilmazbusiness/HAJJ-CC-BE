@@ -82,7 +82,7 @@ func (d *Directory) CampPlace(ctx context.Context, campID uuid.UUID) (domain.Pla
 		SectorID: sector.ID, RegionID: region.ID, CampID: camp.ID,
 		SectorCode: sector.Code, RegionCode: region.Code, CampNumber: camp.Number,
 		CampCode: domain.ComposeCampCode(sector.Code, region.Code, camp.Number),
-		Name: camp.Name,
+		Name:     camp.Name,
 	}
 	return ref, camp.Path(), nil
 }

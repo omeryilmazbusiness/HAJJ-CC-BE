@@ -124,19 +124,19 @@ const (
 	// ExpandTent asks create/import to open one unit per tent under a camp.
 	ExpandTent = "tent"
 
-	didCreate     = ".created"
-	didUpdate     = ".updated"
-	didDelete     = ".deleted"
-	didAssign     = ".assigned"
-	didStart      = ".started"
-	didComplete   = ".completed"
-	didCancel     = ".cancelled"
-	didSubmitTest = ".submitted_for_test"
-	didVerify     = ".verified"
+	didCreate      = ".created"
+	didUpdate      = ".updated"
+	didDelete      = ".deleted"
+	didAssign      = ".assigned"
+	didStart       = ".started"
+	didComplete    = ".completed"
+	didCancel      = ".cancelled"
+	didSubmitTest  = ".submitted_for_test"
+	didVerify      = ".verified"
 	didAcknowledge = ".acknowledged"
-	didImport     = ".imported"
-	didWarn       = ".sla_warned"
-	didBreach     = ".sla_breached"
+	didImport      = ".imported"
+	didWarn        = ".sla_warned"
+	didBreach      = ".sla_breached"
 )
 
 type base struct {

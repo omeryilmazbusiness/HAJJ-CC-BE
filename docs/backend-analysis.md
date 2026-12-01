@@ -123,7 +123,7 @@ ve özellik yetkilendirmesi
 | M5 | Operational Programs | Cahiziye / İmtihal / Quality&Quantity; batch import; RTT+kanıt; STE verify | M4 |
 | M6 | Media & QR | Railway private bucket + presigned yükleme; QR etiketleri sırada | M3, M5 |
 | M7 | QMS & Issues | ortak issue: foto ile aç, manager+supervisor inbox; issue→görev / yüklenici dilimleri sonra | M4, M6 |
-| M8 | AI Classification | `ai_jobs` worker'ı, kategori/önem, düşük güvende insan onayı | M7 |
+| M8 | Issue Classification | insan kategori/önem sınıflandırması + append-only geçmiş; AI sınıflandırma en sonda eklenecek | M7 |
 | M9 | Contractor Profiles | profil, sözleşme, belge, portföy, KPI, portal | M7 |
 | M10 | Announcements | hedefleme, okundu bilgisi | M3 |
 | M11 | Pilgrim | sofa oturumu, rehber, talep | M6 |
@@ -156,7 +156,8 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M5 Operational Programs | ilk dilim tamamlandı (3 program, batch, RTT, kanıt, STE) |
 | M6 Media & QR | tamamlandı: bucket/presign + place/asset QR + resolve (`docs/m6-qr.md`) |
 | M7 QMS Issues | tamamlandı: hardened public QR (session/Turnstile/quarantine) (`docs/m7-qms.md`) |
-| M8 – M13 | sırada |
+| M8 Issue Classification | tamamlandı (manuel): kategori/önem, geçmiş, kuyruk yok; AI en sonda (`migrations/0017`) |
+| M9 – M13 | sırada |
 
 ### M5 — Operational Programs kararları
 

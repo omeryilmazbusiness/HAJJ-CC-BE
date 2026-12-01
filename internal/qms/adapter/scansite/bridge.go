@@ -30,8 +30,8 @@ func (b Bridge) Peek(ctx context.Context, token string) (*app.ScannedSite, error
 	}
 	mode := mediadomain.AccessStatus(label)
 	return &app.ScannedSite{
-		TenantID:   label.TenantID,
-		LabelID:    label.ID,
+		TenantID: label.TenantID,
+		LabelID:  label.ID,
 		Path: scope.Path{
 			SectorID: label.SectorID, RegionID: label.RegionID,
 			CampID: label.CampID, TentID: label.TentID,

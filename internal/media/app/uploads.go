@@ -181,38 +181,6 @@ func (s *Uploads) PresignDownload(ctx context.Context, objectKey string) (*Presi
 	return &PresignDownloadResult{ObjectKey: objectKey, URL: get.URL, ExpiresAt: get.ExpiresAt}, nil
 }
 
-// PresignPublicPhoto issues a photo PUT URL for an anonymous QR report.
-// Caller must have already verified the QR token and tenant.
-func (s *Uploads) PresignPublicPhoto(ctx context.Context, tenantID uuid.UUID, contentType string) (*PresignUploadResult, error) {
-	if tenantID == uuid.Nil {
-		return nil, domain.ErrUploadInvalid
-	}
-	if s.store == nil {
-		return nil, domain.ErrStoreDisabled
-	}
-	ct := domain.NormalizeContentType(contentType)
-	if !domain.ContentTypeAllowed(domain.PurposePhoto, ct) {
-		return nil, domain.ErrContentType.WithFields(map[string]string{
-			"content_type": "must be an image type (jpeg, png, webp, heic)",
-			"purpose":      "photo",
-		})
-	}
-	id, err := s.newID()
-	if err != nil {
-		return nil, err
-	}
-	now := s.now().UTC()
-	key := domain.PhotoKey(tenantID, id, ct, now)
-	put, err := s.store.PresignPutURL(ctx, key, ct, s.uploadTTL)
-	if err != nil {
-		return nil, err
-	}
-	return &PresignUploadResult{
-		ObjectKey: key, ObjectID: id, Kind: domain.KindPhoto, ContentType: ct,
-		UploadURL: put.URL, Headers: put.Headers, ExpiresAt: put.ExpiresAt,
-	}, nil
-}
-
 // EnsureUploaded checks the object exists in the bucket (after the client PUT).
 func (s *Uploads) EnsureUploaded(ctx context.Context, tenantID uuid.UUID, objectKey string) error {
 	if s.store == nil {

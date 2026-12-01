@@ -28,7 +28,7 @@ func NewPrograms(
 	outbox outboxStore, paths PathLocator, places PlaceEnumerator, log audit.Recorder, now func() time.Time,
 ) *Programs {
 	return &Programs{
-		base: base{tx: tx, log: log, now: now},
+		base:    base{tx: tx, log: log, now: now},
 		batches: batches, tasks: tasks, units: units, profiles: profiles,
 		outbox: outbox, paths: paths, places: places,
 	}

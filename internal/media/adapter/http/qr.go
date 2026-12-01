@@ -175,8 +175,8 @@ func (h *QRHandler) resolve(w http.ResponseWriter, r *http.Request) error {
 	access := domain.AccessStatus(out.Label)
 	available := access != domain.AccessRevoked && domain.AllowsPublicReport(out.Label)
 	report := map[string]any{
-		"available":      available,
-		"access_status":  access,
+		"available":        available,
+		"access_status":    access,
 		"requires_session": true,
 	}
 	if available {
@@ -188,21 +188,21 @@ func (h *QRHandler) resolve(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	resp := map[string]any{
-		"revoked":        out.Revoked,
-		"access_status":  access,
-		"purpose":        out.Label.Purpose,
-		"subject_kind":   out.Label.SubjectKind,
-		"subject_id":     out.Label.SubjectID,
-		"place_code":     out.Label.PlaceCode,
-		"label_text":     out.Label.LabelText,
-		"breadcrumb":     out.Breadcrumb,
-		"tenant_id":      out.Label.TenantID,
-		"sector_id":      nullUUID(out.Label.SectorID),
-		"region_id":      nullUUID(out.Label.RegionID),
-		"camp_id":        nullUUID(out.Label.CampID),
-		"tent_id":        nullUUID(out.Label.TentID),
-		"asset_id":       nullUUID(out.Label.AssetID),
-		"report":         report,
+		"revoked":       out.Revoked,
+		"access_status": access,
+		"purpose":       out.Label.Purpose,
+		"subject_kind":  out.Label.SubjectKind,
+		"subject_id":    out.Label.SubjectID,
+		"place_code":    out.Label.PlaceCode,
+		"label_text":    out.Label.LabelText,
+		"breadcrumb":    out.Breadcrumb,
+		"tenant_id":     out.Label.TenantID,
+		"sector_id":     nullUUID(out.Label.SectorID),
+		"region_id":     nullUUID(out.Label.RegionID),
+		"camp_id":       nullUUID(out.Label.CampID),
+		"tent_id":       nullUUID(out.Label.TentID),
+		"asset_id":      nullUUID(out.Label.AssetID),
+		"report":        report,
 	}
 	if out.Asset != nil {
 		resp["asset"] = mapAsset(out.Asset)
@@ -255,7 +255,7 @@ func mapLabel(l *domain.QRLabel, download string) labelResponse {
 		ID: l.ID, Purpose: l.Purpose, SubjectKind: l.SubjectKind, SubjectID: l.SubjectID,
 		PlaceCode: l.PlaceCode, LabelText: l.LabelText, PayloadURL: l.PayloadURL, ObjectKey: l.ObjectKey,
 		DownloadURL: download,
-		SectorID: nullUUID(l.SectorID), RegionID: nullUUID(l.RegionID), CampID: nullUUID(l.CampID),
+		SectorID:    nullUUID(l.SectorID), RegionID: nullUUID(l.RegionID), CampID: nullUUID(l.CampID),
 		TentID: nullUUID(l.TentID), AssetID: nullUUID(l.AssetID),
 		CreatedAt: l.CreatedAt, RevokedAt: l.RevokedAt,
 	}

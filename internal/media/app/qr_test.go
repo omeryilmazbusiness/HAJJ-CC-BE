@@ -94,10 +94,10 @@ func (f *fixedPlaces) SectorPlace(context.Context, uuid.UUID) (domain.PlaceRef, 
 }
 
 type memLabels struct {
-	byID     map[uuid.UUID]*domain.QRLabel
-	active   map[string]*domain.QRLabel
-	byToken  map[string]*domain.QRLabel
-	byTent   map[uuid.UUID][]*domain.QRLabel
+	byID    map[uuid.UUID]*domain.QRLabel
+	active  map[string]*domain.QRLabel
+	byToken map[string]*domain.QRLabel
+	byTent  map[uuid.UUID][]*domain.QRLabel
 }
 
 func (m *memLabels) Insert(_ context.Context, l *domain.QRLabel) error {
@@ -185,7 +185,9 @@ func (m *memStore) PresignPutURL(context.Context, string, string, time.Duration)
 func (m *memStore) PresignGetURL(context.Context, string, time.Duration) (app.PresignGet, error) {
 	return app.PresignGet{URL: "https://example/get"}, nil
 }
-func (m *memStore) Head(context.Context, string) (bool, string, int64, error) { return true, "image/png", 1, nil }
+func (m *memStore) Head(context.Context, string) (bool, string, int64, error) {
+	return true, "image/png", 1, nil
+}
 func (m *memStore) Put(_ context.Context, req app.PutRequest) error {
 	m.puts++
 	_, _ = io.Copy(io.Discard, req.Body)

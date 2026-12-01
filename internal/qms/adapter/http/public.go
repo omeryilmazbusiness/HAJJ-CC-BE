@@ -22,7 +22,6 @@ func (h *Handler) RegisterPublic(mux *http.ServeMux, middleware ...httpx.Middlew
 	}
 	mount("POST /q/{token}/session", h.publicSession)
 	mount("POST /q/{token}/upload-intent", h.publicUploadIntent)
-	mount("POST /q/{token}/media/uploads", h.publicUploadIntent) // alias
 	mount("POST /q/{token}/issues", h.publicCreate)
 }
 

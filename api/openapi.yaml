@@ -2708,59 +2708,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /q/{token}/media/uploads:
-    parameters:
-      - name: token
-        in: path
-        required: true
-        schema: { type: string, minLength: 20 }
-    post:
-      tags: [QMS]
-      operationId: presignPublicQRPhoto
-      summary: Alias of createPublicQRUploadIntent
-      description: |
-        Same as `POST /q/{token}/upload-intent`. Requires a live session.
-        Errors: `qms_session_required`, `qms_session_invalid`, `media_content_type_invalid`,
-        `media_store_disabled`, `qms_public_rate_limited`.
-      security: []
-      parameters:
-        - name: X-QR-Session
-          in: header
-          required: false
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [content_type]
-              properties:
-                content_type: { type: string, example: image/jpeg }
-      responses:
-        "200":
-          description: Presigned PUT details.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/PublicQRPhotoPresign" }
-        "400":
-          description: "`media_content_type_invalid`."
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "401":
-          description: "`qms_session_required` or `qms_session_invalid`."
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "409":
-          description: "`media_store_disabled`."
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /q/{token}/issues:
     parameters:
       - name: token
@@ -2833,6 +2780,9 @@ paths:
         - name: status
           in: query
           schema: { type: string, enum: [open, acknowledged, in_progress, resolved, closed, rejected] }
+        - name: classification
+          in: query
+          schema: { type: string, enum: [none, manual, reviewed] }
         - name: mine
           in: query
           schema: { type: string, enum: ["true", "1"] }
@@ -2903,6 +2853,9 @@ paths:
         - name: status
           in: query
           schema: { type: string, enum: [open, acknowledged, in_progress, resolved, closed, rejected] }
+        - name: classification
+          in: query
+          schema: { type: string, enum: [none, manual, reviewed] }
       responses:
         "200":
           description: Inbox.
@@ -3119,6 +3072,97 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qms/issues/{id}/classification:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [QMS]
+      operationId: classifyQMSIssue
+      summary: Set the category and severity of an issue
+      description: |
+        Requires `qms.issue.manage`, or being a recipient of the issue. Records a
+        person's classification and appends it to the history. Lowering a `critical`
+        severity requires a `note` and is flagged in the audit log.
+        Errors: `qms_classification_invalid`, `qms_classification_note_required`,
+        `qms_issue_not_classifiable`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, severity]
+              properties:
+                category: { type: string, enum: [structure, hvac, electrical, plumbing, lighting, furnishing, cleanliness, safety, other] }
+                severity: { type: string, enum: [low, normal, high, critical] }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: Updated issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QMSIssue" }
+        "400":
+          description: "`qms_classification_invalid` or `qms_classification_note_required`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`qms_issue_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`qms_issue_not_classifiable` (the report is not verified yet or was rejected)."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qms/issues/{id}/classifications:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [QMS]
+      operationId: listQMSIssueClassifications
+      summary: Classification history of an issue
+      description: |
+        Oldest first. The history is append-only: a correction is a new row, never an edit.
+        Errors: `qms_issue_not_found`, `out_of_scope`.
+      responses:
+        "200":
+          description: History.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/QMSClassification" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -5951,6 +5995,20 @@ components:
         acknowledged_at: { type: [string, "null"], format: date-time }
         resolved_at: { type: [string, "null"], format: date-time }
         closed_at: { type: [string, "null"], format: date-time }
+        effective_severity: { type: string, enum: [low, normal, high, critical], description: "The person's triage severity when set, otherwise the reporter's." }
+        category: { type: string, description: "Empty until a person classifies the issue.", enum: ["", structure, hvac, electrical, plumbing, lighting, furnishing, cleanliness, safety, other] }
+        classification_state: { type: string, enum: [none, manual, reviewed], description: "`manual` = waiting for a person; `reviewed` = a person decided." }
+    QMSClassification:
+      type: object
+      required: [id, source, category, severity, note, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        source: { type: string, enum: [human] }
+        category: { type: string }
+        severity: { type: string, enum: [low, normal, high, critical] }
+        note: { type: string }
+        actor_id: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
     QMSIssuePage:
       type: object
       required: [items]

@@ -28,14 +28,14 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	auth := func(pattern string, fn httpx.HandlerFunc) {
 		mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), authenticated...))
 	}
-	create := func(pattern string, fn httpx.HandlerFunc) {
-		guards := append(append([]httpx.Middleware{}, authenticated...), httpx.RequirePermission(h.rsp, authz.QMSIssueCreate))
-		mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), guards...))
+	guarded := func(perm authz.Permission) func(string, httpx.HandlerFunc) {
+		return func(pattern string, fn httpx.HandlerFunc) {
+			guards := append(append([]httpx.Middleware{}, authenticated...), httpx.RequirePermission(h.rsp, perm))
+			mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), guards...))
+		}
 	}
-	manage := func(pattern string, fn httpx.HandlerFunc) {
-		guards := append(append([]httpx.Middleware{}, authenticated...), httpx.RequirePermission(h.rsp, authz.QMSIssueManage))
-		mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), guards...))
-	}
+	create := guarded(authz.QMSIssueCreate)
+	manage := guarded(authz.QMSIssueManage)
 
 	create("POST /api/v1/qms/issues", h.create)
 	auth("GET /api/v1/qms/issues", h.list)
@@ -46,16 +46,18 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	manage("POST /api/v1/qms/issues/{id}/resolve", h.resolve)
 	manage("POST /api/v1/qms/issues/{id}/close", h.close)
 	manage("POST /api/v1/qms/issues/{id}/reject", h.reject)
+	manage("POST /api/v1/qms/issues/{id}/classification", h.classify)
+	auth("GET /api/v1/qms/issues/{id}/classifications", h.classifications)
 }
 
 type createRequest struct {
-	Title       string       `json:"title"`
-	Description string       `json:"description"`
-	Severity    string       `json:"severity"`
-	ScopeKind   string       `json:"scope_kind"`
-	ScopeID     uuid.UUID    `json:"scope_id"`
-	AssetID     *uuid.UUID   `json:"asset_id"`
-	Photos      []photoBody  `json:"photos"`
+	Title       string      `json:"title"`
+	Description string      `json:"description"`
+	Severity    string      `json:"severity"`
+	ScopeKind   string      `json:"scope_kind"`
+	ScopeID     uuid.UUID   `json:"scope_id"`
+	AssetID     *uuid.UUID  `json:"asset_id"`
+	Photos      []photoBody `json:"photos"`
 }
 
 type photoBody struct {
@@ -86,11 +88,22 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusCreated, mapIssue(issue))
 }
 
+// statusFilter and classificationFilter list the accepted query values.
+func statusFilter(q *httpx.Query) string {
+	return q.OneOf("status", domain.StatusPendingVerification, domain.StatusOpen, domain.StatusAcknowledged,
+		domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, "")
+}
+
+func classificationFilter(q *httpx.Query) string {
+	return q.OneOf("classification", domain.ClassNone, domain.ClassManual, domain.ClassReviewed, "")
+}
+
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.ParseQuery(r)
 	f := app.IssueFilter{
-		Status: q.OneOf("status", domain.StatusPendingVerification, domain.StatusOpen, domain.StatusAcknowledged, domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, ""),
-		After:  q.Cursor(), Limit: q.Limit(app.MaxPageSize),
+		Status:         statusFilter(q),
+		Classification: classificationFilter(q),
+		After:          q.Cursor(), Limit: q.Limit(app.MaxPageSize),
 	}
 	if mine := q.Text("mine", 8); mine == "1" || mine == "true" {
 		if p, ok := authz.From(r.Context()); ok {
@@ -109,12 +122,12 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) inbox(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.ParseQuery(r)
-	status := q.OneOf("status", domain.StatusPendingVerification, domain.StatusOpen, domain.StatusAcknowledged, domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, "")
+	status, classification := statusFilter(q), classificationFilter(q)
 	after, limit := q.Cursor(), q.Limit(app.MaxPageSize)
 	if err := q.Err(); err != nil {
 		return err
 	}
-	rows, err := h.issues.Inbox(r.Context(), status, after, limit)
+	rows, err := h.issues.Inbox(r.Context(), status, classification, after, limit)
 	if err != nil {
 		return err
 	}
@@ -178,28 +191,31 @@ func writeList(w http.ResponseWriter, rows []*domain.Issue) error {
 }
 
 type issueResponse struct {
-	ID             uuid.UUID            `json:"id"`
-	Title          string               `json:"title"`
-	Description    string               `json:"description"`
-	Status         string               `json:"status"`
-	Severity       string               `json:"severity"`
-	Source         string               `json:"source"`
-	PlaceCode      string               `json:"place_code"`
-	ScopeKind      string               `json:"scope_kind"`
-	SectorID       *uuid.UUID           `json:"sector_id"`
-	RegionID       *uuid.UUID           `json:"region_id"`
-	CampID         *uuid.UUID           `json:"camp_id"`
-	TentID         *uuid.UUID           `json:"tent_id"`
-	AssetID        *uuid.UUID           `json:"asset_id"`
-	ReportedBy     *uuid.UUID           `json:"reported_by"`
-	QRLabelID      *uuid.UUID           `json:"qr_label_id"`
-	Attachments    []attachmentResponse `json:"attachments"`
-	Recipients     []recipientResponse  `json:"recipients"`
-	CreatedAt      time.Time            `json:"created_at"`
-	UpdatedAt      time.Time            `json:"updated_at"`
-	AcknowledgedAt *time.Time           `json:"acknowledged_at"`
-	ResolvedAt     *time.Time           `json:"resolved_at"`
-	ClosedAt       *time.Time           `json:"closed_at"`
+	ID                  uuid.UUID            `json:"id"`
+	Title               string               `json:"title"`
+	Description         string               `json:"description"`
+	Status              string               `json:"status"`
+	Severity            string               `json:"severity"`
+	EffectiveSeverity   string               `json:"effective_severity"`
+	Category            string               `json:"category"`
+	ClassificationState string               `json:"classification_state"`
+	Source              string               `json:"source"`
+	PlaceCode           string               `json:"place_code"`
+	ScopeKind           string               `json:"scope_kind"`
+	SectorID            *uuid.UUID           `json:"sector_id"`
+	RegionID            *uuid.UUID           `json:"region_id"`
+	CampID              *uuid.UUID           `json:"camp_id"`
+	TentID              *uuid.UUID           `json:"tent_id"`
+	AssetID             *uuid.UUID           `json:"asset_id"`
+	ReportedBy          *uuid.UUID           `json:"reported_by"`
+	QRLabelID           *uuid.UUID           `json:"qr_label_id"`
+	Attachments         []attachmentResponse `json:"attachments"`
+	Recipients          []recipientResponse  `json:"recipients"`
+	CreatedAt           time.Time            `json:"created_at"`
+	UpdatedAt           time.Time            `json:"updated_at"`
+	AcknowledgedAt      *time.Time           `json:"acknowledged_at"`
+	ResolvedAt          *time.Time           `json:"resolved_at"`
+	ClosedAt            *time.Time           `json:"closed_at"`
 }
 
 type attachmentResponse struct {
@@ -221,7 +237,9 @@ func mapIssue(iss *domain.Issue) issueResponse {
 	}
 	resp := issueResponse{
 		ID: iss.ID, Title: iss.Title, Description: iss.Description,
-		Status: iss.Status, Severity: iss.Severity, Source: source, PlaceCode: iss.PlaceCode,
+		Status: iss.Status, Severity: iss.Severity, EffectiveSeverity: iss.EffectiveSeverity(),
+		Category: iss.Category, ClassificationState: iss.Classification,
+		Source: source, PlaceCode: iss.PlaceCode,
 		ScopeKind: string(iss.Path.Kind()), ReportedBy: ptr(iss.ReportedBy), QRLabelID: ptr(iss.QRLabelID),
 		SectorID: ptr(iss.Path.SectorID), RegionID: ptr(iss.Path.RegionID),
 		CampID: ptr(iss.Path.CampID), TentID: ptr(iss.Path.TentID), AssetID: ptr(iss.AssetID),

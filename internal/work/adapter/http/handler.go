@@ -215,18 +215,18 @@ func (h *Handler) listSLA(w http.ResponseWriter, r *http.Request) error {
 // --- tasks -------------------------------------------------------------------
 
 type taskRequest struct {
-	ID           *uuid.UUID `json:"id"`
-	Title        string     `json:"title"`
-	Description  string     `json:"description"`
-	Priority     string     `json:"priority"`
-	Program      string     `json:"program"`
-	ExternalCode string     `json:"external_code"`
-	ScopeKind    string     `json:"scope_kind"`
-	ScopeID      *uuid.UUID `json:"scope_id"`
-	SLAProfileID *uuid.UUID `json:"sla_profile_id"`
-	AssigneeID    *uuid.UUID  `json:"assignee_id"`
-	ExpandUnits   string      `json:"expand_units"`
-	RecipientIDs  []uuid.UUID `json:"recipient_ids"`
+	ID           *uuid.UUID  `json:"id"`
+	Title        string      `json:"title"`
+	Description  string      `json:"description"`
+	Priority     string      `json:"priority"`
+	Program      string      `json:"program"`
+	ExternalCode string      `json:"external_code"`
+	ScopeKind    string      `json:"scope_kind"`
+	ScopeID      *uuid.UUID  `json:"scope_id"`
+	SLAProfileID *uuid.UUID  `json:"sla_profile_id"`
+	AssigneeID   *uuid.UUID  `json:"assignee_id"`
+	ExpandUnits  string      `json:"expand_units"`
+	RecipientIDs []uuid.UUID `json:"recipient_ids"`
 }
 
 type assignRequest struct {
@@ -626,7 +626,7 @@ func (h *Handler) listEvidence(w http.ResponseWriter, r *http.Request) error {
 }
 
 type cahiziyeImportRequest struct {
-	Name     string `json:"name"`
+	Name     string     `json:"name"`
 	SeasonID *uuid.UUID `json:"season_id"`
 	Items    []struct {
 		Code         string     `json:"code"`

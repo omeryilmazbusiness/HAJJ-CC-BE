@@ -13,11 +13,11 @@ import (
 
 // Task status values.
 const (
-	StatusOpen         = "open"
-	StatusInProgress   = "in_progress"
-	StatusReadyToTest  = "ready_to_test"
-	StatusDone         = "done"
-	StatusCancelled    = "cancelled"
+	StatusOpen        = "open"
+	StatusInProgress  = "in_progress"
+	StatusReadyToTest = "ready_to_test"
+	StatusDone        = "done"
+	StatusCancelled   = "cancelled"
 )
 
 // Task priority values.

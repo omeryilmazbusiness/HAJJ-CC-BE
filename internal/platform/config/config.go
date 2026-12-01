@@ -74,10 +74,10 @@ type Config struct {
 	// believed. Empty means the API is reached directly.
 	TrustedProxies []netip.Prefix
 	// Rate limits are per client address and minute; zero disables one.
-	RateLimitAuthPerMinute         int
-	RateLimitAPIPerMinute          int
-	RateLimitPublicReportPerMinute int
-	RateLimitPublicIPQRPerMinute   int
+	RateLimitAuthPerMinute           int
+	RateLimitAPIPerMinute            int
+	RateLimitPublicReportPerMinute   int
+	RateLimitPublicIPQRPerMinute     int
 	RateLimitPublicQRGlobalPerMinute int
 
 	LogLevel        slog.Level
@@ -205,31 +205,7 @@ func Load(getenv func(string) string) (Config, error) {
 		fail("PASSWORD_RESET_DELIVERY must be empty or %q", ResetDeliveryLog)
 	}
 
-	// --- object storage (Railway Buckets / S3) ---
-	cfg.ObjectStore = ObjectStore{
-		Endpoint:        firstNonEmpty(getenv("OBJECT_STORE_ENDPOINT"), getenv("AWS_ENDPOINT_URL")),
-		Region:          orDefault(firstNonEmpty(getenv("OBJECT_STORE_REGION"), getenv("AWS_DEFAULT_REGION")), "auto"),
-		Bucket:          firstNonEmpty(getenv("OBJECT_STORE_BUCKET"), getenv("AWS_S3_BUCKET_NAME")),
-		AccessKeyID:     firstNonEmpty(getenv("OBJECT_STORE_ACCESS_KEY_ID"), getenv("AWS_ACCESS_KEY_ID")),
-		SecretAccessKey: firstNonEmpty(getenv("OBJECT_STORE_SECRET_ACCESS_KEY"), getenv("AWS_SECRET_ACCESS_KEY")),
-		PathStyle:       pathStyle(firstNonEmpty(getenv("OBJECT_STORE_URL_STYLE"), getenv("AWS_S3_URL_STYLE"))),
-	}
-	if cfg.ObjectStore.UploadTTL, err = parseDuration(getenv("OBJECT_STORE_UPLOAD_TTL"), 15*time.Minute); err != nil || cfg.ObjectStore.UploadTTL <= 0 {
-		fail("OBJECT_STORE_UPLOAD_TTL must be a positive duration such as 15m")
-	}
-	if cfg.ObjectStore.DownloadTTL, err = parseDuration(getenv("OBJECT_STORE_DOWNLOAD_TTL"), 15*time.Minute); err != nil || cfg.ObjectStore.DownloadTTL <= 0 {
-		fail("OBJECT_STORE_DOWNLOAD_TTL must be a positive duration such as 15m")
-	}
-	partial := cfg.ObjectStore.Endpoint != "" || cfg.ObjectStore.Bucket != "" ||
-		cfg.ObjectStore.AccessKeyID != "" || cfg.ObjectStore.SecretAccessKey != ""
-	switch {
-	case cfg.ObjectStore.Enabled():
-		// ok
-	case cfg.Env != EnvDevelopment && !cfg.ObjectStore.Enabled():
-		fail("object store is required when APP_ENV is not %s (set AWS_S3_BUCKET_NAME / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_ENDPOINT_URL)", EnvDevelopment)
-	case partial:
-		fail("object store is partially configured: set endpoint, bucket, access key and secret together")
-	}
+	cfg.ObjectStore = objectStoreFromEnv(getenv, cfg.Env, fail)
 
 	// --- edge ---
 	for _, raw := range splitList(getenv("TRUSTED_PROXIES")) {
@@ -272,6 +248,73 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
 	}
 	return cfg, nil
+}
+
+// Worker is the configuration of cmd/worker. It needs the database, the bucket
+// (to promote quarantined photos). It does not need the
+// API-only secrets, so a worker deployment is not forced to carry them.
+type Worker struct {
+	Env         string
+	DatabaseURL string
+	DBMaxConns  int32
+	ObjectStore ObjectStore
+	Interval    time.Duration
+}
+
+// LoadWorker reads the worker's configuration and reports every problem at once.
+func LoadWorker(getenv func(string) string) (Worker, error) {
+	var errs []error
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	w := Worker{
+		Env:         orDefault(getenv("APP_ENV"), EnvDevelopment),
+		DatabaseURL: getenv("DATABASE_URL"),
+	}
+	if w.DatabaseURL == "" {
+		fail("DATABASE_URL is required")
+	}
+	maxConns, err := parseInt(getenv("DB_MAX_CONNS"), 4)
+	if err != nil || maxConns < 1 {
+		fail("DB_MAX_CONNS must be a positive integer")
+	}
+	w.DBMaxConns = int32(maxConns)
+	w.ObjectStore = objectStoreFromEnv(getenv, w.Env, fail)
+	if w.Interval, err = parseDuration(getenv("WORKER_INTERVAL"), 15*time.Second); err != nil || w.Interval < time.Second {
+		fail("WORKER_INTERVAL must be a duration of at least 1s such as 15s")
+	}
+	if len(errs) > 0 {
+		return Worker{}, fmt.Errorf("invalid worker configuration: %w", errors.Join(errs...))
+	}
+	return w, nil
+}
+
+// objectStoreFromEnv reads the bucket settings. Production refuses to run
+// without a bucket, and a half-filled bucket setting is always an error.
+func objectStoreFromEnv(getenv func(string) string, env string, fail func(string, ...any)) ObjectStore {
+	store := ObjectStore{
+		Endpoint:        firstNonEmpty(getenv("OBJECT_STORE_ENDPOINT"), getenv("AWS_ENDPOINT_URL")),
+		Region:          orDefault(firstNonEmpty(getenv("OBJECT_STORE_REGION"), getenv("AWS_DEFAULT_REGION")), "auto"),
+		Bucket:          firstNonEmpty(getenv("OBJECT_STORE_BUCKET"), getenv("AWS_S3_BUCKET_NAME")),
+		AccessKeyID:     firstNonEmpty(getenv("OBJECT_STORE_ACCESS_KEY_ID"), getenv("AWS_ACCESS_KEY_ID")),
+		SecretAccessKey: firstNonEmpty(getenv("OBJECT_STORE_SECRET_ACCESS_KEY"), getenv("AWS_SECRET_ACCESS_KEY")),
+		PathStyle:       pathStyle(firstNonEmpty(getenv("OBJECT_STORE_URL_STYLE"), getenv("AWS_S3_URL_STYLE"))),
+	}
+	var err error
+	if store.UploadTTL, err = parseDuration(getenv("OBJECT_STORE_UPLOAD_TTL"), 15*time.Minute); err != nil || store.UploadTTL <= 0 {
+		fail("OBJECT_STORE_UPLOAD_TTL must be a positive duration such as 15m")
+	}
+	if store.DownloadTTL, err = parseDuration(getenv("OBJECT_STORE_DOWNLOAD_TTL"), 15*time.Minute); err != nil || store.DownloadTTL <= 0 {
+		fail("OBJECT_STORE_DOWNLOAD_TTL must be a positive duration such as 15m")
+	}
+	partial := store.Endpoint != "" || store.Bucket != "" || store.AccessKeyID != "" || store.SecretAccessKey != ""
+	switch {
+	case store.Enabled():
+	case env != EnvDevelopment:
+		fail("object store is required when APP_ENV is not %s (set AWS_S3_BUCKET_NAME / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_ENDPOINT_URL)", EnvDevelopment)
+	case partial:
+		fail("object store is partially configured: set endpoint, bucket, access key and secret together")
+	}
+	return store
 }
 
 func orDefault(v, def string) string {
