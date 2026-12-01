@@ -41,6 +41,7 @@ type Store interface {
 	PresignGetURL(ctx context.Context, key string, ttl time.Duration) (PresignGet, error)
 	Head(ctx context.Context, key string) (exists bool, contentType string, size int64, err error)
 	Put(ctx context.Context, req PutRequest) error
+	Get(ctx context.Context, key string) (body io.ReadCloser, contentType string, size int64, err error)
 	Delete(ctx context.Context, key string) error
 }
 

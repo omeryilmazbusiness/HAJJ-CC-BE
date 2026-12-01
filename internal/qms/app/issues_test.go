@@ -7,57 +7,87 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/sessionkv"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
-func TestCreateFromQRAnonymous(t *testing.T) {
+func TestHardenedPublicSessionAndSubmit(t *testing.T) {
 	tenant := uuid.New()
 	campID, regionID, sectorID := uuid.New(), uuid.New(), uuid.New()
 	tentID, labelID := uuid.New(), uuid.New()
 	managerID, supervisorID := uuid.New(), uuid.New()
-	photoKey := "tenants/" + tenant.String() + "/media/photos/2026/12/" + uuid.New().String() + ".jpg"
+	sessionID := uuid.New()
+	photoKey := "tenants/" + tenant.String() + "/media/temp/" + sessionID.String() + "/" + uuid.New().String() + ".jpg"
 
 	store := &memIssues{}
 	outbox := &memOutbox{}
+	memKV := kv.NewMemory(time.Now)
+	temps := &memTempUploads{key: photoKey, sessionID: sessionID}
+
 	svc := app.NewIssues(&memTx{}, store, &fixedPlace{
 		path: scope.Path{SectorID: sectorID, RegionID: regionID, CampID: campID, TentID: tentID},
 		code: "ARF-IRQ-C01-T001",
 	}, &fixedStaff{managers: []uuid.UUID{managerID}, supervisors: []uuid.UUID{supervisorID}},
-		&memObjects{}, outbox, nil, time.Now).EnablePublicReports(&fixedScan{
+		&memObjects{}, outbox, nil, time.Now).EnableHardenedPublic(&fixedScan{
 		site: &app.ScannedSite{
-			TenantID: tenant, LabelID: labelID, Active: true, Reportable: true,
+			TenantID: tenant, LabelID: labelID, Active: true, Reportable: true, AccessMode: "active",
 			Path: scope.Path{SectorID: sectorID, RegionID: regionID, CampID: campID, TentID: tentID},
 			PlaceCode: "ARF-IRQ-C01-T001",
 		},
-	}, &memPublicUploads{key: photoKey}, &memPhotoKeys{})
+	}, sessionkv.Bridge{Store: memKV}, bypassBot{}, temps, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})
+
+	// Force predictable session id via temps binding after OpenReportSession.
+	sess, err := svc.OpenReportSession(context.Background(), "tok", "cf-ok", "", "1.2.3.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	temps.sessionID = sess.ID
+	temps.key = "tenants/" + tenant.String() + "/media/temp/" + sess.ID.String() + "/" + uuid.New().String() + ".jpg"
+
+	presign, err := svc.PresignFromQRSession(context.Background(), "tok", sess.Token, "image/jpeg", "1.2.3.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if presign.ObjectKey == "" {
+		t.Fatal("empty key")
+	}
 
 	issue, err := svc.CreateFromQR(context.Background(), "tok", app.CreateFromQRCommand{
-		Description: "water leak near AC",
-		Photos:      []app.PhotoInput{{ObjectKey: photoKey, ContentType: "image/jpeg"}},
+		SessionToken: sess.Token, Description: "water leak near AC", ClientIP: "1.2.3.4",
+		Photos: []app.PhotoInput{{ObjectKey: temps.key, ContentType: "image/jpeg"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if issue.Source != domain.SourceQRPublic || issue.ReportedBy != uuid.Nil {
+	if issue.Status != domain.StatusPendingVerification || issue.Source != domain.SourceQRPublic {
 		t.Fatalf("%+v", issue)
 	}
-	if outbox.n != 1 {
-		t.Fatalf("outbox %d", outbox.n)
+	if outbox.n != 0 {
+		t.Fatalf("outbox must wait for verification, got %d", outbox.n)
 	}
-	if len(issue.Recipients) != 2 {
-		t.Fatalf("recipients %+v", issue.Recipients)
+	if _, err := svc.CreateFromQR(context.Background(), "tok", app.CreateFromQRCommand{
+		SessionToken: sess.Token, Description: "reuse", ClientIP: "1.2.3.4",
+		Photos: []app.PhotoInput{{ObjectKey: temps.key, ContentType: "image/jpeg"}},
+	}); err == nil {
+		t.Fatal("session must be one-time")
 	}
 }
 
-func TestPresignFromQRRejectsRevoked(t *testing.T) {
+func TestStrictRequiresCode(t *testing.T) {
 	svc := app.NewIssues(&memTx{}, &memIssues{}, &fixedPlace{}, &fixedStaff{}, nil, nil, nil, time.Now).
-		EnablePublicReports(&fixedScan{site: &app.ScannedSite{Active: false, Reportable: true}}, &memPublicUploads{}, nil)
-	_, err := svc.PresignFromQR(context.Background(), "tok", "image/jpeg")
-	if err == nil {
-		t.Fatal("expected revoked")
+		EnableHardenedPublic(&fixedScan{site: &app.ScannedSite{
+			TenantID: uuid.New(), LabelID: uuid.New(), Active: true, Reportable: true,
+			AccessMode: "strict", StrictCode: "GATE-7",
+		}}, sessionkv.Bridge{Store: kv.NewMemory(time.Now)}, bypassBot{}, &memTempUploads{}, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})
+	if _, err := svc.OpenReportSession(context.Background(), "tok", "cf", "", "1.1.1.1"); err == nil {
+		t.Fatal("expected strict failure")
+	}
+	if _, err := svc.OpenReportSession(context.Background(), "tok", "cf", "GATE-7", "1.1.1.1"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -162,15 +192,21 @@ type fixedScan struct{ site *app.ScannedSite }
 
 func (f *fixedScan) Peek(context.Context, string) (*app.ScannedSite, error) { return f.site, nil }
 
-type memPublicUploads struct{ key string }
+type bypassBot struct{}
 
-func (m *memPublicUploads) PresignPhoto(_ context.Context, _ uuid.UUID, ct string) (*app.PublicPresignResult, error) {
-	return &app.PublicPresignResult{ObjectKey: m.key, ContentType: ct, UploadURL: "https://example/put", ExpiresAt: time.Now()}, nil
+func (bypassBot) Verify(context.Context, string, string) error { return nil }
+
+type memTempUploads struct {
+	key       string
+	sessionID uuid.UUID
 }
 
-type memPhotoKeys struct{}
-
-func (memPhotoKeys) CheckPhotoKey(uuid.UUID, string) error { return nil }
+func (m *memTempUploads) PresignTemp(_ context.Context, _, sid uuid.UUID, ct string, _ time.Duration) (*app.PublicPresignResult, error) {
+	m.sessionID = sid
+	return &app.PublicPresignResult{ObjectKey: m.key, ContentType: ct, UploadURL: "https://example/put", ExpiresAt: time.Now()}, nil
+}
+func (m *memTempUploads) EnsureTemp(context.Context, uuid.UUID, string, int64) error { return nil }
+func (m *memTempUploads) CheckTempKey(uuid.UUID, string) error                       { return nil }
 
 type memObjects struct{}
 

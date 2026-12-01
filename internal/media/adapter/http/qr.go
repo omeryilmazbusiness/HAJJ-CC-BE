@@ -172,27 +172,37 @@ func (h *QRHandler) resolve(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	available := !out.Revoked && domain.AllowsPublicReport(out.Label)
-	report := map[string]any{"available": available}
+	access := domain.AccessStatus(out.Label)
+	available := access != domain.AccessRevoked && domain.AllowsPublicReport(out.Label)
+	report := map[string]any{
+		"available":      available,
+		"access_status":  access,
+		"requires_session": true,
+	}
 	if available {
-		report["upload_path"] = "/q/" + token + "/media/uploads"
+		report["session_path"] = "/q/" + token + "/session"
+		report["upload_path"] = "/q/" + token + "/upload-intent"
 		report["submit_path"] = "/q/" + token + "/issues"
+		if access == domain.AccessStrict {
+			report["requires_strict_code"] = true
+		}
 	}
 	resp := map[string]any{
-		"revoked":      out.Revoked,
-		"purpose":      out.Label.Purpose,
-		"subject_kind": out.Label.SubjectKind,
-		"subject_id":   out.Label.SubjectID,
-		"place_code":   out.Label.PlaceCode,
-		"label_text":   out.Label.LabelText,
-		"breadcrumb":   out.Breadcrumb,
-		"tenant_id":    out.Label.TenantID,
-		"sector_id":    nullUUID(out.Label.SectorID),
-		"region_id":    nullUUID(out.Label.RegionID),
-		"camp_id":      nullUUID(out.Label.CampID),
-		"tent_id":      nullUUID(out.Label.TentID),
-		"asset_id":     nullUUID(out.Label.AssetID),
-		"report":       report,
+		"revoked":        out.Revoked,
+		"access_status":  access,
+		"purpose":        out.Label.Purpose,
+		"subject_kind":   out.Label.SubjectKind,
+		"subject_id":     out.Label.SubjectID,
+		"place_code":     out.Label.PlaceCode,
+		"label_text":     out.Label.LabelText,
+		"breadcrumb":     out.Breadcrumb,
+		"tenant_id":      out.Label.TenantID,
+		"sector_id":      nullUUID(out.Label.SectorID),
+		"region_id":      nullUUID(out.Label.RegionID),
+		"camp_id":        nullUUID(out.Label.CampID),
+		"tent_id":        nullUUID(out.Label.TentID),
+		"asset_id":       nullUUID(out.Label.AssetID),
+		"report":         report,
 	}
 	if out.Asset != nil {
 		resp["asset"] = mapAsset(out.Asset)

@@ -14,12 +14,16 @@ import (
 )
 
 const (
-	StatusOpen         = "open"
-	StatusAcknowledged = "acknowledged"
-	StatusInProgress   = "in_progress"
-	StatusResolved     = "resolved"
-	StatusClosed       = "closed"
-	StatusRejected     = "rejected"
+	StatusPendingVerification = "pending_verification"
+	StatusOpen                = "open"
+	StatusAcknowledged        = "acknowledged"
+	StatusInProgress          = "in_progress"
+	StatusResolved            = "resolved"
+	StatusClosed              = "closed"
+	StatusRejected            = "rejected"
+
+	// PublicMaxPhotoBytes is the HeadObject size gate for anonymous uploads (8 MiB).
+	PublicMaxPhotoBytes = 8 << 20
 
 	SeverityLow      = "low"
 	SeverityNormal   = "normal"
@@ -51,9 +55,16 @@ var (
 	ErrIssueClosed      = apperr.Conflict("qms_issue_closed", "Issue is already closed or rejected.")
 	ErrTransition       = apperr.Conflict("qms_issue_transition_invalid", "This status change is not allowed.")
 	ErrPhotoRequired    = apperr.Invalid("qms_issue_photo_required", "At least one photo attachment is required.")
-	ErrQRRevoked        = apperr.Conflict("qms_qr_revoked", "This QR label has been revoked.")
-	ErrQRNotReportable  = apperr.Invalid("qms_qr_not_reportable", "This QR cannot accept public reports.")
-	ErrTooManyPhotos    = apperr.Invalid("qms_issue_too_many_photos", "Too many photo attachments.")
+	ErrQRRevoked         = apperr.Conflict("qms_qr_revoked", "This QR label has been revoked.")
+	ErrQRNotReportable   = apperr.Invalid("qms_qr_not_reportable", "This QR cannot accept public reports.")
+	ErrTooManyPhotos     = apperr.Invalid("qms_issue_too_many_photos", "Too many photo attachments.")
+	ErrSessionRequired   = apperr.Unauthenticated("qms_session_required", "A QR report session is required.")
+	ErrSessionInvalid    = apperr.Unauthenticated("qms_session_invalid", "QR report session is missing or already used.")
+	ErrTurnstileFailed   = apperr.Invalid("qms_turnstile_failed", "Bot protection challenge failed.")
+	ErrStrictChallenge   = apperr.Invalid("qms_strict_challenge_failed", "STRICT QR requires a valid environment code.")
+	ErrRateLimitedPublic = apperr.RateLimited("qms_public_rate_limited", "Too many public report attempts.")
+	ErrPhotoTooLarge     = apperr.Invalid("qms_photo_too_large", "Photo exceeds the maximum allowed size.")
+	ErrPhotoNotImage     = apperr.Invalid("qms_photo_not_image", "Uploaded object is not a valid image.")
 )
 
 // Attachment is a media object already uploaded via M6.
@@ -200,13 +211,40 @@ func buildIssue(
 		photos[i].ObjectKey = strings.TrimSpace(photos[i].ObjectKey)
 		photos[i].ContentType = strings.TrimSpace(photos[i].ContentType)
 	}
+	status := StatusOpen
+	if source == SourceQRPublic {
+		status = StatusPendingVerification
+	}
 	return &Issue{
 		ID: id, TenantID: tenantID, Title: title, Description: description,
-		Status: StatusOpen, Severity: severity, Source: source, Path: path, AssetID: assetID,
+		Status: status, Severity: severity, Source: source, Path: path, AssetID: assetID,
 		PlaceCode: strings.TrimSpace(placeCode), ReportedBy: reporter, QRLabelID: labelID,
 		CreatedAt: now, UpdatedAt: now,
 		Attachments: photos, Recipients: recipients,
 	}, nil
+}
+
+// PromoteVerified moves a quarantine-passed public issue into the staff inbox.
+func (i *Issue) PromoteVerified(now time.Time) error {
+	if i.Status != StatusPendingVerification {
+		return ErrTransition
+	}
+	t := now.UTC()
+	i.Status = StatusOpen
+	i.UpdatedAt = t
+	return nil
+}
+
+// FailVerification rejects a public issue whose media failed quarantine checks.
+func (i *Issue) FailVerification(now time.Time) error {
+	if i.Status != StatusPendingVerification {
+		return ErrTransition
+	}
+	t := now.UTC()
+	i.Status = StatusRejected
+	i.ClosedAt = &t
+	i.UpdatedAt = t
+	return nil
 }
 
 func (i *Issue) Acknowledge(now time.Time) error {

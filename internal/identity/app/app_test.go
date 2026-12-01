@@ -1165,7 +1165,7 @@ func TestUpdateRole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if s := updated.Snapshot(); s.Name != "Quality Inspector" || s.Level != 44 || s.ScopeType != domain.ScopeRegion || len(s.Permissions) != 2 {
+	if s := updated.Snapshot(); s.Name != "Quality Inspector" || s.Level != 44 || s.ScopeType != domain.ScopeRegion || len(s.Permissions) != 4 {
 		t.Errorf("unexpected role after update: %+v", s)
 	}
 	w.wantActions(w.acme, "role.updated")
@@ -1235,7 +1235,7 @@ func TestRolesAreConfinedToTheTenant(t *testing.T) {
 	wantErr(t, err, domain.ErrRoleNotFound)
 	wantErr(t, w.deleteRole.Execute(ctx, foreign.ID()), domain.ErrRoleNotFound)
 
-	if got := w.roleNamed(w.globex, "Amir").Snapshot(); got.Name != "Amir" || len(got.Permissions) != 2 {
+	if got := w.roleNamed(w.globex, "Amir").Snapshot(); got.Name != "Amir" || len(got.Permissions) != 3 {
 		t.Errorf("another tenant's role was changed: %+v", got)
 	}
 	roles, _ := w.roles.List(ctx)

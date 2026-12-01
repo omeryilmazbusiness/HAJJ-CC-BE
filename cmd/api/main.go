@@ -29,7 +29,9 @@ import (
 	identitydomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/turnstile"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 	tenancyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/http"
@@ -51,6 +53,7 @@ import (
 	qmsplaces "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/places"
 	qmspg "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/postgres"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/scansite"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/sessionkv"
 	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	workhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/http"
 	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
@@ -269,14 +272,41 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		workapp.NewPrograms(db, workBatches, workTasks, workUnits, slaProfiles, outbox, locator, places, auditLog, time.Now),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
-	// --- QMS issues (shared: report = issue) ---
+	// --- QMS issues (shared: report = issue) + hardened public QR intake ---
 	mediaUploadBridge := mediaupload.Bridge{Uploads: mediaUploads}
+	var kvStore kv.Store = kv.NewMemory(time.Now)
+	if cfg.RedisURL != "" {
+		rds, err := kv.OpenRedis(cfg.RedisURL)
+		if err != nil {
+			return nil, fmt.Errorf("redis: %w", err)
+		}
+		kvStore = rds
+		log.Info("redis enabled for QR sessions and public rate limits")
+	} else {
+		log.Warn("REDIS_URL unset: using in-process KV for QR sessions (single-node only)")
+	}
+	var bots qmsapp.BotGuard = turnstile.Bypass{}
+	if cfg.TurnstileSecret != "" {
+		bots = turnstile.Cloudflare{Secret: cfg.TurnstileSecret}
+		log.Info("turnstile bot protection enabled for public QR reports")
+	} else {
+		log.Warn("TURNSTILE_SECRET unset: public QR sessions use development bypass")
+	}
 	qmsIssues := qmsapp.NewIssues(
 		db, qmspg.NewIssueRepository(db),
 		qmsplaces.New(locator, tents, camps, regions, sectors),
 		qmspg.NewStaffRouter(db),
 		mediaUploads, qmspg.NewOutbox(db), auditLog, time.Now,
-	).EnablePublicReports(scansite.Bridge{Labels: qrLabels}, mediaUploadBridge, mediaUploadBridge)
+	).EnableHardenedPublic(
+		scansite.Bridge{Labels: qrLabels},
+		sessionkv.Bridge{Store: kvStore},
+		bots,
+		mediaUploadBridge,
+		qmsapp.SessionConfig{
+			TTL: cfg.PublicSessionTTL, UploadTTL: cfg.PublicUploadTTL,
+			IPQRLimit: cfg.RateLimitPublicIPQRPerMinute, QRGlobalLimit: cfg.RateLimitPublicQRGlobalPerMinute,
+		},
+	)
 	qmsHandler := qmshttp.NewHandler(rsp, qmsIssues)
 	qmsHandler.Register(mux, guards.Tenant, guards.Authenticated)
 	var publicReportLimit httpx.Middleware

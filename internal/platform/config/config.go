@@ -56,6 +56,17 @@ type Config struct {
 	// Empty encodes the bare token (API-only scanners).
 	QRPublicBaseURL string
 
+	// RedisURL backs one-time QR sessions and shared public rate limits.
+	// Empty uses an in-process store (single node / tests only).
+	RedisURL string
+	// TurnstileSecret verifies Cloudflare Turnstile. Empty enables a
+	// development bypass when APP_ENV=development.
+	TurnstileSecret string
+	// PublicSessionTTL is the one-time QR report session lifetime.
+	PublicSessionTTL time.Duration
+	// PublicUploadTTL is the quarantine pre-signed PUT lifetime.
+	PublicUploadTTL time.Duration
+
 	// CORSAllowedOrigins lists the browser origins that may call the API,
 	// exactly or as "https://*.example.com". Empty allows none.
 	CORSAllowedOrigins []string
@@ -66,6 +77,8 @@ type Config struct {
 	RateLimitAuthPerMinute         int
 	RateLimitAPIPerMinute          int
 	RateLimitPublicReportPerMinute int
+	RateLimitPublicIPQRPerMinute   int
+	RateLimitPublicQRGlobalPerMinute int
 
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
@@ -123,6 +136,8 @@ func Load(getenv func(string) string) (Config, error) {
 		PlatformAPIKey:   getenv("PLATFORM_API_KEY"),
 		TenantBaseDomain: strings.ToLower(strings.Trim(strings.TrimSpace(getenv("TENANT_BASE_DOMAIN")), ".")),
 		QRPublicBaseURL:  strings.TrimRight(strings.TrimSpace(getenv("QR_PUBLIC_BASE_URL")), "/"),
+		RedisURL:         strings.TrimSpace(getenv("REDIS_URL")),
+		TurnstileSecret:  strings.TrimSpace(getenv("TURNSTILE_SECRET")),
 		Auth: Auth{
 			SigningKey:            getenv("AUTH_SIGNING_KEY"),
 			PreviousSigningKey:    getenv("AUTH_SIGNING_KEY_PREVIOUS"),
@@ -233,6 +248,24 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.RateLimitPublicReportPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE"), 30); err != nil || cfg.RateLimitPublicReportPerMinute < 0 {
 		fail("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE must be a non-negative integer")
+	}
+	if cfg.RateLimitPublicIPQRPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE"), 10); err != nil || cfg.RateLimitPublicIPQRPerMinute < 0 {
+		fail("RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE must be a non-negative integer")
+	}
+	if cfg.RateLimitPublicQRGlobalPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE"), 60); err != nil || cfg.RateLimitPublicQRGlobalPerMinute < 0 {
+		fail("RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE must be a non-negative integer")
+	}
+	if cfg.PublicSessionTTL, err = parseDuration(getenv("PUBLIC_QR_SESSION_TTL"), 8*time.Minute); err != nil || cfg.PublicSessionTTL <= 0 {
+		fail("PUBLIC_QR_SESSION_TTL must be a positive duration such as 8m")
+	}
+	if cfg.PublicUploadTTL, err = parseDuration(getenv("PUBLIC_QR_UPLOAD_TTL"), 90*time.Second); err != nil || cfg.PublicUploadTTL <= 0 {
+		fail("PUBLIC_QR_UPLOAD_TTL must be a positive duration such as 90s")
+	}
+	if cfg.Env != EnvDevelopment && cfg.TurnstileSecret == "" {
+		fail("TURNSTILE_SECRET is required when APP_ENV is not %s", EnvDevelopment)
+	}
+	if cfg.Env != EnvDevelopment && cfg.RedisURL == "" {
+		fail("REDIS_URL is required when APP_ENV is not %s (shared sessions / rate limits)", EnvDevelopment)
 	}
 
 	if len(errs) > 0 {

@@ -76,6 +76,10 @@ type Issues struct {
 	scan          ScanSite
 	publicUploads PublicUploader
 	photoKeys     PhotoKeyGuard
+	kv          OneTimeStore
+	bots        BotGuard
+	tempUploads PublicTempUploader
+	sessionCfg  SessionConfig
 }
 
 func NewIssues(

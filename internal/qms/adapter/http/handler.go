@@ -89,7 +89,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.ParseQuery(r)
 	f := app.IssueFilter{
-		Status: q.OneOf("status", domain.StatusOpen, domain.StatusAcknowledged, domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, ""),
+		Status: q.OneOf("status", domain.StatusPendingVerification, domain.StatusOpen, domain.StatusAcknowledged, domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, ""),
 		After:  q.Cursor(), Limit: q.Limit(app.MaxPageSize),
 	}
 	if mine := q.Text("mine", 8); mine == "1" || mine == "true" {
@@ -109,7 +109,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) inbox(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.ParseQuery(r)
-	status := q.OneOf("status", domain.StatusOpen, domain.StatusAcknowledged, domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, "")
+	status := q.OneOf("status", domain.StatusPendingVerification, domain.StatusOpen, domain.StatusAcknowledged, domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, "")
 	after, limit := q.Cursor(), q.Limit(app.MaxPageSize)
 	if err := q.Err(); err != nil {
 		return err

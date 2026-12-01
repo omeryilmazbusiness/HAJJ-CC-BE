@@ -43,6 +43,8 @@ type Store interface {
 	// Put writes an object from the API process (layout markers, server-side
 	// exports). Prefer PresignPutURL for user uploads.
 	Put(ctx context.Context, req PutRequest) error
+	// Get opens an object for reading (quarantine verification).
+	Get(ctx context.Context, key string) (body io.ReadCloser, contentType string, size int64, err error)
 	// Delete removes one object. Missing keys are not an error.
 	Delete(ctx context.Context, key string) error
 }

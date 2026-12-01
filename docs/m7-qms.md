@@ -2,42 +2,66 @@
 
 QMS and Issue are **the same thing**: one `qms_issues` module.
 
-## Who can open
+## Staff intake
 
-### Staff
+Anyone with `qms.issue.create`: M6 media upload → `POST /api/v1/qms/issues` → status `open`.
 
-Anyone with `qms.issue.create` (Amir, Camp Manager, QMS Inspector, Region Supervisor, …):
-take photo(s) via M6 media upload → `POST /api/v1/qms/issues`.
+## Public QR intake (hardened)
 
-### Public (no account)
+No account. Token is the capability. Status machine for public creates starts at
+`pending_verification` until the worker scrubs media.
 
-Anyone who scans an **active, reportable** QR:
+```
+GET  /q/{token}                  → place + report.available + access_status
+POST /q/{token}/session          → Turnstile (+ STRICT code) → one-time session
+POST /q/{token}/upload-intent    → short TTL pre-signed PUT → media/temp/...
+     (client PUT bytes to object store)
+POST /q/{token}/issues           → consume session → pending_verification
+worker                           → magic bytes + JPEG re-encode (EXIF gone) → open + outbox
+```
 
-1. `GET /q/{token}` → `report.available=true` (+ upload/submit paths)
-2. `POST /q/{token}/media/uploads` `{ content_type }` → presigned PUT (photo only)
-3. Client PUTs bytes to object store
-4. `POST /q/{token}/issues` `{ description, photos:[{object_key}] }`
+### ACCESS status
 
-No `X-Tenant`, no login. **Place and tenant come only from the QR token** (capability URL).
-Sector-only posters are not reportable; region/camp/tent/asset are.
+| Status | Meaning |
+|--------|---------|
+| `active` | Normal anonymous intake |
+| `strict` | Also requires `strict_code` on session |
+| `revoked` | `revoked_at` set — reject |
 
-`source=qr_public`, `reported_by` null, `qr_label_id` set. Receipt omits staff recipient IDs.
+### Security defaults
 
-Hardening: dedicated IP rate limit (`RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE`, default 30),
-photo key prefix check, max 3 photos, description required, revoke → reject.
+- Opaque QR token (not DB id)
+- One-time Redis (or in-process) session via `GETDEL` — second submit fails
+- HttpOnly `SameSite=Strict` cookie `qr_session` + `X-QR-Session` header
+- Cloudflare Turnstile server verify (`TURNSTILE_SECRET`; bypass only in development)
+- Photos never multipart through the API — pre-signed PUT only
+- Quarantine prefix `tenants/{tid}/media/temp/...` (set bucket lifecycle ~1 day)
+- HeadObject size gate (8 MiB) before staging
+- Redis multi-dim limits: `IP+qr_token` and global `qr_token` / minute
+- Edge IP limit still applies (`RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE`)
+
+### Env
+
+| Var | Default | Notes |
+|-----|---------|-------|
+| `REDIS_URL` | (memory in dev) | **Required outside development** |
+| `TURNSTILE_SECRET` | bypass in dev | **Required outside development** |
+| `PUBLIC_QR_SESSION_TTL` | `8m` | Session lifetime |
+| `PUBLIC_QR_UPLOAD_TTL` | `90s` | Presign lifetime |
+| `RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE` | `10` | Per IP+QR |
+| `RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE` | `60` | Per QR |
 
 ## Routing (inbox)
 
-For an issue on a tent/camp place:
+After promotion to `open`:
 
-1. **Manager** = Camp Manager(s) assigned to that camp (role `scope_type=camp`, level 40)
-2. **Superior** = Region Supervisor(s) of that region (`scope_type=region`, level 30)
+1. Camp managers (scope camp, level 40)
+2. Region supervisors (scope region, level 30)
 
-Both are stored on `qms_issue_recipients` and notified via outbox (`qms.issue.opened`).
+Outbox: `qms.issue.opened` (only after verification).
 
 ## Status machine
 
-`open` → `acknowledged` → `in_progress` → `resolved` → `closed`  
-also `rejected` from `open` / `acknowledged`.
-
-Managers with `qms.issue.manage` drive the machine; staff reporters read their own issues.
+Public: `pending_verification` → `open` → …  
+Staff: `open` → `acknowledged` → `in_progress` → `resolved` → `closed`  
+also `rejected` (including failed verification).

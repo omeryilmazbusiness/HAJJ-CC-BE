@@ -28,6 +28,7 @@ func (b Bridge) Peek(ctx context.Context, token string) (*app.ScannedSite, error
 	if err != nil {
 		return nil, err
 	}
+	mode := mediadomain.AccessStatus(label)
 	return &app.ScannedSite{
 		TenantID:   label.TenantID,
 		LabelID:    label.ID,
@@ -37,7 +38,9 @@ func (b Bridge) Peek(ctx context.Context, token string) (*app.ScannedSite, error
 		},
 		PlaceCode:  label.PlaceCode,
 		AssetID:    label.AssetID,
-		Active:     label.Active(),
+		Active:     label.Active() && mode != mediadomain.AccessRevoked,
 		Reportable: mediadomain.AllowsPublicReport(label),
+		AccessMode: mode,
+		StrictCode: label.StrictCode,
 	}, nil
 }

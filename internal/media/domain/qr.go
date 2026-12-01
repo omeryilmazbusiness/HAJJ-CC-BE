@@ -77,10 +77,28 @@ func ComposeAssetPlaceCode(tentCode, localCode string) string {
 	return strings.ToUpper(strings.TrimSpace(tentCode)) + "/" + strings.ToUpper(strings.TrimSpace(localCode))
 }
 
+// Access modes for anonymous reporting (REVOKED is RevokedAt set).
+const (
+	AccessActive = "active"
+	AccessStrict = "strict"
+	AccessRevoked = "revoked"
+)
+
 // AllowsPublicReport is true when an active label points at least at a region
 // (camp/tent/asset preferred). Sector-only posters are wayfinding, not intake.
 func AllowsPublicReport(l *QRLabel) bool {
 	return l != nil && l.Active() && l.RegionID != uuid.Nil
+}
+
+// AccessStatus returns ACTIVE, STRICT, or REVOKED for public clients.
+func AccessStatus(l *QRLabel) string {
+	if l == nil || !l.Active() {
+		return AccessRevoked
+	}
+	if strings.EqualFold(strings.TrimSpace(l.AccessMode), AccessStrict) {
+		return AccessStrict
+	}
+	return AccessActive
 }
 
 // NewScanToken returns a high-entropy opaque token suitable as a capability URL.
@@ -112,6 +130,8 @@ type QRLabel struct {
 	CreatedBy   uuid.UUID
 	CreatedAt   time.Time
 	RevokedAt   *time.Time
+	AccessMode  string // active|strict (revoked via RevokedAt)
+	StrictCode  string // required on session when AccessMode=strict
 }
 
 func (l QRLabel) Active() bool { return l.RevokedAt == nil }

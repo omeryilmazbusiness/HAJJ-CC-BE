@@ -77,6 +77,8 @@ func TestLoadOverrides(t *testing.T) {
 		"AWS_ACCESS_KEY_ID":  "tid_test",
 		"AWS_SECRET_ACCESS_KEY": "tsec_test",
 		"AWS_DEFAULT_REGION":  "auto",
+		"REDIS_URL":          "redis://127.0.0.1:6379/0",
+		"TURNSTILE_SECRET":   "test-turnstile-secret",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)

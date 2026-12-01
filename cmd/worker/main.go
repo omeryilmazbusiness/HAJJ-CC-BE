@@ -1,9 +1,5 @@
-// Command worker drains the transactional outbox and runs SLA escalation.
-//
-// It needs DATABASE_URL (restricted API role). For each active tenant it
-// opens a tenant-scoped transaction, processes due SLA flags, then marks
-// pending outbox events processed after logging them. Real notification
-// channels replace the log sink later.
+// Command worker drains the transactional outbox, runs SLA escalation, and
+// promotes quarantined public QMS photos (magic bytes + EXIF scrub).
 package main
 
 import (
@@ -19,7 +15,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	auditpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/audit/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
+	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/mediaupload"
+	qmspg "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/postgres"
+	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
 	workapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/app"
 )
@@ -35,6 +38,17 @@ func main() {
 }
 
 func run(ctx context.Context, log *slog.Logger) error {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		// Worker can run with a minimal env: fall back to DATABASE_URL only when Load fails
+		// on Turnstile/Redis in production. Prefer full Load; if it fails for worker-only
+		// reason, try direct connect.
+		if os.Getenv("DATABASE_URL") == "" {
+			return err
+		}
+		log.Warn("config load had issues; continuing with DATABASE_URL", slog.String("error", err.Error()))
+	}
+
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return fmt.Errorf("DATABASE_URL is required")
@@ -54,6 +68,25 @@ func run(ctx context.Context, log *slog.Logger) error {
 	outbox := workpg.NewOutboxRepository(db)
 	escalator := workapp.NewEscalator(db, tasks, outbox, auditLog, time.Now)
 
+	issuesRepo := qmspg.NewIssueRepository(db)
+	qmsIssues := qmsapp.NewIssues(db, issuesRepo, nil, nil, nil, qmspg.NewOutbox(db), auditLog, time.Now)
+	var promoter qmsapp.MediaPromoter
+	if cfg.ObjectStore.Enabled() {
+		s3, err := objectstore.NewS3(objectstore.Config{
+			Endpoint: cfg.ObjectStore.Endpoint, Region: cfg.ObjectStore.Region,
+			Bucket: cfg.ObjectStore.Bucket, AccessKeyID: cfg.ObjectStore.AccessKeyID,
+			SecretAccessKey: cfg.ObjectStore.SecretAccessKey, PathStyle: cfg.ObjectStore.PathStyle,
+		})
+		if err != nil {
+			return fmt.Errorf("object store: %w", err)
+		}
+		uploads := mediaapp.NewUploads(storebridge.Bridge{Inner: s3}, cfg.ObjectStore.UploadTTL, cfg.ObjectStore.DownloadTTL, time.Now)
+		promoter = mediaupload.Bridge{Uploads: uploads}
+		log.Info("qms quarantine promoter enabled")
+	} else {
+		log.Warn("object store disabled: pending QMS verification will not promote")
+	}
+
 	interval := 15 * time.Second
 	if raw := os.Getenv("WORKER_INTERVAL"); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d >= time.Second {
@@ -65,7 +98,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if err := tick(ctx, db, pool, escalator, outbox, log); err != nil {
+		if err := tick(ctx, db, pool, escalator, outbox, qmsIssues, issuesRepo, promoter, log); err != nil {
 			log.Error("worker tick failed", slog.String("error", err.Error()))
 		}
 		select {
@@ -77,7 +110,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 }
 
-func tick(ctx context.Context, db *pg.DB, pool *pgxpool.Pool, escalator *workapp.Escalator, outbox *workpg.OutboxRepository, log *slog.Logger) error {
+func tick(
+	ctx context.Context, db *pg.DB, pool *pgxpool.Pool,
+	escalator *workapp.Escalator, outbox *workpg.OutboxRepository,
+	qms *qmsapp.Issues, issues *qmspg.IssueRepository, promoter qmsapp.MediaPromoter,
+	log *slog.Logger,
+) error {
 	tenants, err := listActiveTenants(ctx, pool)
 	if err != nil {
 		return err
@@ -92,8 +130,46 @@ func tick(ctx context.Context, db *pg.DB, pool *pgxpool.Pool, escalator *workapp
 			log.Info("escalation", slog.String("tenant_id", tenantID.String()),
 				slog.Int("warned", warned), slog.Int("breached", breached))
 		}
+		if promoter != nil {
+			if err := verifyQMS(ctx, db, qms, issues, promoter, tenantID, log); err != nil {
+				log.Error("qms verify failed", slog.String("tenant_id", tenantID.String()), slog.String("error", err.Error()))
+			}
+		}
 		if err := drainOutbox(ctx, db, outbox, tenantID, log); err != nil {
 			log.Error("outbox drain failed", slog.String("tenant_id", tenantID.String()), slog.String("error", err.Error()))
+		}
+	}
+	return nil
+}
+
+func verifyQMS(
+	ctx context.Context, db *pg.DB, qms *qmsapp.Issues, issues *qmspg.IssueRepository,
+	promoter qmsapp.MediaPromoter, tenantID uuid.UUID, log *slog.Logger,
+) error {
+	var pendingIDs []uuid.UUID
+	err := db.WithinTenantTx(ctx, tenantID, func(ctx context.Context) error {
+		pending, err := issues.ListPendingVerification(ctx, 25)
+		if err != nil {
+			return err
+		}
+		for _, iss := range pending {
+			pendingIDs = append(pendingIDs, iss.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range pendingIDs {
+		out, err := qms.VerifyPending(ctx, tenantID, id, promoter, issues)
+		if err != nil {
+			log.Error("verify issue", slog.String("issue_id", id.String()), slog.String("error", err.Error()))
+			continue
+		}
+		if out != nil {
+			log.Info("qms verification",
+				slog.String("issue_id", out.ID.String()),
+				slog.String("status", out.Status))
 		}
 	}
 	return nil

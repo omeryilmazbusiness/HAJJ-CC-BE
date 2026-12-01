@@ -72,6 +72,50 @@ func (r *IssueRepository) Update(ctx context.Context, issue *domain.Issue) error
 	return nil
 }
 
+// ReplaceObjectKey updates one attachment after quarantine promotion.
+func (r *IssueRepository) ReplaceObjectKey(ctx context.Context, attachmentID uuid.UUID, objectKey, contentType string) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `UPDATE qms_issue_attachments SET object_key=$2, content_type=$3 WHERE id=$1`,
+		attachmentID, objectKey, contentType)
+	if err != nil {
+		return fmt.Errorf("replace attachment key: %w", err)
+	}
+	return nil
+}
+
+// ListPendingVerification returns public issues awaiting media scrubbing.
+func (r *IssueRepository) ListPendingVerification(ctx context.Context, limit int) ([]*domain.Issue, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT `+issueColumns+` FROM qms_issues
+		WHERE status=$1 ORDER BY created_at ASC, id ASC LIMIT $2`,
+		domain.StatusPendingVerification, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending verification: %w", err)
+	}
+	defer rows.Close()
+	var out []*domain.Issue
+	for rows.Next() {
+		iss, err := scanIssue(rows)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.loadChildren(ctx, q, iss); err != nil {
+			return nil, err
+		}
+		out = append(out, iss)
+	}
+	return out, rows.Err()
+}
+
 func (r *IssueRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {

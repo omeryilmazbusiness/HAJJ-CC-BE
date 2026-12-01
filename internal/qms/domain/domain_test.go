@@ -60,8 +60,17 @@ func TestCreatePublicIssue(t *testing.T) {
 	if issue.Source != domain.SourceQRPublic || issue.ReportedBy != uuid.Nil || issue.QRLabelID != labelID {
 		t.Fatalf("%+v", issue)
 	}
+	if issue.Status != domain.StatusPendingVerification {
+		t.Fatalf("status %q", issue.Status)
+	}
 	if issue.Title != "Report · ARF-IRQ-C01-T001" {
 		t.Fatalf("title %q", issue.Title)
+	}
+	if err := issue.PromoteVerified(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if issue.Status != domain.StatusOpen {
+		t.Fatal(issue.Status)
 	}
 }
 

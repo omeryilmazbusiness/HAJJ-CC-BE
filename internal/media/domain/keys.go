@@ -84,6 +84,37 @@ func PhotoKey(tenantID, objectID uuid.UUID, contentType string, at time.Time) st
 	return datedMedia(tenantID, "photos", objectID, contentType, at)
 }
 
+// TempPhotoKey is the quarantine prefix for anonymous QR uploads.
+//
+//	tenants/{tenant}/media/temp/{session}/{id}{ext}
+//
+// Bucket lifecycle should expire media/temp/ (e.g. 1 day).
+func TempPhotoKey(tenantID, sessionID, objectID uuid.UUID, contentType string) string {
+	return path.Join(
+		TenantRoot(tenantID),
+		"media", "temp",
+		sessionID.String(),
+		objectID.String()+ExtensionFor(contentType),
+	)
+}
+
+// IsTempPhotoKey reports whether key is under the tenant quarantine prefix.
+func IsTempPhotoKey(tenantID uuid.UUID, objectKey string) bool {
+	objectKey = strings.TrimSpace(objectKey)
+	prefix := TenantRoot(tenantID) + "/media/temp/"
+	return strings.HasPrefix(objectKey, prefix) && !strings.Contains(objectKey[len(prefix):], "..")
+}
+
+// CheckTempPhotoKey ensures objectKey is a quarantine photo for this tenant.
+func CheckTempPhotoKey(tenantID uuid.UUID, objectKey string) error {
+	if !IsTempPhotoKey(tenantID, objectKey) {
+		return ErrObjectInvalid.WithFields(map[string]string{
+			"object_key": "must be a temp photo key issued for this QR session",
+		})
+	}
+	return nil
+}
+
 // DocumentKey stores a general document (contracts, plans, reports).
 //
 //	tenants/{tenant}/media/documents/{yyyy}/{mm}/{id}{ext}

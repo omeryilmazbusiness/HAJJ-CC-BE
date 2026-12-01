@@ -14,7 +14,8 @@ import (
 )
 
 const labelColumns = `id, tenant_id, purpose, subject_kind, subject_id, token, place_code, label_text,
-	payload_url, object_key, sector_id, region_id, camp_id, tent_id, asset_id, created_by, created_at, revoked_at`
+	payload_url, object_key, sector_id, region_id, camp_id, tent_id, asset_id, created_by, created_at, revoked_at,
+	access_mode, strict_code`
 
 // LabelRepository stores QR labels.
 type LabelRepository struct{ db *pg.DB }
@@ -26,11 +27,16 @@ func (r *LabelRepository) Insert(ctx context.Context, l *domain.QRLabel) error {
 	if err != nil {
 		return err
 	}
+	mode := l.AccessMode
+	if mode == "" {
+		mode = domain.AccessActive
+	}
 	_, err = q.Exec(ctx, `INSERT INTO qr_labels (`+labelColumns+`) VALUES (
-		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		l.ID, l.TenantID, l.Purpose, l.SubjectKind, l.SubjectID, l.Token, l.PlaceCode, l.LabelText,
 		l.PayloadURL, l.ObjectKey, nullUUID(l.SectorID), nullUUID(l.RegionID), nullUUID(l.CampID),
 		nullUUID(l.TentID), nullUUID(l.AssetID), l.CreatedBy, l.CreatedAt, l.RevokedAt,
+		mode, l.StrictCode,
 	)
 	if err != nil {
 		return fmt.Errorf("insert qr label: %w", err)
@@ -43,7 +49,12 @@ func (r *LabelRepository) Update(ctx context.Context, l *domain.QRLabel) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, `UPDATE qr_labels SET revoked_at=$2 WHERE id=$1`, l.ID, l.RevokedAt)
+	mode := l.AccessMode
+	if mode == "" {
+		mode = domain.AccessActive
+	}
+	_, err = q.Exec(ctx, `UPDATE qr_labels SET revoked_at=$2, access_mode=$3, strict_code=$4 WHERE id=$1`,
+		l.ID, l.RevokedAt, mode, l.StrictCode)
 	if err != nil {
 		return fmt.Errorf("update qr label: %w", err)
 	}
@@ -93,7 +104,8 @@ func (r *LabelRepository) ListByTent(ctx context.Context, tentID uuid.UUID) ([]*
 // PeekByToken uses the SECURITY DEFINER helper so resolve works without X-Tenant.
 func (r *LabelRepository) PeekByToken(ctx context.Context, token string) (*domain.QRLabel, error) {
 	row := r.db.Querier(ctx).QueryRow(ctx, `SELECT id, tenant_id, purpose, subject_kind, subject_id, place_code, label_text,
-		payload_url, object_key, sector_id, region_id, camp_id, tent_id, asset_id, created_at, revoked_at
+		payload_url, object_key, sector_id, region_id, camp_id, tent_id, asset_id, created_at, revoked_at,
+		access_mode, strict_code
 		FROM app_peek_qr_label($1)`, token)
 	var l domain.QRLabel
 	var sector, region, camp, tent, asset *uuid.UUID
@@ -101,6 +113,7 @@ func (r *LabelRepository) PeekByToken(ctx context.Context, token string) (*domai
 	err := row.Scan(
 		&l.ID, &l.TenantID, &l.Purpose, &l.SubjectKind, &l.SubjectID, &l.PlaceCode, &l.LabelText,
 		&l.PayloadURL, &l.ObjectKey, &sector, &region, &camp, &tent, &asset, &l.CreatedAt, &revoked,
+		&l.AccessMode, &l.StrictCode,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrQRNotFound
@@ -115,6 +128,9 @@ func (r *LabelRepository) PeekByToken(ctx context.Context, token string) (*domai
 	l.TentID = derefUUID(tent)
 	l.AssetID = derefUUID(asset)
 	l.RevokedAt = revoked
+	if l.AccessMode == "" {
+		l.AccessMode = domain.AccessActive
+	}
 	return &l, nil
 }
 
@@ -129,6 +145,7 @@ func scanLabel(row scannable) (*domain.QRLabel, error) {
 	err := row.Scan(
 		&l.ID, &l.TenantID, &l.Purpose, &l.SubjectKind, &l.SubjectID, &l.Token, &l.PlaceCode, &l.LabelText,
 		&l.PayloadURL, &l.ObjectKey, &sector, &region, &camp, &tent, &asset, &l.CreatedBy, &l.CreatedAt, &revoked,
+		&l.AccessMode, &l.StrictCode,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrQRNotFound
@@ -142,6 +159,9 @@ func scanLabel(row scannable) (*domain.QRLabel, error) {
 	l.TentID = derefUUID(tent)
 	l.AssetID = derefUUID(asset)
 	l.RevokedAt = revoked
+	if l.AccessMode == "" {
+		l.AccessMode = domain.AccessActive
+	}
 	return &l, nil
 }
 

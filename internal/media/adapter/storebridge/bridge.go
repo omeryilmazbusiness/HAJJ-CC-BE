@@ -3,6 +3,7 @@ package storebridge
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
@@ -36,6 +37,10 @@ func (b Bridge) Put(ctx context.Context, req app.PutRequest) error {
 	return b.Inner.Put(ctx, objectstore.PutRequest{
 		Key: req.Key, ContentType: req.ContentType, Body: req.Body, Size: req.Size,
 	})
+}
+
+func (b Bridge) Get(ctx context.Context, key string) (io.ReadCloser, string, int64, error) {
+	return b.Inner.Get(ctx, key)
 }
 
 func (b Bridge) Delete(ctx context.Context, key string) error {

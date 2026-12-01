@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -119,6 +120,28 @@ func (s *S3) Put(ctx context.Context, req PutRequest) error {
 		return fmt.Errorf("put object: %w", err)
 	}
 	return nil
+}
+
+func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, string, int64, error) {
+	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		if isNotFound(err) {
+			return nil, "", 0, fmt.Errorf("get object: not found")
+		}
+		return nil, "", 0, fmt.Errorf("get object: %w", err)
+	}
+	ct := ""
+	if out.ContentType != nil {
+		ct = *out.ContentType
+	}
+	var size int64
+	if out.ContentLength != nil {
+		size = *out.ContentLength
+	}
+	return out.Body, ct, size, nil
 }
 
 func (s *S3) Delete(ctx context.Context, key string) error {
