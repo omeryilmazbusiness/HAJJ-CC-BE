@@ -91,7 +91,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg := Config{
 		Env:              orDefault(getenv("APP_ENV"), EnvDevelopment),
-		HTTPAddr:         orDefault(getenv("HTTP_ADDR"), ":8090"),
+		HTTPAddr:         orDefault(getenv("HTTP_ADDR"), listenAddr(getenv("PORT"), ":8090")),
 		DatabaseURL:      getenv("DATABASE_URL"),
 		PlatformAPIKey:   getenv("PLATFORM_API_KEY"),
 		TenantBaseDomain: strings.ToLower(strings.Trim(strings.TrimSpace(getenv("TENANT_BASE_DOMAIN")), ".")),
@@ -189,6 +189,19 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// listenAddr turns a bare PORT (as set by Railway and similar hosts) into a
+// bind address. HTTP_ADDR always wins when set.
+func listenAddr(port, fallback string) string {
+	port = strings.TrimSpace(port)
+	if port == "" {
+		return fallback
+	}
+	if strings.Contains(port, ":") {
+		return port
+	}
+	return ":" + port
 }
 
 func parseInt(v string, def int) (int, error) {

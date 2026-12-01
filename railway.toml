@@ -1,0 +1,10 @@
+# Railpack defaults to `go build -o out` at the module root. This repo only
+# has test files there (arch_test.go); the API binary lives under cmd/api.
+[build]
+builder = "RAILPACK"
+buildCommand = "go build -ldflags=\"-w -s\" -o out ./cmd/api"
+
+[deploy]
+startCommand = "./out"
+healthcheckPath = "/healthz"
+restartPolicyType = "ON_FAILURE"

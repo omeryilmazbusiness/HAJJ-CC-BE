@@ -87,6 +87,24 @@ func TestLoadOverrides(t *testing.T) {
 	}
 }
 
+func TestLoadPORTFallback(t *testing.T) {
+	cfg, err := config.Load(required(map[string]string{"PORT": "8080"}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.HTTPAddr != ":8080" {
+		t.Errorf("HTTPAddr = %q, want :8080 from PORT", cfg.HTTPAddr)
+	}
+
+	cfg, err = config.Load(required(map[string]string{"HTTP_ADDR": ":9000", "PORT": "8080"}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.HTTPAddr != ":9000" {
+		t.Errorf("HTTP_ADDR must win over PORT: got %q", cfg.HTTPAddr)
+	}
+}
+
 func TestLoadAuthAndEdgeOverrides(t *testing.T) {
 	previous := strings.Repeat("p", config.MinAuthSigningKeyLength)
 	cfg, err := config.Load(required(map[string]string{
