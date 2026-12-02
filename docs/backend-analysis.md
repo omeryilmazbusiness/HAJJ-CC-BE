@@ -159,7 +159,8 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M8 Issue Classification | tamamlandı (manuel): kategori/önem, geçmiş, kuyruk yok; AI en sonda (`migrations/0017`) |
 | M9 Contractor Profiles | tamamlandı: profil, sözleşme, belge, portföy, KPI, portal (`docs/m9-contractors.md`) |
 | M10 | tamamlandı — duyuru taslak/yayın/arşiv, kapsam/kişi hedefleme, okudum onayı, RLS + testler (`docs/m10-announcements.md`) |
-| M11 – M13 | sırada |
+| M11 | tamamlandı — hacı sofa oturumu, çok dilli rehber, hizmet talepleri, RLS + testler (`docs/m11-pilgrim.md`) |
+| M12 – M13 | sırada |
 
 ### M5 — Operational Programs kararları
 

@@ -40,6 +40,9 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
 	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
 	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
+	pilgrimhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/adapter/http"
+	pilgrimpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/adapter/postgres"
+	pilgrimapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
@@ -344,6 +347,29 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		Now:           time.Now,
 	})
 	announcementhttp.NewHandler(rsp, announcementSvc).Register(mux, guards.Tenant, guards.Authenticated)
+
+	// --- M11 Pilgrim Experience ---
+	pilgrimRepo := pilgrimpg.NewRepository(db)
+	pilgrimSvc := pilgrimapp.NewService(pilgrimapp.Deps{
+		Tx:       db,
+		QR:       pilgrimRepo,
+		Sessions: pilgrimRepo,
+		Guides:   pilgrimRepo,
+		Requests: pilgrimRepo,
+		Outbox:   pilgrimRepo,
+		Log:      auditLog,
+		Now:      time.Now,
+	})
+	var pilgrimLimit httpx.Middleware
+	if cfg.RateLimitPublicReportPerMinute > 0 {
+		pilgrimLimiter := httpx.NewRateLimiter(
+			cfg.RateLimitPublicReportPerMinute,
+			max(cfg.RateLimitPublicReportPerMinute/6, 5),
+			time.Now,
+		)
+		pilgrimLimit = httpx.RateLimit(rsp, pilgrimLimiter, httpx.ByClientIP)
+	}
+	pilgrimhttp.NewHandler(rsp, pilgrimSvc).Register(mux, pilgrimLimit, guards.Tenant, guards.Authenticated)
 
 	qmsHandler := qmshttp.NewHandler(rsp, qmsIssues)
 	qmsHandler.Register(mux, guards.Tenant, guards.Authenticated)

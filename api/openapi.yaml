@@ -111,6 +111,8 @@ tags:
     description: Contractor profiles, contracts, compliance documents, portfolio, KPIs, and portal.
   - name: Announcements
     description: Operational announcements targeted by scope or direct recipients, with read-acknowledgement tracking.
+  - name: Pilgrim
+    description: Passwordless QR-bound pilgrim sessions, multilingual guides, and pilgrim service requests.
   - name: QMS
     description: |
       Shared quality module: a QMS report **is** an Issue. Staff with
@@ -2823,6 +2825,248 @@ paths:
         "404": { $ref: "#/components/responses/TenantNotFound" }
         "409":
           description: Announcement is not published.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /pilgrim/v1/sessions:
+    post:
+      tags: [Pilgrim]
+      operationId: startPilgrimSession
+      summary: Exchange a tent_sofa or tent_entry QR token for a sofa_session_token
+      description: "Public pilgrim plane (no tenant header or JWT). Errors: `pilgrim_qr_invalid`."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Session token and place metadata.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid or non-pilgrim QR token.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /pilgrim/v1/guides:
+    get:
+      tags: [Pilgrim]
+      operationId: listPilgrimSessionGuides
+      summary: List active guides for the pilgrim's camp and company
+      description: "Requires `X-Pilgrim-Session` header. Errors: `pilgrim_session_invalid`."
+      security: []
+      parameters:
+        - name: locale
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Active guides.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /pilgrim/v1/requests:
+    get:
+      tags: [Pilgrim]
+      operationId: listPilgrimSessionRequests
+      summary: List service requests opened in the current pilgrim session
+      description: "Requires `X-Pilgrim-Session` header. Errors: `pilgrim_session_invalid`."
+      security: []
+      responses:
+        "200":
+          description: Session requests.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Pilgrim]
+      operationId: createPilgrimSessionRequest
+      summary: Submit a pilgrim service request from the current tent/sofa session
+      description: "Requires `X-Pilgrim-Session` header. Errors: `pilgrim_session_invalid`, `pilgrim_request_invalid`."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Created request.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid request payload.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/pilgrim/guides:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Pilgrim]
+      operationId: listStaffPilgrimGuides
+      summary: List pilgrim guides for staff management
+      parameters:
+        - name: camp_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: locale
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Guides.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Pilgrim]
+      operationId: createStaffPilgrimGuide
+      summary: Create a pilgrim guide card
+      description: "Requires `topology.manage` or `announcement.publish`. Errors: `pilgrim_guide_invalid`, `pilgrim_forbidden`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Created guide.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid guide payload.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/pilgrim/guides/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Pilgrim]
+      operationId: updateStaffPilgrimGuide
+      summary: Update a pilgrim guide card
+      description: "Requires `topology.manage` or `announcement.publish`. Errors: `pilgrim_guide_invalid`, `pilgrim_guide_not_found`, `pilgrim_forbidden`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated guide.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid guide update.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Pilgrim]
+      operationId: deleteStaffPilgrimGuide
+      summary: Delete a pilgrim guide card
+      description: "Requires `topology.manage` or `announcement.publish`. Errors: `pilgrim_guide_not_found`, `pilgrim_forbidden`."
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/pilgrim/requests:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Pilgrim]
+      operationId: listStaffPilgrimRequests
+      summary: List pilgrim service requests within caller's scope
+      description: "Requires `qms.issue.read.subtree` or `topology.manage`. Errors: `pilgrim_request_invalid`, `pilgrim_forbidden`."
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, in_progress, fulfilled, cancelled] }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Pilgrim requests.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/pilgrim/requests/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Pilgrim]
+      operationId: updateStaffPilgrimRequest
+      summary: Transition a pilgrim service request (start, fulfill, cancel)
+      description: "Requires `qms.issue.read.subtree` or `topology.manage` in scope. Errors: `pilgrim_request_invalid`, `pilgrim_request_not_found`, `pilgrim_request_state_conflict`, `pilgrim_forbidden`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated request.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid action.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: Invalid state transition.
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
