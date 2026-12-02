@@ -32,7 +32,7 @@ QR image encodes `{QR_PUBLIC_BASE_URL}/q/{token}` (or bare token if base URL emp
 `GET /q/{token}` needs **no** `X-Tenant`: token is globally unique; lookup uses a SECURITY DEFINER peek, then tenant scope. QR PNGs encode `{QR_PUBLIC_BASE_URL}/q/{token}`.
 
 When `report.available` is true, the same token unlocks anonymous QMS intake:
-`POST /q/{token}/media/uploads` then `POST /q/{token}/issues` (see `docs/m7-qms.md`).
+`POST /q/{token}/session` → `POST /q/{token}/upload-intent` → `POST /q/{token}/issues` (see `docs/m7-qms.md`).
 
 ## SOLID
 

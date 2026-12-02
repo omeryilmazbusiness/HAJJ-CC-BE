@@ -4,12 +4,12 @@ QMS and Issue are **the same thing**: one `qms_issues` module.
 
 ## Staff intake
 
-Anyone with `qms.issue.create`: M6 media upload → `POST /api/v1/qms/issues` → status `open`.
+Anyone with `qms.issue.create`: M6 media upload → `POST /api/v1/qms/issues` → status `open`, classification `manual`.
 
 ## Public QR intake (hardened)
 
 No account. Token is the capability. Status machine for public creates starts at
-`pending_verification` until the worker scrubs media.
+`pending_verification` until the worker verifies and promotes the media.
 
 ```
 GET  /q/{token}                  → place + report.available + access_status
@@ -17,7 +17,7 @@ POST /q/{token}/session          → Turnstile (+ STRICT code) → one-time sess
 POST /q/{token}/upload-intent    → short TTL pre-signed PUT → media/temp/...
      (client PUT bytes to object store)
 POST /q/{token}/issues           → consume session → pending_verification
-worker                           → magic bytes + JPEG re-encode (EXIF gone) → open + outbox
+worker                           → magic bytes + full decode (JPEG/PNG/WebP) + JPEG re-encode (EXIF gone) → open + outbox
 ```
 
 ### ACCESS status
@@ -28,6 +28,15 @@ worker                           → magic bytes + JPEG re-encode (EXIF gone) �
 | `strict` | Also requires `strict_code` on session |
 | `revoked` | `revoked_at` set — reject |
 
+### Image & retry policy
+
+- Accepted formats for promotion: **JPEG, PNG, WebP** (up to 40M pixels, 8 MiB max).
+- **HEIC** is not decoded server-side; the client must convert HEIC to JPEG or WebP before uploading.
+- Promotion writes permanent keys first, commits the database transaction, and only then deletes quarantine objects. Any failure before commit cleans up partially promoted permanent keys.
+- Permanent media failures (not an image, corrupt, oversized, missing) reject the report and discard quarantine objects.
+- Transient storage errors (e.g. S3 503) retry with exponential backoff (30s doubling, capped at 10m, max 10 attempts) without rejecting the report or deleting quarantine objects.
+- Abandoned quarantine uploads under `tenants/{tid}/media/temp/` are swept automatically by `cmd/worker` once per hour (objects older than 24h are deleted).
+
 ### Security defaults
 
 - Opaque QR token (not DB id)
@@ -35,7 +44,7 @@ worker                           → magic bytes + JPEG re-encode (EXIF gone) �
 - HttpOnly `SameSite=Strict` cookie `qr_session` + `X-QR-Session` header
 - Cloudflare Turnstile server verify (`TURNSTILE_SECRET`; bypass only in development)
 - Photos never multipart through the API — pre-signed PUT only
-- Quarantine prefix `tenants/{tid}/media/temp/...` (set bucket lifecycle ~1 day)
+- Quarantine prefix `tenants/{tid}/media/temp/{session}/{id}.ext` (auto-swept after 24h by worker)
 - HeadObject size gate (8 MiB) before staging
 - Redis multi-dim limits: `IP+qr_token` and global `qr_token` / minute
 - Edge IP limit still applies (`RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE`)
@@ -59,6 +68,10 @@ After promotion to `open`:
 2. Region supervisors (scope region, level 30)
 
 Outbox: `qms.issue.opened` (only after verification).
+
+## Manual classification
+
+Opened issues enter `classification_state=manual`. A manager (or issue recipient) sets category and triage severity via `POST /api/v1/qms/issues/{id}/classification` (`reviewed`). Every decision appends to `qms_issue_classifications` (`GET /api/v1/qms/issues/{id}/classifications`). Lowering a `critical` severity requires a non-empty `note` and is flagged in the audit log.
 
 ## Status machine
 

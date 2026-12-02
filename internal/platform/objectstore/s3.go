@@ -155,6 +155,47 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// DeleteOlderThan removes up to limit objects under prefix whose LastModified
+// timestamp is before cutoff. Used by the worker to reclaim expired quarantine
+// uploads without requiring per-tenant S3 lifecycle rules.
+func (s *S3) DeleteOlderThan(ctx context.Context, prefix string, cutoff time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	var (
+		deleted int
+		token   *string
+	)
+	for deleted < limit {
+		out, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(s.bucket),
+			Prefix:            aws.String(prefix),
+			ContinuationToken: token,
+			MaxKeys:           aws.Int32(int32(min(limit-deleted, 1000))),
+		})
+		if err != nil {
+			return deleted, fmt.Errorf("list objects %q: %w", prefix, err)
+		}
+		for _, obj := range out.Contents {
+			if obj.Key == nil || obj.LastModified == nil || !obj.LastModified.Before(cutoff) {
+				continue
+			}
+			if err := s.Delete(ctx, *obj.Key); err != nil {
+				return deleted, err
+			}
+			deleted++
+			if deleted >= limit {
+				break
+			}
+		}
+		if out.IsTruncated == nil || !*out.IsTruncated || out.NextContinuationToken == nil {
+			break
+		}
+		token = out.NextContinuationToken
+	}
+	return deleted, nil
+}
+
 func isNotFound(err error) bool {
 	var nsk *types.NotFound
 	var api smithy.APIError

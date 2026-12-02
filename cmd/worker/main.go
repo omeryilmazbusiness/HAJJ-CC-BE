@@ -31,6 +31,12 @@ import (
 // verifyBatch bounds how many pending public reports one tenant verifies per tick.
 const verifyBatch = 25
 
+// quarantineTTL is how long an abandoned quarantine upload may stay in media/temp/.
+const quarantineTTL = 24 * time.Hour
+
+// sweepEvery bounds how often the worker scans S3 for expired quarantine uploads.
+const sweepEvery = time.Hour
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -82,7 +88,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		uploads := mediaapp.NewUploads(storebridge.Bridge{Inner: s3}, cfg.ObjectStore.UploadTTL, cfg.ObjectStore.DownloadTTL, time.Now)
 		bridge := mediaupload.Bridge{Uploads: uploads}
 		w.promoter = bridge
-		log.Info("qms quarantine promoter enabled")
+		w.sweeper = s3
+		log.Info("qms quarantine promoter and temp sweeper enabled")
 
 	} else {
 		log.Warn("object store disabled: pending QMS verification will not promote")
@@ -114,6 +121,8 @@ type worker struct {
 	qms       *qmsapp.Issues
 	issues    *qmspg.IssueRepository
 	promoter  qmsapp.MediaPromoter
+	sweeper   *objectstore.S3
+	lastSweep time.Time
 	log       *slog.Logger
 }
 
@@ -122,15 +131,19 @@ func (w *worker) tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	sweep := w.sweeper != nil && time.Since(w.lastSweep) >= sweepEvery
 	for _, tenantID := range tenants {
-		w.processTenant(ctx, tenantID)
+		w.processTenant(ctx, tenantID, sweep)
+	}
+	if sweep {
+		w.lastSweep = time.Now().UTC()
 	}
 	return nil
 }
 
 // processTenant runs every per-tenant job. A failure in one job is logged and
 // never stops the others or the other tenants.
-func (w *worker) processTenant(ctx context.Context, tenantID uuid.UUID) {
+func (w *worker) processTenant(ctx context.Context, tenantID uuid.UUID, sweep bool) {
 	id := slogTenant(tenantID)
 
 	warned, breached, err := w.escalator.ProcessTenant(ctx, tenantID, 100)
@@ -143,6 +156,16 @@ func (w *worker) processTenant(ctx context.Context, tenantID uuid.UUID) {
 	if w.promoter != nil {
 		if err := w.verifyPending(ctx, tenantID); err != nil {
 			w.log.Error("qms verify failed", id, slog.String("error", err.Error()))
+		}
+	}
+
+	if sweep {
+		prefix := "tenants/" + tenantID.String() + "/media/temp/"
+		deleted, err := w.sweeper.DeleteOlderThan(ctx, prefix, time.Now().UTC().Add(-quarantineTTL), 200)
+		if err != nil {
+			w.log.Error("quarantine sweep failed", id, slog.String("error", err.Error()))
+		} else if deleted > 0 {
+			w.log.Info("quarantine sweep", id, slog.Int("deleted", deleted))
 		}
 	}
 

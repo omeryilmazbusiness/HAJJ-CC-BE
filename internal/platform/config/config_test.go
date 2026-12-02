@@ -225,3 +225,31 @@ func TestLoadRequiresSigningKey(t *testing.T) {
 		t.Errorf("got %v, want AUTH_SIGNING_KEY to be required", err)
 	}
 }
+
+func TestLoadWorkerDefaults(t *testing.T) {
+	w, err := config.LoadWorker(env(map[string]string{
+		"DATABASE_URL": "postgres://api@db/hajjcc",
+	}))
+	if err != nil {
+		t.Fatalf("LoadWorker: %v", err)
+	}
+	if w.Env != config.EnvDevelopment || w.DBMaxConns != 4 || w.Interval != 15*time.Second {
+		t.Errorf("unexpected worker defaults: %+v", w)
+	}
+}
+
+func TestLoadWorkerReportsProblems(t *testing.T) {
+	_, err := config.LoadWorker(env(map[string]string{
+		"APP_ENV":         "production",
+		"DB_MAX_CONNS":    "0",
+		"WORKER_INTERVAL": "500ms",
+	}))
+	if err == nil {
+		t.Fatal("invalid worker config was accepted")
+	}
+	for _, want := range []string{"DATABASE_URL", "DB_MAX_CONNS", "object store", "WORKER_INTERVAL"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q:\n%v", want, err)
+		}
+	}
+}
