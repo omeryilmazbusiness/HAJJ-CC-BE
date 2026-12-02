@@ -157,7 +157,8 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M6 Media & QR | tamamlandı: bucket/presign + place/asset QR + resolve (`docs/m6-qr.md`) |
 | M7 QMS Issues | tamamlandı: hardened public QR (session/Turnstile/quarantine) (`docs/m7-qms.md`) |
 | M8 Issue Classification | tamamlandı (manuel): kategori/önem, geçmiş, kuyruk yok; AI en sonda (`migrations/0017`) |
-| M9 – M13 | sırada |
+| M9 Contractor Profiles | tamamlandı: profil, sözleşme, belge, portföy, KPI, portal (`docs/m9-contractors.md`) |
+| M10 – M13 | sırada |
 
 ### M5 — Operational Programs kararları
 

@@ -107,6 +107,8 @@ tags:
       Tent ensure → entry (+ sofa for private pilgrim tents). Camp ensure →
       camp ops. Region/sector labels only on demand. Site assets (e.g. AC-01)
       live under a tent and get `ARF-IRQ-C01-T010/AC-01` codes. Public scan: `GET /q/{token}` (no tenant header). See `docs/m6-qr.md`.
+  - name: Contractors
+    description: Contractor profiles, contracts, compliance documents, portfolio, KPIs, and portal.
   - name: QMS
     description: |
       Shared quality module: a QMS report **is** an Issue. Staff with
@@ -2193,6 +2195,391 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /api/v1/contractors/{id}/profile:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: getContractorProfile
+      summary: Get a contractor's extended profile
+      description: "Requires `topology.manage` (company-wide), `qms.issue.read.subtree`, or portal membership (`contractor.self.read`). Errors: `contractor_not_found`, `contractor_portal_forbidden`."
+      responses:
+        "200":
+          description: Profile.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    put:
+      tags: [Contractors]
+      operationId: upsertContractorProfile
+      summary: Create or update a contractor's extended profile
+      description: "Requires company-wide `topology.manage`. Errors: `contractor_not_found`, `contractor_profile_invalid`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Saved profile.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: "`contractor_profile_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/contracts:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: listContractorContracts
+      summary: List contracts for a contractor
+      description: "Requires `topology.manage` (company-wide), `qms.issue.read.subtree`, or portal membership (`contractor.self.read`)."
+      responses:
+        "200":
+          description: Contracts.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Contractors]
+      operationId: createContractorContract
+      summary: Create a contract for a contractor
+      description: "Requires company-wide `topology.manage`. Errors: `contractor_not_found`, `contractor_contract_invalid`, `contractor_contract_duplicate`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Created contract.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: "`contractor_contract_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: "`contractor_contract_duplicate`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/contracts/{contractId}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: contractId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Contractors]
+      operationId: updateContractorContract
+      summary: Update a contractor contract
+      description: "Requires company-wide `topology.manage`. Errors: `contractor_contract_not_found`, `contractor_contract_invalid`, `contractor_contract_duplicate`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated contract.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: "`contractor_contract_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: "`contractor_contract_duplicate`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Contractors]
+      operationId: deleteContractorContract
+      summary: Delete a contractor contract
+      description: "Requires company-wide `topology.manage`. Errors: `contractor_contract_not_found`."
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/documents:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: listContractorDocuments
+      summary: List compliance documents of a contractor
+      description: "Requires `topology.manage` (company-wide), `qms.issue.read.subtree`, or portal membership (`contractor.self.read`)."
+      responses:
+        "200":
+          description: Documents.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Contractors]
+      operationId: addContractorDocument
+      summary: Attach a compliance document to a contractor
+      description: "Requires company-wide `topology.manage`. Upload via Media first. Errors: `contractor_not_found`, `contractor_document_invalid`, `media_object_missing`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Created document.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: "`contractor_document_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/documents/{docId}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: docId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [Contractors]
+      operationId: deleteContractorDocument
+      summary: Delete a contractor document
+      description: "Requires company-wide `topology.manage`. Errors: `contractor_document_not_found`."
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/members:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: listContractorMembers
+      summary: List portal members of a contractor
+      description: "Requires company-wide `topology.manage`."
+      responses:
+        "200":
+          description: Members.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Contractors]
+      operationId: addContractorMember
+      summary: Grant a user portal access to a contractor
+      description: "Requires company-wide `topology.manage`. Errors: `contractor_not_found`, `contractor_member_invalid`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "204": { description: Added. }
+        "400":
+          description: "`contractor_member_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [Contractors]
+      operationId: removeContractorMember
+      summary: Revoke a user's portal access to a contractor
+      description: "Requires company-wide `topology.manage`. Errors: `contractor_member_not_found`."
+      responses:
+        "204": { description: Removed. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/portfolio:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: getContractorPortfolio
+      summary: List tents and components assigned to a contractor
+      description: "Requires `topology.manage` (company-wide), `qms.issue.read.subtree`, or portal membership (`contractor.self.read`)."
+      responses:
+        "200":
+          description: Portfolio items.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/kpi:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: getContractorKPI
+      summary: Get operational and QMS KPIs for a contractor
+      description: "Requires `topology.manage` (company-wide), `qms.issue.read.subtree`, or portal membership (`contractor.self.read`)."
+      responses:
+        "200":
+          description: KPI snapshot.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractor-portal/me:
+    get:
+      tags: [Contractors]
+      operationId: getContractorPortalMe
+      summary: Portal home for the signed-in contractor user
+      description: "Requires `contractor.self.read`. Returns every contractor the caller is a member of, with profile and KPIs."
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: Linked contractors.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractor-portal/{contractorId}/issues:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: contractorId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: listContractorPortalIssues
+      summary: List QMS issues on tents assigned to the contractor
+      description: "Requires portal membership (`contractor.self.read`) or company-wide `topology.manage`. Errors: `contractor_portal_forbidden`."
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, acknowledged, in_progress, resolved, closed, rejected] }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Portal issues.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /api/v1/media/uploads:
     post:

@@ -20,6 +20,9 @@ import (
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/api"
 	auditpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/audit/adapter/postgres"
+	contractorhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/adapter/http"
+	contractorpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/adapter/postgres"
+	contractorapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/argon2id"
 	identityhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/http"
 	identityjwt "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/jwt"
@@ -309,6 +312,22 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	)
 	// Human classification keeps an append-only history.
 	qmsIssues.WithClassificationLog(qmspg.NewClassificationLog(db))
+
+	// --- M9 Contractor Profiles, Contracts, Documents, Portfolio, KPI & Portal ---
+	contractorRepo := contractorpg.NewRepository(db)
+	contractorSvc := contractorapp.NewService(contractorapp.Deps{
+		Tx:          db,
+		Contractors: contractorRepo,
+		Profiles:    contractorRepo,
+		Contracts:   contractorRepo,
+		Documents:   contractorpg.NewDocumentRepository(db),
+		Members:     contractorRepo,
+		Analytics:   contractorRepo,
+		Objects:     mediaUploads,
+		Log:         auditLog,
+		Now:         time.Now,
+	})
+	contractorhttp.NewHandler(rsp, contractorSvc).Register(mux, guards.Tenant, guards.Authenticated)
 
 	qmsHandler := qmshttp.NewHandler(rsp, qmsIssues)
 	qmsHandler.Register(mux, guards.Tenant, guards.Authenticated)
