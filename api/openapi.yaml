@@ -109,6 +109,8 @@ tags:
       live under a tent and get `ARF-IRQ-C01-T010/AC-01` codes. Public scan: `GET /q/{token}` (no tenant header). See `docs/m6-qr.md`.
   - name: Contractors
     description: Contractor profiles, contracts, compliance documents, portfolio, KPIs, and portal.
+  - name: Announcements
+    description: Operational announcements targeted by scope or direct recipients, with read-acknowledgement tracking.
   - name: QMS
     description: |
       Shared quality module: a QMS report **is** an Issue. Staff with
@@ -2579,6 +2581,251 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/announcements/feed:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Announcements]
+      operationId: getAnnouncementFeed
+      summary: List published announcements targeted to the authenticated user
+      parameters:
+        - name: unread
+          in: query
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Feed items.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/announcements:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Announcements]
+      operationId: listAnnouncements
+      summary: List announcements in caller's publishable scope
+      description: "Requires `announcement.publish`."
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, published, archived] }
+        - name: priority
+          in: query
+          schema: { type: string, enum: [normal, urgent] }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Announcements.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Announcements]
+      operationId: createAnnouncement
+      summary: Create a draft or immediately published announcement
+      description: "Requires `announcement.publish` in the target scope. Errors: `announcement_invalid`, `announcement_scope_forbidden`, `invalid_id`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "201":
+          description: Created announcement.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid announcement payload.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/announcements/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Announcements]
+      operationId: getAnnouncement
+      summary: Get an announcement and its acknowledgement summary
+      description: "Accessible to publishers in scope or targeted recipients. Errors: `announcement_not_found`, `announcement_not_recipient`, `invalid_id`."
+      responses:
+        "200":
+          description: Announcement detail.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    patch:
+      tags: [Announcements]
+      operationId: updateAnnouncement
+      summary: Update a draft announcement
+      description: "Requires `announcement.publish` in scope. Only draft announcements may be edited. Errors: `announcement_invalid`, `announcement_state_conflict`, `announcement_not_found`, `invalid_id`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Updated announcement.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid announcement update.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: Announcement is not in draft state.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/announcements/{id}/publish:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Announcements]
+      operationId: publishAnnouncement
+      summary: Publish a draft announcement and materialize recipients
+      description: "Requires `announcement.publish` in scope. Errors: `announcement_state_conflict`, `announcement_invalid`, `announcement_not_found`, `invalid_id`."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Published announcement with recipient summary.
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid recipient list.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: Announcement is not in draft state.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/announcements/{id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Announcements]
+      operationId: archiveAnnouncement
+      summary: Archive an announcement
+      description: "Requires `announcement.publish` in scope. Errors: `announcement_state_conflict`, `announcement_not_found`, `invalid_id`."
+      responses:
+        "200":
+          description: Archived announcement.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: Announcement is already archived.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/announcements/{id}/recipients:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Announcements]
+      operationId: listAnnouncementRecipients
+      summary: List recipients and their acknowledgement status
+      description: "Requires `announcement.publish` in scope. Errors: `announcement_not_found`, `announcement_scope_forbidden`, `invalid_id`."
+      responses:
+        "200":
+          description: Recipients and summary.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/announcements/{id}/acknowledge:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Announcements]
+      operationId: acknowledgeAnnouncement
+      summary: Acknowledge reading a published announcement (idempotent)
+      description: "Requires caller to be a targeted recipient. Errors: `announcement_not_found`, `announcement_state_conflict`, `announcement_not_recipient`, `invalid_id`."
+      responses:
+        "200":
+          description: Acknowledgement timestamp.
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: Announcement is not published.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /api/v1/media/uploads:

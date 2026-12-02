@@ -19,6 +19,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/api"
+	announcementhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/announcement/adapter/http"
+	announcementpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/announcement/adapter/postgres"
+	announcementapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/announcement/app"
 	auditpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/audit/adapter/postgres"
 	contractorhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/adapter/http"
 	contractorpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/adapter/postgres"
@@ -328,6 +331,19 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		Now:         time.Now,
 	})
 	contractorhttp.NewHandler(rsp, contractorSvc).Register(mux, guards.Tenant, guards.Authenticated)
+
+	// --- M10 Announcements ---
+	announcementRepo := announcementpg.NewRepository(db)
+	announcementSvc := announcementapp.NewService(announcementapp.Deps{
+		Tx:            db,
+		Announcements: announcementRepo,
+		Recipients:    announcementRepo,
+		Audience:      announcementRepo,
+		Outbox:        announcementpg.NewOutboxWriter(db),
+		Log:           auditLog,
+		Now:           time.Now,
+	})
+	announcementhttp.NewHandler(rsp, announcementSvc).Register(mux, guards.Tenant, guards.Authenticated)
 
 	qmsHandler := qmshttp.NewHandler(rsp, qmsIssues)
 	qmsHandler.Register(mux, guards.Tenant, guards.Authenticated)
