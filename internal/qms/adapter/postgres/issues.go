@@ -158,6 +158,9 @@ func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domai
 	if f.Classification != "" {
 		where += " AND i.classification_state = " + arg(f.Classification)
 	}
+	if f.Category != "" {
+		where += " AND i.category = " + arg(f.Category)
+	}
 	if f.ReportedBy != uuid.Nil {
 		where += " AND i.reported_by = " + arg(f.ReportedBy)
 	}

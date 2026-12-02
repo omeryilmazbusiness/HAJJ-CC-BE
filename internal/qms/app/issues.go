@@ -50,6 +50,7 @@ type IssueFilter struct {
 	Visible        scope.Set
 	Status         string
 	Classification string    // classification state, e.g. manual
+	Category       string    // triage category, e.g. hvac
 	InboxFor       uuid.UUID // recipient inbox
 	ReportedBy     uuid.UUID
 	CampID         uuid.UUID
@@ -237,13 +238,13 @@ func (s *Issues) List(ctx context.Context, f IssueFilter) ([]*domain.Issue, erro
 	return rows, err
 }
 
-func (s *Issues) Inbox(ctx context.Context, status, classification string, after uuid.UUID, limit int) ([]*domain.Issue, error) {
+func (s *Issues) Inbox(ctx context.Context, status, classification, category string, after uuid.UUID, limit int) ([]*domain.Issue, error) {
 	actor, err := caller(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return s.List(ctx, IssueFilter{
-		InboxFor: actor.UserID, Status: status, Classification: classification, After: after, Limit: limit,
+		InboxFor: actor.UserID, Status: status, Classification: classification, Category: category, After: after, Limit: limit,
 	})
 }
 

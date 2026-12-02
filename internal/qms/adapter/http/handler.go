@@ -98,11 +98,16 @@ func classificationFilter(q *httpx.Query) string {
 	return q.OneOf("classification", domain.ClassNone, domain.ClassManual, domain.ClassReviewed, "")
 }
 
+func categoryFilter(q *httpx.Query) string {
+	return q.OneOf("category", append(append([]string{}, domain.Categories...), "")...)
+}
+
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.ParseQuery(r)
 	f := app.IssueFilter{
 		Status:         statusFilter(q),
 		Classification: classificationFilter(q),
+		Category:       categoryFilter(q),
 		After:          q.Cursor(), Limit: q.Limit(app.MaxPageSize),
 	}
 	if mine := q.Text("mine", 8); mine == "1" || mine == "true" {
@@ -122,12 +127,12 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) inbox(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.ParseQuery(r)
-	status, classification := statusFilter(q), classificationFilter(q)
+	status, classification, category := statusFilter(q), classificationFilter(q), categoryFilter(q)
 	after, limit := q.Cursor(), q.Limit(app.MaxPageSize)
 	if err := q.Err(); err != nil {
 		return err
 	}
-	rows, err := h.issues.Inbox(r.Context(), status, classification, after, limit)
+	rows, err := h.issues.Inbox(r.Context(), status, classification, category, after, limit)
 	if err != nil {
 		return err
 	}

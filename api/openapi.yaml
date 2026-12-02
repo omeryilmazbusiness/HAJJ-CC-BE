@@ -2783,6 +2783,9 @@ paths:
         - name: classification
           in: query
           schema: { type: string, enum: [none, manual, reviewed] }
+        - name: category
+          in: query
+          schema: { type: string, enum: [structure, hvac, electrical, plumbing, lighting, furnishing, cleanliness, safety, other] }
         - name: mine
           in: query
           schema: { type: string, enum: ["true", "1"] }
@@ -2856,6 +2859,9 @@ paths:
         - name: classification
           in: query
           schema: { type: string, enum: [none, manual, reviewed] }
+        - name: category
+          in: query
+          schema: { type: string, enum: [structure, hvac, electrical, plumbing, lighting, furnishing, cleanliness, safety, other] }
       responses:
         "200":
           description: Inbox.
