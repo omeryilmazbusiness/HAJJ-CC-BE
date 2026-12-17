@@ -26,11 +26,11 @@ const (
 )
 
 type Config struct {
-	Env      string
+	Env string
 	// APIDocsEnabled serves /docs and /openapi.yaml. Always on in development;
 	// elsewhere only when API_DOCS_ENABLED=true.
 	APIDocsEnabled bool
-	HTTPAddr string
+	HTTPAddr       string
 
 	// DatabaseURL must point at a restricted role: the API refuses to start
 	// with a role that bypasses row-level security.
