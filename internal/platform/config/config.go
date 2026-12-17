@@ -27,6 +27,9 @@ const (
 
 type Config struct {
 	Env      string
+	// APIDocsEnabled serves /docs and /openapi.yaml. Always on in development;
+	// elsewhere only when API_DOCS_ENABLED=true.
+	APIDocsEnabled bool
 	HTTPAddr string
 
 	// DatabaseURL must point at a restricted role: the API refuses to start
@@ -131,6 +134,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg := Config{
 		Env:              orDefault(getenv("APP_ENV"), EnvDevelopment),
+		APIDocsEnabled:   strings.EqualFold(strings.TrimSpace(getenv("API_DOCS_ENABLED")), "true"),
 		HTTPAddr:         orDefault(getenv("HTTP_ADDR"), listenAddr(getenv("PORT"), ":8090")),
 		DatabaseURL:      getenv("DATABASE_URL"),
 		PlatformAPIKey:   getenv("PLATFORM_API_KEY"),

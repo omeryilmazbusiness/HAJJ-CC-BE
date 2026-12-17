@@ -436,14 +436,16 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	}))
-	mux.Handle("GET /openapi.yaml", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/yaml")
-		_, _ = w.Write(api.OpenAPI)
-	}))
-	mux.Handle("GET /docs", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(api.SwaggerUI)
-	}))
+	if cfg.Env == config.EnvDevelopment || cfg.APIDocsEnabled {
+		mux.Handle("GET /openapi.yaml", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/yaml")
+			_, _ = w.Write(api.OpenAPI)
+		}))
+		mux.Handle("GET /docs", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(api.SwaggerUI)
+		}))
+	}
 
 	var apiLimiter *httpx.RateLimiter
 	if cfg.RateLimitAPIPerMinute > 0 {
@@ -460,8 +462,32 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		// CORS runs before the limits so that a refusal still carries the
 		// headers a browser needs to show it to the calling page.
 		httpx.CORS(cors),
+		securityHeaders(cfg.Env != config.EnvDevelopment),
 		exceptProbes(httpx.RateLimit(rsp, apiLimiter, httpx.ByClientIP)),
 	), nil
+}
+
+// securityHeaders marks every API answer as data that must not be sniffed,
+// framed or cached by intermediaries, and (outside development, where TLS is
+// terminated at the edge) tells browsers to keep using HTTPS. The docs page
+// is development-only and loads its own assets, so it is left alone.
+func securityHeaders(hsts bool) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Cross-Origin-Resource-Policy", "same-site")
+			if r.URL.Path != "/docs" {
+				h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+			}
+			if hsts {
+				h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // exceptProbes keeps a middleware away from the health endpoints: an
