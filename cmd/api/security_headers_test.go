@@ -10,7 +10,9 @@ func TestSecurityHeaders(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 
 	rec := httptest.NewRecorder()
-	securityHeaders(true)(ok).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	securityHeaders()(ok).ServeHTTP(rec, req)
 	for k, want := range map[string]string{
 		"X-Content-Type-Options":    "nosniff",
 		"X-Frame-Options":           "DENY",
@@ -24,9 +26,9 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	securityHeaders(false)(ok).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/docs", nil))
+	securityHeaders()(ok).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/docs", nil))
 	if rec.Header().Get("Strict-Transport-Security") != "" {
-		t.Error("HSTS must be off in development")
+		t.Error("HSTS must not be sent over plain HTTP")
 	}
 	if rec.Header().Get("Content-Security-Policy") != "" {
 		t.Error("the docs page must not get the API CSP")

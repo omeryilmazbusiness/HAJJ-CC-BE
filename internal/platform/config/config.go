@@ -27,8 +27,8 @@ const (
 
 type Config struct {
 	Env string
-	// APIDocsEnabled serves /docs and /openapi.yaml. Always on in development;
-	// elsewhere only when API_DOCS_ENABLED=true.
+	// APIDocsEnabled serves /docs and /openapi.yaml. API_DOCS_ENABLED=true or
+	// false decides; unset means on in development and off elsewhere.
 	APIDocsEnabled bool
 	HTTPAddr       string
 
@@ -134,7 +134,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg := Config{
 		Env:              orDefault(getenv("APP_ENV"), EnvDevelopment),
-		APIDocsEnabled:   strings.EqualFold(strings.TrimSpace(getenv("API_DOCS_ENABLED")), "true"),
+		APIDocsEnabled:   docsEnabled(getenv("API_DOCS_ENABLED"), orDefault(getenv("APP_ENV"), EnvDevelopment)),
 		HTTPAddr:         orDefault(getenv("HTTP_ADDR"), listenAddr(getenv("PORT"), ":8090")),
 		DatabaseURL:      getenv("DATABASE_URL"),
 		PlatformAPIKey:   getenv("PLATFORM_API_KEY"),
@@ -396,4 +396,16 @@ func parsePrefix(v string) (netip.Prefix, error) {
 		return netip.Prefix{}, err
 	}
 	return netip.PrefixFrom(addr, addr.BitLen()), nil
+}
+
+// docsEnabled decides whether the API documentation is served: an explicit
+// true or false wins, otherwise only development serves it.
+func docsEnabled(raw, env string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	return env == EnvDevelopment
 }
