@@ -2,4 +2,6 @@
 .env
 *.test
 *.out
+*.exe
+*.exe~
 .DS_Store
