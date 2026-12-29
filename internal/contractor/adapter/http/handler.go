@@ -2,6 +2,9 @@
 package http
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -71,6 +74,9 @@ type profileBody struct {
 	ContactPhone   string `json:"contact_phone"`
 	Address        string `json:"address"`
 	Notes          string `json:"notes"`
+	TradeGroup     string `json:"trade_group"`
+	Work           string `json:"work"`
+	LicenceNo      string `json:"licence_no"`
 }
 
 type profileResponse struct {
@@ -83,7 +89,23 @@ type profileResponse struct {
 	ContactPhone   string    `json:"contact_phone"`
 	Address        string    `json:"address"`
 	Notes          string    `json:"notes"`
+	TradeGroup     string    `json:"trade_group"`
+	Work           string    `json:"work"`
+	LicenceNo      string    `json:"licence_no"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// NewContractorProfile saves the profile that came along with a new contractor.
+// It joins the transaction of ctx, so both are stored or neither.
+func (h *Handler) NewContractorProfile(ctx context.Context, contractorID uuid.UUID, raw json.RawMessage) error {
+	var body profileBody
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		return domain.ErrProfileInvalid.Wrap(err)
+	}
+	_, err := h.svc.UpsertProfile(ctx, contractorID, domain.ProfileFields(body))
+	return err
 }
 
 func (h *Handler) getProfile(w http.ResponseWriter, r *http.Request) error {
@@ -107,11 +129,7 @@ func (h *Handler) putProfile(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	p, err := h.svc.UpsertProfile(r.Context(), id, app.UpsertProfileCommand{
-		LegalName: req.LegalName, RegistrationNo: req.RegistrationNo, TaxID: req.TaxID,
-		ContactName: req.ContactName, ContactEmail: req.ContactEmail, ContactPhone: req.ContactPhone,
-		Address: req.Address, Notes: req.Notes,
-	})
+	p, err := h.svc.UpsertProfile(r.Context(), id, domain.ProfileFields(req))
 	if err != nil {
 		return err
 	}
@@ -506,7 +524,8 @@ func mapProfile(p domain.Profile) profileResponse {
 	return profileResponse{
 		ContractorID: p.ContractorID, LegalName: p.LegalName, RegistrationNo: p.RegistrationNo,
 		TaxID: p.TaxID, ContactName: p.ContactName, ContactEmail: p.ContactEmail,
-		ContactPhone: p.ContactPhone, Address: p.Address, Notes: p.Notes, UpdatedAt: p.UpdatedAt,
+		ContactPhone: p.ContactPhone, Address: p.Address, Notes: p.Notes,
+		TradeGroup: p.TradeGroup, Work: p.Work, LicenceNo: p.LicenceNo, UpdatedAt: p.UpdatedAt,
 	}
 }
 

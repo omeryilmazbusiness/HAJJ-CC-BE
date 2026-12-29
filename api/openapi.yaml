@@ -2104,7 +2104,7 @@ paths:
       tags: [Topology]
       operationId: createContractor
       summary: Create a contractor
-      description: "Requires `topology.manage`. Errors: `contractor_invalid`, `contractor_name_taken`, `out_of_scope`."
+      description: "Requires `topology.manage`. With `profile`, both are stored or neither. Errors: `contractor_invalid`, `contractor_profile_invalid`, `contractor_name_taken`, `out_of_scope`."
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:
@@ -2112,7 +2112,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ContractorRequest"
+              $ref: "#/components/schemas/NewContractorRequest"
       responses:
         "201":
           description: The contractor was created.
@@ -2121,7 +2121,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Contractor"
         "400":
-          description: "`contractor_invalid` or a malformed request."
+          description: "`contractor_invalid`, `contractor_profile_invalid` or a malformed request."
           content:
             application/problem+json:
               schema:
@@ -2283,7 +2283,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema: { $ref: "#/components/schemas/ContractorProfileFields" }
       responses:
         "200":
           description: Saved profile.
@@ -6606,6 +6606,32 @@ components:
       properties:
         name: { type: string }
         status: { type: string, enum: [active, inactive] }
+    NewContractorRequest:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [active, inactive] }
+        profile:
+          $ref: "#/components/schemas/ContractorProfileFields"
+    ContractorProfileFields:
+      type: object
+      description: A field that is left out is stored as empty.
+      properties:
+        legal_name: { type: string, maxLength: 200 }
+        registration_no: { type: string, maxLength: 100 }
+        tax_id: { type: string, maxLength: 100 }
+        contact_name: { type: string, maxLength: 160 }
+        contact_email: { type: string, maxLength: 160 }
+        contact_phone: { type: string, maxLength: 60 }
+        address: { type: string, maxLength: 500 }
+        notes: { type: string, maxLength: 2000 }
+        trade_group:
+          type: string
+          description: Group in the contractor directory; empty while unknown.
+          enum: ["", structures_hvac, textiles_interiors, catering_disposables, safety_hygiene]
+        work: { type: string, maxLength: 200, description: What the firm does, in a few words. }
+        licence_no: { type: string, maxLength: 100 }
     ContractorPage:
       type: object
       required: [items, next_cursor]

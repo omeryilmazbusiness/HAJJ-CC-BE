@@ -49,10 +49,11 @@ func (r *Repository) Load(ctx context.Context, contractorID uuid.UUID) (domain.P
 	}
 	var p domain.Profile
 	err = q.QueryRow(ctx, `SELECT tenant_id, contractor_id, legal_name, registration_no, tax_id,
-		contact_name, contact_email, contact_phone, address, notes, updated_at
+		contact_name, contact_email, contact_phone, address, notes, trade_group, work, licence_no, updated_at
 		FROM contractor_profiles WHERE contractor_id=$1`, contractorID).
 		Scan(&p.TenantID, &p.ContractorID, &p.LegalName, &p.RegistrationNo, &p.TaxID,
-			&p.ContactName, &p.ContactEmail, &p.ContactPhone, &p.Address, &p.Notes, &p.UpdatedAt)
+			&p.ContactName, &p.ContactEmail, &p.ContactPhone, &p.Address, &p.Notes,
+			&p.TradeGroup, &p.Work, &p.LicenceNo, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Profile{}, false, nil
 	}
@@ -70,8 +71,8 @@ func (r *Repository) Save(ctx context.Context, p domain.Profile) error {
 	}
 	_, err = q.Exec(ctx, `INSERT INTO contractor_profiles
 		(tenant_id, contractor_id, legal_name, registration_no, tax_id,
-		 contact_name, contact_email, contact_phone, address, notes, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		 contact_name, contact_email, contact_phone, address, notes, trade_group, work, licence_no, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		ON CONFLICT (tenant_id, contractor_id) DO UPDATE SET
 			legal_name=EXCLUDED.legal_name,
 			registration_no=EXCLUDED.registration_no,
@@ -81,9 +82,13 @@ func (r *Repository) Save(ctx context.Context, p domain.Profile) error {
 			contact_phone=EXCLUDED.contact_phone,
 			address=EXCLUDED.address,
 			notes=EXCLUDED.notes,
+			trade_group=EXCLUDED.trade_group,
+			work=EXCLUDED.work,
+			licence_no=EXCLUDED.licence_no,
 			updated_at=EXCLUDED.updated_at`,
 		p.TenantID, p.ContractorID, p.LegalName, p.RegistrationNo, p.TaxID,
-		p.ContactName, p.ContactEmail, p.ContactPhone, p.Address, p.Notes, p.UpdatedAt.UTC())
+		p.ContactName, p.ContactEmail, p.ContactPhone, p.Address, p.Notes,
+		p.TradeGroup, p.Work, p.LicenceNo, p.UpdatedAt.UTC())
 	if err != nil {
 		return fmt.Errorf("save contractor profile: %w", err)
 	}

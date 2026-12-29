@@ -52,8 +52,12 @@ func TestContractorProfileContractsDocumentsMembersAndRLS(t *testing.T) {
 	now := time.Now().UTC()
 
 	// 1. Profile upsert & load
-	prof, err := domain.NewProfile(tenantA, cidA, "Al-Noor HVAC LLC", "CR-40301", "30001234",
-		"Khalid", "khalid@alnoor.sa", "+966501112233", "Makkah", "Main HVAC vendor", now)
+	prof, err := domain.NewProfile(tenantA, cidA, domain.ProfileFields{
+		LegalName: "Al-Noor HVAC LLC", RegistrationNo: "CR-40301", TaxID: "30001234",
+		ContactName: "Khalid", ContactEmail: "khalid@alnoor.sa", ContactPhone: "+966501112233",
+		Address: "Makkah", Notes: "Main HVAC vendor",
+		TradeGroup: domain.TradeStructuresHVAC, Work: "Cooling", LicenceNo: "LIC-SA 1",
+	}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
