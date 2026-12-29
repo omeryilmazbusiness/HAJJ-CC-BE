@@ -25,6 +25,8 @@ func NewReadyHandler(rsp *httpx.Responder, ready *app.ReadyIssues) *ReadyHandler
 func (h *ReadyHandler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware) {
 	manage := append(append([]httpx.Middleware{}, authenticated...), httpx.RequirePermission(h.rsp, authz.QMSIssueManage))
 	mux.Handle("POST /api/v1/qms/ready-issues", httpx.Chain(h.rsp.Handle(h.create), manage...))
+	mux.Handle("PUT /api/v1/qms/ready-issues/{id}", httpx.Chain(h.rsp.Handle(h.update), manage...))
+	mux.Handle("DELETE /api/v1/qms/ready-issues/{id}", httpx.Chain(h.rsp.Handle(h.remove), manage...))
 	mux.Handle("GET /api/v1/qms/ready-issues", httpx.Chain(h.rsp.Handle(h.list), authenticated...))
 }
 
@@ -69,6 +71,49 @@ func (h *ReadyHandler) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.JSON(w, http.StatusCreated, mapReady(issue))
+}
+
+func readyID(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return uuid.Nil, domain.ErrReadyIssueNotFound
+	}
+	return id, nil
+}
+
+type readyChange struct {
+	Name     string `json:"name"`
+	NameAR   string `json:"name_ar"`
+	Icon     string `json:"icon"`
+	Severity string `json:"severity"`
+}
+
+func (h *ReadyHandler) update(w http.ResponseWriter, r *http.Request) error {
+	id, err := readyID(r)
+	if err != nil {
+		return err
+	}
+	var req readyChange
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	issue, err := h.ready.Update(r.Context(), id, app.ReadyIssueCommand{Name: req.Name, NameAR: req.NameAR, Icon: req.Icon, Severity: req.Severity})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, mapReady(issue))
+}
+
+func (h *ReadyHandler) remove(w http.ResponseWriter, r *http.Request) error {
+	id, err := readyID(r)
+	if err != nil {
+		return err
+	}
+	if err := h.ready.Delete(r.Context(), id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (h *ReadyHandler) list(w http.ResponseWriter, r *http.Request) error {

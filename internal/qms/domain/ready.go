@@ -26,6 +26,7 @@ var (
 	readyIcon = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
 	ErrReadyIssueInvalid   = apperr.Invalid("qms_ready_issue_invalid", "Ready issue data is invalid.")
+	ErrReadyIssueNotFound  = apperr.NotFound("qms_ready_issue_not_found", "Ready issue not found.")
 	ErrReadyIssueExists    = apperr.Conflict("qms_ready_issue_exists", "A ready issue with this id already exists.")
 	ErrReadyIssueNameTaken = apperr.Conflict("qms_ready_issue_name_taken", "This thing already has a ready issue with this name.")
 )
@@ -45,15 +46,24 @@ type ReadyIssue struct {
 	UpdatedAt time.Time
 }
 
-// NewReadyIssue validates a ready issue. Without an Arabic name the English one
-// stands in, so the button is never empty.
 func NewReadyIssue(id, tenantID, by uuid.UUID, item, name, nameAR, icon, severity string, now time.Time) (*ReadyIssue, error) {
+	now = now.UTC()
+	issue := &ReadyIssue{ID: id, TenantID: tenantID, Item: item, CreatedBy: by, CreatedAt: now}
+	if err := issue.Update(name, nameAR, icon, severity, now); err != nil {
+		return nil, err
+	}
+	return issue, nil
+}
+
+// Update replaces everything but the thing it belongs to. Without an Arabic name
+// the English one stands in, so the button is never empty.
+func (x *ReadyIssue) Update(name, nameAR, icon, severity string, now time.Time) error {
 	name, nameAR = strings.TrimSpace(name), strings.TrimSpace(nameAR)
 	if nameAR == "" {
 		nameAR = name
 	}
 	fields := map[string]string{}
-	if !slices.Contains(ReadyItems, item) {
+	if !slices.Contains(ReadyItems, x.Item) {
 		fields["item"] = "is not a thing that ready issues are kept for"
 	}
 	tooLong := fmt.Sprintf("must be at most %d characters", maxReadyName)
@@ -72,11 +82,8 @@ func NewReadyIssue(id, tenantID, by uuid.UUID, item, name, nameAR, icon, severit
 		fields["severity"] = "must be low, normal, high or critical"
 	}
 	if len(fields) > 0 {
-		return nil, ErrReadyIssueInvalid.WithFields(fields)
+		return ErrReadyIssueInvalid.WithFields(fields)
 	}
-	now = now.UTC()
-	return &ReadyIssue{
-		ID: id, TenantID: tenantID, Item: item, Name: name, NameAR: nameAR, Icon: icon,
-		Severity: severity, CreatedBy: by, CreatedAt: now, UpdatedAt: now,
-	}, nil
+	x.Name, x.NameAR, x.Icon, x.Severity, x.UpdatedAt = name, nameAR, icon, severity, now.UTC()
+	return nil
 }

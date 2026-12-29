@@ -149,6 +149,66 @@ func (s *Tasks) Create(ctx context.Context, in CreateTask) (*domain.Task, error)
 	return task, nil
 }
 
+// UpdateTask is everything about a task that can be changed later.
+type UpdateTask struct {
+	Title        string
+	Description  string
+	Priority     string
+	Program      string
+	SLAProfileID uuid.UUID
+	AssigneeID   uuid.UUID
+}
+
+// Update changes a task that is not closed. Another assignee needs task.assign
+// too and is announced as in Assign.
+func (s *Tasks) Update(ctx context.Context, id uuid.UUID, in UpdateTask) (*domain.Task, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var task *domain.Task
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		if task, err = s.tasks.LockByID(ctx, id); err != nil {
+			return err
+		}
+		if err := ensureCreatable(actor, task.Path); err != nil {
+			return err
+		}
+		reassigned := in.AssigneeID != task.AssigneeID
+		if reassigned {
+			if err := ensureAssignable(actor, task.Path, domain.ErrTaskNotFound); err != nil {
+				return err
+			}
+		}
+		var profile *domain.SLAProfile
+		if in.SLAProfileID != uuid.Nil {
+			if profile, err = s.profiles.FindByID(ctx, in.SLAProfileID); err != nil {
+				return err
+			}
+		}
+		before := taskRecord(task)
+		if err := task.Update(domain.TaskAttributes{
+			Title: in.Title, Description: in.Description, Priority: in.Priority, Program: in.Program,
+			ExternalCode: task.ExternalCode, SLAProfileID: in.SLAProfileID, AssigneeID: in.AssigneeID,
+		}, profile, s.now()); err != nil {
+			return err
+		}
+		if err := s.tasks.Update(ctx, task); err != nil {
+			return err
+		}
+		if reassigned {
+			if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAssigned, taskPayload(task), s.now()); err != nil {
+				return err
+			}
+		}
+		return s.record(ctx, actor, entityTask, didUpdate, id, before, taskRecord(task), nil)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
 func (s *Tasks) Assign(ctx context.Context, id, assigneeID uuid.UUID) (*domain.Task, error) {
 	actor, err := caller(ctx)
 	if err != nil {
