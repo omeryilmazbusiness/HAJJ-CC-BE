@@ -64,17 +64,6 @@ func NewService(d Deps) *Service {
 
 // --- Profile ---
 
-type UpsertProfileCommand struct {
-	LegalName      string
-	RegistrationNo string
-	TaxID          string
-	ContactName    string
-	ContactEmail   string
-	ContactPhone   string
-	Address        string
-	Notes          string
-}
-
 func (s *Service) GetProfile(ctx context.Context, contractorID uuid.UUID) (domain.Profile, error) {
 	actor, err := caller(ctx)
 	if err != nil {
@@ -102,18 +91,13 @@ func (s *Service) GetProfile(ctx context.Context, contractorID uuid.UUID) (domai
 	return out, err
 }
 
-func (s *Service) UpsertProfile(ctx context.Context, contractorID uuid.UUID, cmd UpsertProfileCommand) (domain.Profile, error) {
+func (s *Service) UpsertProfile(ctx context.Context, contractorID uuid.UUID, fields domain.ProfileFields) (domain.Profile, error) {
 	actor, err := requireManager(ctx)
 	if err != nil {
 		return domain.Profile{}, err
 	}
 	now := s.now().UTC()
-	p, err := domain.NewProfile(
-		actor.TenantID, contractorID,
-		cmd.LegalName, cmd.RegistrationNo, cmd.TaxID,
-		cmd.ContactName, cmd.ContactEmail, cmd.ContactPhone,
-		cmd.Address, cmd.Notes, now,
-	)
+	p, err := domain.NewProfile(actor.TenantID, contractorID, fields, now)
 	if err != nil {
 		return domain.Profile{}, err
 	}

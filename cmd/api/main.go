@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -234,6 +235,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	tents := topologypg.NewTentRepository(db)
 	contractors := topologypg.NewContractorRepository(db)
 	locator := topologyapp.NewLocator(sectors, regions, camps, tents)
+	var contractorHandler *contractorhttp.Handler
 	topologyhttp.NewHandler(rsp,
 		topologyapp.NewSeasons(db, seasons, auditLog, time.Now),
 		topologyapp.NewSectors(db, sectors, tents, auditLog, time.Now),
@@ -241,6 +243,10 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		topologyapp.NewCamps(db, regions, seasons, camps, auditLog, time.Now),
 		topologyapp.NewTents(db, camps, sectors, regions, contractors, seasons, tents, auditLog, time.Now),
 		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
+		// The contractor module is built further down, once the storage exists.
+		func(ctx context.Context, id uuid.UUID, profile json.RawMessage) error {
+			return contractorHandler.NewContractorProfile(ctx, id, profile)
+		},
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- media / object storage (Railway Buckets) + QR ---
@@ -346,7 +352,8 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		Log:         auditLog,
 		Now:         time.Now,
 	})
-	contractorhttp.NewHandler(rsp, contractorSvc).Register(mux, guards.Tenant, guards.Authenticated)
+	contractorHandler = contractorhttp.NewHandler(rsp, contractorSvc)
+	contractorHandler.Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- M10 Announcements ---
 	announcementRepo := announcementpg.NewRepository(db)

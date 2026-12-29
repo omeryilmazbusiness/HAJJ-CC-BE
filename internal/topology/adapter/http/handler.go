@@ -4,6 +4,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -24,13 +25,19 @@ type Handler struct {
 	camps       *app.Camps
 	tents       *app.Tents
 	contractors *app.Contractors
+	newProfile  ProfileWriter
 }
 
+// ProfileWriter stores the extended profile sent along with a new contractor,
+// inside the transaction of ctx. The profile belongs to another module.
+type ProfileWriter func(ctx context.Context, contractorID uuid.UUID, profile json.RawMessage) error
+
 func NewHandler(rsp *httpx.Responder, seasons *app.Seasons, sectors *app.Sectors, regions *app.Regions,
-	camps *app.Camps, tents *app.Tents, contractors *app.Contractors) *Handler {
+	camps *app.Camps, tents *app.Tents, contractors *app.Contractors, newProfile ProfileWriter) *Handler {
 	return &Handler{
 		rsp: rsp, seasons: seasons, sectors: sectors, regions: regions,
 		camps: camps, tents: tents, contractors: contractors,
+		newProfile: newProfile,
 	}
 }
 

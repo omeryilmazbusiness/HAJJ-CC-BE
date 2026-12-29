@@ -22,6 +22,12 @@ func NewContractors(tx Transactor, contractors contractorStore, log audit.Record
 }
 
 func (s *Contractors) Create(ctx context.Context, name, status string) (*domain.Contractor, error) {
+	return s.CreateWith(ctx, name, status, nil)
+}
+
+// CreateWith also runs with in the same transaction, for what other modules
+// keep about the firm. When it fails, the contractor is not stored either.
+func (s *Contractors) CreateWith(ctx context.Context, name, status string, with func(ctx context.Context, id uuid.UUID) error) (*domain.Contractor, error) {
 	actor, err := caller(ctx)
 	if err != nil {
 		return nil, err
@@ -41,7 +47,13 @@ func (s *Contractors) Create(ctx context.Context, name, status string) (*domain.
 		if err := s.contractors.Insert(ctx, contractor); err != nil {
 			return err
 		}
-		return s.record(ctx, actor, entityContractor, didCreate, id, nil, contractorRecord(contractor), nil)
+		if err := s.record(ctx, actor, entityContractor, didCreate, id, nil, contractorRecord(contractor), nil); err != nil {
+			return err
+		}
+		if with == nil {
+			return nil
+		}
+		return with(ctx, id)
 	})
 	if err != nil {
 		return nil, err

@@ -12,17 +12,22 @@ import (
 
 func TestNewProfileValidation(t *testing.T) {
 	now := time.Now().UTC()
-	p, err := domain.NewProfile(uuid.New(), uuid.New(), "Al-Noor HVAC LLC", "CR-1234", "TAX-99",
-		"Ahmed", "ops@alnoor.sa", "+966500000000", "Makkah", "24/7 support", now)
+	p, err := domain.NewProfile(uuid.New(), uuid.New(), domain.ProfileFields{
+		LegalName: "Al-Noor HVAC LLC", ContactEmail: "ops@alnoor.sa", Notes: "24/7 support",
+		TradeGroup: domain.TradeStructuresHVAC, Work: " Cooling ", LicenceNo: "LIC-SA 1",
+	}, now)
 	if err != nil {
 		t.Fatalf("valid profile: %v", err)
 	}
-	if p.LegalName != "Al-Noor HVAC LLC" || p.ContactEmail != "ops@alnoor.sa" {
+	if p.LegalName != "Al-Noor HVAC LLC" || p.ContactEmail != "ops@alnoor.sa" || p.Work != "Cooling" {
 		t.Fatalf("unexpected profile: %+v", p)
 	}
 
-	if _, err := domain.NewProfile(uuid.New(), uuid.New(), "X", "", "", "", "not-an-email", "", "", "", now); !errors.Is(err, domain.ErrProfileInvalid) {
+	if _, err := domain.NewProfile(uuid.New(), uuid.New(), domain.ProfileFields{ContactEmail: "not-an-email"}, now); !errors.Is(err, domain.ErrProfileInvalid) {
 		t.Fatalf("bad email: got %v, want ErrProfileInvalid", err)
+	}
+	if _, err := domain.NewProfile(uuid.New(), uuid.New(), domain.ProfileFields{TradeGroup: "tents"}, now); !errors.Is(err, domain.ErrProfileInvalid) {
+		t.Fatalf("unknown group: got %v, want ErrProfileInvalid", err)
 	}
 }
 

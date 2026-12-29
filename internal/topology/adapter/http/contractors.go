@@ -1,6 +1,8 @@
 package http
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -13,6 +15,11 @@ import (
 type contractorRequest struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
+}
+
+type newContractorRequest struct {
+	contractorRequest
+	Profile json.RawMessage `json:"profile"`
 }
 
 type contractorResponse struct {
@@ -63,11 +70,15 @@ func (h *Handler) getContractor(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) createContractor(w http.ResponseWriter, r *http.Request) error {
-	var req contractorRequest
+	var req newContractorRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	c, err := h.contractors.Create(r.Context(), req.Name, req.Status)
+	var with func(context.Context, uuid.UUID) error
+	if len(req.Profile) > 0 && h.newProfile != nil {
+		with = func(ctx context.Context, id uuid.UUID) error { return h.newProfile(ctx, id, req.Profile) }
+	}
+	c, err := h.contractors.CreateWith(r.Context(), req.Name, req.Status, with)
 	if err != nil {
 		return err
 	}
