@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
@@ -196,6 +197,74 @@ func (s *QRService) CreateAsset(ctx context.Context, tentID uuid.UUID, kind, loc
 	return asset, label, err
 }
 
+// uploadsAtOnce is how many label images one import stores side by side.
+const uploadsAtOnce = 16
+
+// AssetWithLabel is a new asset and its QR.
+type AssetWithLabel struct {
+	Asset *domain.SiteAsset
+	Label *domain.QRLabel
+}
+
+// ImportAssets registers many assets under a tent and issues their QRs: all
+// of them, or none.
+func (s *QRService) ImportAssets(ctx context.Context, tentID uuid.UUID, rows []domain.AssetInput) ([]AssetWithLabel, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var place domain.PlaceRef
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		var path scope.Path
+		var err error
+		if place, path, err = s.places.TentPlace(ctx, tentID); err != nil {
+			return err
+		}
+		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
+			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	assets, err := domain.NewSiteAssets(actor.TenantID, place, rows, s.newID, s.now())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AssetWithLabel, len(assets))
+	// The images are stored before the transaction, so that no database
+	// connection waits for them. One left behind by a refused import is unused.
+	group, uploads := errgroup.WithContext(ctx)
+	group.SetLimit(uploadsAtOnce)
+	for i, asset := range assets {
+		label, err := s.newLabel(actor, domain.PurposeAsset, place, asset)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = AssetWithLabel{Asset: asset, Label: label}
+		group.Go(func() error { return s.storeImage(uploads, label) })
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		for _, row := range out {
+			if err := s.assets.Insert(ctx, row.Asset); err != nil {
+				return err
+			}
+			if err := s.labels.Insert(ctx, row.Label); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ListAssets returns equipment in a tent the caller can see.
 func (s *QRService) ListAssets(ctx context.Context, tentID uuid.UUID) ([]*domain.SiteAsset, error) {
 	actor, err := caller(ctx)
@@ -335,19 +404,28 @@ func (s *QRService) ensureOne(ctx context.Context, actor authz.Principal, purpos
 		return nil, err
 	}
 
-	assetPlace := ""
+	var asset *domain.SiteAsset
 	if purpose == domain.PurposeAsset {
-		asset, err := s.assets.FindByID(ctx, assetID)
-		if err != nil {
+		var err error
+		if asset, err = s.assets.FindByID(ctx, assetID); err != nil {
 			return nil, err
 		}
-		assetPlace = asset.PlaceCode
-		place.TentID = asset.TentID
-		place.CampID = asset.CampID
-		place.RegionID = asset.RegionID
-		place.SectorID = asset.SectorID
 	}
+	label, err := s.newLabel(actor, purpose, place, asset)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.storeImage(ctx, label); err != nil {
+		return nil, err
+	}
+	if err := s.labels.Insert(ctx, label); err != nil {
+		return nil, err
+	}
+	return label, nil
+}
 
+// newLabel builds the label of a place, or of an asset when one is given.
+func (s *QRService) newLabel(actor authz.Principal, purpose string, place domain.PlaceRef, asset *domain.SiteAsset) (*domain.QRLabel, error) {
 	id, err := s.newID()
 	if err != nil {
 		return nil, err
@@ -356,39 +434,38 @@ func (s *QRService) ensureOne(ctx context.Context, actor authz.Principal, purpos
 	if err != nil {
 		return nil, err
 	}
-	placeCode := domain.PlaceCodeForPurpose(purpose, place, assetPlace)
-	labelText := domain.LabelTextFor(purpose, placeCode, place.Name)
-	if purpose == domain.PurposeAsset {
-		if asset, err := s.assets.FindByID(ctx, assetID); err == nil {
-			labelText = domain.LabelTextFor(purpose, placeCode, asset.Name)
-		}
+	assetID, assetPlace, name := uuid.Nil, "", place.Name
+	if asset != nil {
+		assetID, assetPlace, name = asset.ID, asset.PlaceCode, asset.Name
+		place.SectorID, place.RegionID, place.CampID, place.TentID = asset.SectorID, asset.RegionID, asset.CampID, asset.TentID
 	}
-	label, err := domain.BuildQRLabel(id, actor.TenantID, subjectID, actor.UserID, purpose, place, assetID, token, placeCode, labelText, s.now())
+	placeCode := domain.PlaceCodeForPurpose(purpose, place, assetPlace)
+	label, err := domain.BuildQRLabel(id, actor.TenantID, domain.SubjectIDForPurpose(purpose, place, assetID), actor.UserID, purpose,
+		place, assetID, token, placeCode, domain.LabelTextFor(purpose, placeCode, name), s.now())
 	if err != nil {
 		return nil, err
 	}
 	label.PayloadURL = domain.PayloadURL(s.publicBase, token)
 	label.ObjectKey = domain.QRLabelKey(actor.TenantID, id)
+	return label, nil
+}
 
+// storeImage draws the QR and keeps it in the bucket.
+func (s *QRService) storeImage(ctx context.Context, label *domain.QRLabel) error {
 	if s.render == nil {
-		return nil, fmt.Errorf("qr renderer is not configured")
+		return fmt.Errorf("qr renderer is not configured")
 	}
 	png, err := s.render.PNG(label.PayloadURL)
 	if err != nil {
-		return nil, fmt.Errorf("render qr: %w", err)
+		return fmt.Errorf("render qr: %w", err)
 	}
-	if s.store != nil {
-		if err := s.store.Put(ctx, PutRequest{
-			Key: label.ObjectKey, ContentType: "image/png",
-			Body: bytes.NewReader(png), Size: int64(len(png)),
-		}); err != nil {
-			return nil, err
-		}
+	if s.store == nil {
+		return nil
 	}
-	if err := s.labels.Insert(ctx, label); err != nil {
-		return nil, err
-	}
-	return label, nil
+	return s.store.Put(ctx, PutRequest{
+		Key: label.ObjectKey, ContentType: "image/png",
+		Body: bytes.NewReader(png), Size: int64(len(png)),
+	})
 }
 
 func breadcrumb(l *domain.QRLabel) []string {

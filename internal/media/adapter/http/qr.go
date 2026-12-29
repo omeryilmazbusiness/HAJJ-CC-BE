@@ -39,6 +39,7 @@ func (h *QRHandler) Register(mux *http.ServeMux, authenticated ...httpx.Middlewa
 	manage("POST /api/v1/qr/labels", h.issuePlace)
 	manage("POST /api/v1/qr/labels/{id}/revoke", h.revoke)
 	manage("POST /api/v1/tents/{id}/assets", h.createAsset)
+	manage("POST /api/v1/tents/{id}/assets/import", h.importAssets)
 
 	auth("GET /api/v1/tents/{id}/qr", h.listTentLabels)
 	auth("GET /api/v1/tents/{id}/assets", h.listAssets)
@@ -124,6 +125,33 @@ func (h *QRHandler) createAsset(w http.ResponseWriter, r *http.Request) error {
 		"asset": mapAsset(asset),
 		"label": mapLabel(label, ""),
 	})
+}
+
+func (h *QRHandler) importAssets(w http.ResponseWriter, r *http.Request) error {
+	tentID, err := pathUUID(r, "id", domain.ErrAssetNotFound)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Assets []struct {
+			Kind      string `json:"kind"`
+			LocalCode string `json:"local_code"`
+			Name      string `json:"name"`
+			Notes     string `json:"notes"`
+		} `json:"assets"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	rows := make([]domain.AssetInput, 0, len(req.Assets))
+	for _, a := range req.Assets {
+		rows = append(rows, domain.AssetInput(a))
+	}
+	made, err := h.qr.ImportAssets(r.Context(), tentID, rows)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]any{"created": len(made)})
 }
 
 func (h *QRHandler) listAssets(w http.ResponseWriter, r *http.Request) error {

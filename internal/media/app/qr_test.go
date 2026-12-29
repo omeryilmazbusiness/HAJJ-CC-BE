@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
@@ -49,8 +52,8 @@ func TestEnsureTentLabelsIdempotentAndAssetLocation(t *testing.T) {
 	if first[0].ID != second[0].ID || first[1].ID != second[1].ID {
 		t.Fatal("ensure must be idempotent")
 	}
-	if store.puts < 2 {
-		t.Fatalf("expected png puts, got %d", store.puts)
+	if store.puts.Load() < 2 {
+		t.Fatalf("expected png puts, got %d", store.puts.Load())
 	}
 
 	asset, label, err := svc.CreateAsset(ctx, tentID, domain.AssetACUnit, "AC-01", "AC unit 1", "")
@@ -69,6 +72,44 @@ func TestEnsureTentLabelsIdempotentAndAssetLocation(t *testing.T) {
 	}
 	if resolved.Label.PlaceCode != "ARF-IRQ-C01-T001/AC-01" {
 		t.Fatalf("resolved %q", resolved.Label.PlaceCode)
+	}
+}
+
+func TestImportAssetsIsAllOrNothing(t *testing.T) {
+	tenant, tentID := uuid.New(), uuid.New()
+	ctx := authz.With(context.Background(), authz.NewPrincipal(uuid.New(), tenant, uuid.New(), []authz.Grant{{
+		RoleID: uuid.New(), Level: 10, Kind: scope.Company, Permissions: []authz.Permission{authz.QRManage},
+	}}))
+	labels, assets, store := &memLabels{}, &memAssets{}, &memStore{}
+	places := &fixedPlaces{ref: domain.PlaceRef{
+		SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New(), TentID: tentID,
+		TentCode: "ARF-IRQ-C01-T001", Name: "Tent 1", Audience: "private",
+	}}
+	svc := app.NewQRService(&memTx{}, labels, assets, places, store, renderer{}, "https://app.example", time.Minute, time.Now)
+
+	_, err := svc.ImportAssets(ctx, tentID, []domain.AssetInput{
+		{Kind: domain.AssetPowerSocket, LocalCode: "SK-01", Name: "Power socket 01"},
+		{Kind: "lamp", LocalCode: "LED-01", Name: "Ceiling light 01"},
+		{Kind: domain.AssetPowerSocket, LocalCode: "sk-01", Name: "Power socket 01"},
+	})
+	problem, ok := apperr.As(err)
+	if !ok || problem.Fields["assets[1].kind"] == "" || problem.Fields["assets[2].local_code"] == "" || len(problem.Fields) != 2 {
+		t.Fatalf("problems %+v", err)
+	}
+	if len(assets.byID) != 0 || store.puts.Load() != 0 {
+		t.Fatal("a refused import must store nothing")
+	}
+
+	made, err := svc.ImportAssets(ctx, tentID, []domain.AssetInput{
+		{Kind: domain.AssetPowerSocket, LocalCode: "SK-01", Name: "Power socket 01"},
+		{Kind: domain.AssetCeilingLight, LocalCode: "LED-01", Name: "Ceiling light 01"},
+	})
+	if err != nil || len(made) != 2 || len(labels.byID) != 2 || store.puts.Load() != 2 {
+		t.Fatalf("import: %d made, %v", len(made), err)
+	}
+	l := made[1].Label
+	if l.PlaceCode != "ARF-IRQ-C01-T001/LED-01" || l.SubjectID != made[1].Asset.ID || l.TentID != tentID || !strings.HasPrefix(l.PayloadURL, "https://app.example/q/") {
+		t.Fatalf("label %+v", l)
 	}
 }
 
@@ -177,7 +218,7 @@ func (m *memAssets) ListByTent(_ context.Context, tentID uuid.UUID) ([]*domain.S
 	return m.byTent[tentID], nil
 }
 
-type memStore struct{ puts int }
+type memStore struct{ puts atomic.Int64 }
 
 func (m *memStore) PresignPutURL(context.Context, string, string, time.Duration) (app.PresignPut, error) {
 	return app.PresignPut{}, nil
@@ -189,7 +230,7 @@ func (m *memStore) Head(context.Context, string) (bool, string, int64, error) {
 	return true, "image/png", 1, nil
 }
 func (m *memStore) Put(_ context.Context, req app.PutRequest) error {
-	m.puts++
+	m.puts.Add(1)
 	_, _ = io.Copy(io.Discard, req.Body)
 	return nil
 }
