@@ -3,10 +3,12 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	_ "image/png" // PNG quarantine uploads
 	"io"
+	"path"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +20,8 @@ import (
 const (
 	// maxQuarantineRead is the hard cap on bytes read from one object.
 	maxQuarantineRead = 12 << 20
+	// maxVideo is the size up to which a short video is kept.
+	maxVideo = 60 << 20
 	// maxDecodePixels rejects decompression bombs: a tiny file can declare a
 	// huge canvas. 40 megapixels comfortably covers 12 MP phone photos.
 	maxDecodePixels = 40_000_000
@@ -35,11 +39,11 @@ func (s *Uploads) PresignTempPhoto(
 	}
 	ct := domain.NormalizeContentType(contentType)
 	switch ct {
-	case "image/jpeg", "image/png", "image/webp":
+	case "image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime":
 	default:
 		// HEIC/HEIF is not accepted: the client converts to JPEG before upload.
 		return nil, domain.ErrContentType.WithFields(map[string]string{
-			"content_type": "must be image/jpeg, image/png or image/webp (convert HEIC to JPEG on the device)",
+			"content_type": "must be image/jpeg, image/png, image/webp (convert HEIC to JPEG on the device), video/mp4, video/webm or video/quicktime",
 		})
 	}
 	if ttl <= 0 {
@@ -107,6 +111,9 @@ func (s *Uploads) Promote(ctx context.Context, tenantID uuid.UUID, tempKey strin
 	if !exists {
 		return "", domain.ErrObjectMissing
 	}
+	if ext := path.Ext(tempKey); isVideoExt(ext) {
+		return s.promoteVideo(ctx, tenantID, tempKey, ext, size, at)
+	}
 	if size > maxQuarantineRead {
 		return "", domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "exceeds maximum size"})
 	}
@@ -138,13 +145,57 @@ func (s *Uploads) Promote(ctx context.Context, tenantID uuid.UUID, tempKey strin
 	return permanentKey, nil
 }
 
+// promoteVideo keeps a short video as it is. Only its first bytes are checked:
+// unlike a photo it cannot be written anew here, so it is only ever served as a
+// download from the private bucket, never by the API.
+func (s *Uploads) promoteVideo(ctx context.Context, tenantID uuid.UUID, tempKey, ext string, size int64, at time.Time) (string, error) {
+	if size > maxVideo {
+		return "", domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "exceeds maximum size"})
+	}
+	body, _, _, err := s.store.Get(ctx, tempKey)
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+	head := make([]byte, 12)
+	if n, err := io.ReadFull(body, head); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			head = head[:n]
+		} else {
+			return "", err
+		}
+	}
+	if !looksLikeVideo(head) {
+		return "", domain.ErrObjectInvalid.WithFields(map[string]string{"object_key": "not a video"})
+	}
+	id, err := s.newID()
+	if err != nil {
+		return "", err
+	}
+	if at.IsZero() {
+		at = s.now().UTC()
+	}
+	key := domain.VideoKey(tenantID, id, ext, at)
+	if err := s.store.Copy(ctx, tempKey, key); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+func isVideoExt(ext string) bool { return ext == ".mp4" || ext == ".webm" || ext == ".mov" }
+
+// looksLikeVideo checks the leading magic bytes of MP4/QuickTime and WebM.
+func looksLikeVideo(b []byte) bool {
+	return len(b) >= 12 && (string(b[4:8]) == "ftyp" || string(b[:4]) == "\x1a\x45\xdf\xa3")
+}
+
 // Discard deletes a quarantine or permanent photo object. It is best effort
 // cleanup; the caller logs failures and a bucket lifecycle rule backs it up.
 func (s *Uploads) Discard(ctx context.Context, tenantID uuid.UUID, objectKey string) error {
 	if s.store == nil {
 		return domain.ErrStoreDisabled
 	}
-	if domain.CheckTempPhotoKey(tenantID, objectKey) != nil && domain.CheckPhotoKey(tenantID, objectKey) != nil {
+	if domain.CheckTempPhotoKey(tenantID, objectKey) != nil && domain.CheckPhotoKey(tenantID, objectKey) != nil && domain.CheckVideoKey(tenantID, objectKey) != nil {
 		return domain.ErrObjectInvalid
 	}
 	return s.store.Delete(ctx, objectKey)

@@ -144,6 +144,37 @@ func (s *S3) Get(ctx context.Context, key string) (io.ReadCloser, string, int64,
 	return out.Body, ct, size, nil
 }
 
+// Copy duplicates an object inside the bucket.
+func (s *S3) Copy(ctx context.Context, from, to string) error {
+	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket:     aws.String(s.bucket),
+		Key:        aws.String(to),
+		CopySource: aws.String(s.bucket + "/" + from), // keys are made of letters, digits and dashes
+	})
+	if err != nil {
+		return fmt.Errorf("copy object: %w", err)
+	}
+	return nil
+}
+
+// AllowOrigins lets pages of these origins upload to and read from the bucket
+// with the presigned addresses that the API hands out.
+func (s *S3) AllowOrigins(ctx context.Context, origins []string) error {
+	_, err := s.client.PutBucketCors(ctx, &s3.PutBucketCorsInput{
+		Bucket: aws.String(s.bucket),
+		CORSConfiguration: &types.CORSConfiguration{CORSRules: []types.CORSRule{{
+			AllowedOrigins: origins,
+			AllowedMethods: []string{"GET", "PUT"},
+			AllowedHeaders: []string{"content-type"},
+			MaxAgeSeconds:  aws.Int32(3600),
+		}}},
+	})
+	if err != nil {
+		return fmt.Errorf("bucket cors: %w", err)
+	}
+	return nil
+}
+
 func (s *S3) Delete(ctx context.Context, key string) error {
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),

@@ -53,7 +53,7 @@ func TestCreatePublicIssue(t *testing.T) {
 	labelID := uuid.New()
 	photos := []domain.Attachment{{ObjectKey: "tenants/x/media/photos/a.jpg", ContentType: "image/jpeg"}}
 	issue, err := domain.CreatePublicIssue(uuid.New(), uuid.New(), labelID,
-		"", "AC not cooling", "", path, "ARF-IRQ-C01-T001", uuid.Nil, photos, nil, time.Now())
+		domain.PublicReport{Description: "AC not cooling", Media: photos}, path, "ARF-IRQ-C01-T001", uuid.Nil, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestCreatePublicIssueTooManyPhotos(t *testing.T) {
 		photos[i] = domain.Attachment{ObjectKey: "k", ContentType: "image/jpeg"}
 	}
 	_, err := domain.CreatePublicIssue(uuid.New(), uuid.New(), uuid.New(),
-		"", "desc", domain.SeverityNormal, path, "X", uuid.Nil, photos, nil, time.Now())
+		domain.PublicReport{Description: "desc", Media: photos}, path, "X", uuid.Nil, nil, time.Now())
 	if err == nil {
 		t.Fatal("expected too many photos")
 	}

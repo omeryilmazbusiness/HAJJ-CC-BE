@@ -198,6 +198,8 @@ func writeList(w http.ResponseWriter, rows []*domain.Issue) error {
 type issueResponse struct {
 	ID                  uuid.UUID            `json:"id"`
 	Title               string               `json:"title"`
+	TitleAR             string               `json:"title_ar"`
+	Item                string               `json:"item"`
 	Description         string               `json:"description"`
 	Status              string               `json:"status"`
 	Severity            string               `json:"severity"`
@@ -241,7 +243,7 @@ func mapIssue(iss *domain.Issue) issueResponse {
 		source = domain.SourceStaff
 	}
 	resp := issueResponse{
-		ID: iss.ID, Title: iss.Title, Description: iss.Description,
+		ID: iss.ID, Title: iss.Title, TitleAR: iss.TitleAR, Item: iss.Item, Description: iss.Description,
 		Status: iss.Status, Severity: iss.Severity, EffectiveSeverity: iss.EffectiveSeverity(),
 		Category: iss.Category, ClassificationState: iss.Classification,
 		Source: source, PlaceCode: iss.PlaceCode,

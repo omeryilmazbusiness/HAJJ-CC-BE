@@ -52,6 +52,27 @@ func TestPromoteReencodesPNGAndKeepsQuarantineUntilDiscard(t *testing.T) {
 	}
 }
 
+func TestPromoteKeepsAVideoAndRefusesWhatIsNone(t *testing.T) {
+	ctx, tenant := context.Background(), uuid.New()
+	store := newMemObjects()
+	uploads := app.NewUploads(store, time.Minute, time.Minute, time.Now)
+	for ct, head := range map[string]string{"video/mp4": "\x00\x00\x00\x18ftypmp42", "video/webm": "\x1a\x45\xdf\xa3\x01\x00\x00\x00\x00\x00\x00\x1f"} {
+		key := domain.TempPhotoKey(tenant, uuid.New(), uuid.New(), ct)
+		store.objects[key] = []byte(head + "rest")
+		permanent, err := uploads.Promote(ctx, tenant, key, time.Now())
+		if err != nil || domain.CheckVideoKey(tenant, permanent) != nil || string(store.objects[permanent]) != head+"rest" {
+			t.Fatalf("%s: %q %v", ct, permanent, err)
+		}
+		if err := uploads.Discard(ctx, tenant, permanent); err != nil {
+			t.Fatalf("discard: %v", err)
+		}
+		store.objects[key] = []byte("<script>")
+		if _, err := uploads.Promote(ctx, tenant, key, time.Now()); !errors.Is(err, domain.ErrObjectInvalid) {
+			t.Fatalf("%s: a file that is no video gave %v", ct, err)
+		}
+	}
+}
+
 func TestPromoteAcceptsWebP(t *testing.T) {
 	ctx := context.Background()
 	tenant, session := uuid.New(), uuid.New()
@@ -190,6 +211,13 @@ func (m *memObjects) Get(_ context.Context, key string) (io.ReadCloser, string, 
 		return nil, "", 0, errors.New("no such key")
 	}
 	return io.NopCloser(strings.NewReader(string(raw))), "", int64(len(raw)), nil
+}
+
+func (m *memObjects) Copy(_ context.Context, from, to string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.objects[to] = m.objects[from]
+	return nil
 }
 
 func (m *memObjects) Delete(_ context.Context, key string) error {

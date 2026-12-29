@@ -243,7 +243,8 @@ func (m *memStore) Put(_ context.Context, req app.PutRequest) error {
 func (m *memStore) Get(context.Context, string) (io.ReadCloser, string, int64, error) {
 	return io.NopCloser(bytes.NewReader(nil)), "image/jpeg", 0, nil
 }
-func (m *memStore) Delete(context.Context, string) error { return nil }
+func (m *memStore) Copy(context.Context, string, string) error { return nil }
+func (m *memStore) Delete(context.Context, string) error       { return nil }
 
 type renderer struct{}
 

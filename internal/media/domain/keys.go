@@ -46,6 +46,12 @@ func ExtensionFor(contentType string) string {
 		return ".heic"
 	case "application/pdf":
 		return ".pdf"
+	case "video/mp4":
+		return ".mp4"
+	case "video/webm":
+		return ".webm"
+	case "video/quicktime":
+		return ".mov"
 	case "text/plain":
 		return ".txt"
 	default:
@@ -187,6 +193,21 @@ func datedMedia(tenantID uuid.UUID, folder string, objectID uuid.UUID, contentTy
 		fmt.Sprintf("%02d", int(at.Month())),
 		objectID.String()+ExtensionFor(contentType),
 	)
+}
+
+// VideoKey stores a short verified video of a QR report.
+//
+//	tenants/{tenant}/media/videos/{yyyy}/{mm}/{id}{ext}
+func VideoKey(tenantID, objectID uuid.UUID, ext string, at time.Time) string {
+	return strings.TrimSuffix(datedMedia(tenantID, "videos", objectID, "", at), ".bin") + ext
+}
+
+// CheckVideoKey ensures objectKey sits under the tenant video prefix.
+func CheckVideoKey(tenantID uuid.UUID, objectKey string) error {
+	if !strings.HasPrefix(objectKey, TenantRoot(tenantID)+"/media/videos/") {
+		return ErrObjectInvalid
+	}
+	return nil
 }
 
 // CheckPhotoKey ensures objectKey sits under the tenant photo prefix.

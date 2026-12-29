@@ -4,6 +4,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,8 @@ const (
 
 	// PublicMaxPhotoBytes is the HeadObject size gate for anonymous uploads (8 MiB).
 	PublicMaxPhotoBytes = 8 << 20
+	// PublicMaxVideoBytes is the same gate for the short video of a report (60 MiB).
+	PublicMaxVideoBytes = 60 << 20
 
 	SeverityLow      = "low"
 	SeverityNormal   = "normal"
@@ -38,6 +41,10 @@ const (
 	SourceQRPublic = "qr_public"
 
 	MaxPublicPhotos = 3
+	MaxPublicVideos = 1
+
+	// WithdrawWithin is how long the person who scanned may take a report back.
+	WithdrawWithin = 2 * time.Minute
 
 	// Default role levels from identity DefaultRoles (names are tenant-local).
 	LevelRegionSupervisor = 30
@@ -54,6 +61,7 @@ const (
 var (
 	ErrIssueInvalid      = apperr.Invalid("qms_issue_invalid", "Issue data is invalid.")
 	ErrIssueNotFound     = apperr.NotFound("qms_issue_not_found", "Issue not found.")
+	ErrIssueExists       = apperr.Conflict("qms_issue_exists", "An issue with this id already exists.")
 	ErrIssueClosed       = apperr.Conflict("qms_issue_closed", "Issue is already closed or rejected.")
 	ErrTransition        = apperr.Conflict("qms_issue_transition_invalid", "This status change is not allowed.")
 	ErrPhotoRequired     = apperr.Invalid("qms_issue_photo_required", "At least one photo attachment is required.")
@@ -88,6 +96,9 @@ type Attachment struct {
 	CreatedAt   time.Time
 }
 
+// IsVideo tells a short video from a photo.
+func (a Attachment) IsVideo() bool { return strings.HasPrefix(a.ContentType, "video/") }
+
 // Recipient is a manager or region supervisor notified about the issue.
 type Recipient struct {
 	UserID    uuid.UUID
@@ -97,11 +108,15 @@ type Recipient struct {
 
 // Issue is a field-reported quality finding.
 type Issue struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	Title       string
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	Title    string
+	// TitleAR is set when the title comes from a ready issue.
+	TitleAR     string
 	Description string
-	Status      string
+	// Item is the reported thing, one of ReadyItems, or empty.
+	Item   string
+	Status string
 	// Severity is what the reporter chose. TriageSeverity is the severity a
 	// person set during classification; EffectiveSeverity prefers it when present.
 	Severity       string
@@ -152,40 +167,86 @@ func CreateIssue(
 	if reporter == uuid.Nil {
 		return nil, ErrIssueInvalid
 	}
+	if len(photos) < 1 {
+		return nil, ErrPhotoRequired
+	}
 	return buildIssue(id, tenantID, reporter, uuid.Nil, SourceStaff,
-		title, description, severity, path, placeCode, assetID, photos, recipients, 0, now)
+		title, description, severity, path, placeCode, assetID, photos, recipients, now)
 }
 
-// CreatePublicIssue validates an anonymous QR-bound report (photo + description).
+// PublicReport is what a person who scanned a sticker sends in.
+type PublicReport struct {
+	// Ready is the ready issue that was picked, or nil when the problem is a different one.
+	Ready       *ReadyIssue
+	Item        string
+	Description string
+	Severity    string
+	Media       []Attachment
+}
+
+// CreatePublicIssue validates an anonymous QR-bound report. A ready issue says
+// everything by itself and is open at once; any other problem needs a photo or a
+// video, which are verified first.
 func CreatePublicIssue(
-	id, tenantID, labelID uuid.UUID,
-	title, description, severity string,
+	id, tenantID, labelID uuid.UUID, report PublicReport,
 	path scope.Path, placeCode string, assetID uuid.UUID,
-	photos []Attachment, recipients []Recipient,
-	now time.Time,
+	recipients []Recipient, now time.Time,
 ) (*Issue, error) {
 	if labelID == uuid.Nil {
 		return nil, ErrIssueInvalid
 	}
-	description = strings.TrimSpace(description)
-	if description == "" {
-		return nil, ErrIssueInvalid.WithFields(map[string]string{
-			"description": "required",
+	item, titleAR, severity := strings.TrimSpace(report.Item), "", report.Severity
+	code := strings.TrimSpace(placeCode)
+	if code == "" {
+		code = "site"
+	}
+	title := "Report · " + code
+	if utf8.RuneCountInString(title) > 200 {
+		title = string([]rune(title)[:200])
+	}
+	if r := report.Ready; r != nil {
+		item, title, titleAR, severity = r.Item, r.Name, r.NameAR, r.Severity
+	}
+	if item != "" && !slices.Contains(ReadyItems, item) {
+		return nil, ErrIssueInvalid.WithFields(map[string]string{"item": "is not a known thing"})
+	}
+	videos := 0
+	for _, a := range report.Media {
+		if a.IsVideo() {
+			videos++
+		}
+	}
+	if videos > MaxPublicVideos || len(report.Media)-videos > MaxPublicPhotos {
+		return nil, ErrTooManyPhotos.WithFields(map[string]string{
+			"photos": fmt.Sprintf("at most %d photos and %d video", MaxPublicPhotos, MaxPublicVideos),
 		})
 	}
-	title = strings.TrimSpace(title)
-	if title == "" {
-		code := strings.TrimSpace(placeCode)
-		if code == "" {
-			code = "site"
-		}
-		title = "Report · " + code
-		if utf8.RuneCountInString(title) > 200 {
-			title = string([]rune(title)[:200])
-		}
+	if report.Ready == nil && len(report.Media) == 0 {
+		return nil, ErrPhotoRequired
 	}
-	return buildIssue(id, tenantID, uuid.Nil, labelID, SourceQRPublic,
-		title, description, severity, path, placeCode, assetID, photos, recipients, MaxPublicPhotos, now)
+	issue, err := buildIssue(id, tenantID, uuid.Nil, labelID, SourceQRPublic,
+		title, report.Description, severity, path, placeCode, assetID, report.Media, recipients, now)
+	if err != nil {
+		return nil, err
+	}
+	issue.Item, issue.TitleAR = item, titleAR
+	if len(report.Media) > 0 {
+		issue.Status = StatusPendingVerification
+	} else {
+		issue.MarkClassificationManual()
+	}
+	return issue, nil
+}
+
+// CheckWithdraw reports whether the person who scanned may still take the report back.
+func (i *Issue) CheckWithdraw(labelID uuid.UUID, now time.Time) error {
+	if i.Source != SourceQRPublic || i.QRLabelID != labelID {
+		return ErrIssueNotFound
+	}
+	if (i.Status != StatusOpen && i.Status != StatusPendingVerification) || now.Sub(i.CreatedAt) > WithdrawWithin {
+		return ErrTransition
+	}
+	return nil
 }
 
 func buildIssue(
@@ -193,7 +254,7 @@ func buildIssue(
 	title, description, severity string,
 	path scope.Path, placeCode string, assetID uuid.UUID,
 	photos []Attachment, recipients []Recipient,
-	maxPhotos int, now time.Time,
+	now time.Time,
 ) (*Issue, error) {
 	if id == uuid.Nil || tenantID == uuid.Nil {
 		return nil, ErrIssueInvalid
@@ -220,14 +281,6 @@ func buildIssue(
 	if path.TentID != uuid.Nil && path.CampID == uuid.Nil {
 		fields["tent_id"] = "requires camp"
 	}
-	if len(photos) < 1 {
-		return nil, ErrPhotoRequired
-	}
-	if maxPhotos > 0 && len(photos) > maxPhotos {
-		return nil, ErrTooManyPhotos.WithFields(map[string]string{
-			"photos": fmt.Sprintf("at most %d", maxPhotos),
-		})
-	}
 	if len(fields) > 0 {
 		return nil, ErrIssueInvalid.WithFields(fields)
 	}
@@ -240,13 +293,9 @@ func buildIssue(
 		photos[i].ObjectKey = strings.TrimSpace(photos[i].ObjectKey)
 		photos[i].ContentType = strings.TrimSpace(photos[i].ContentType)
 	}
-	status := StatusOpen
-	if source == SourceQRPublic {
-		status = StatusPendingVerification
-	}
 	return &Issue{
 		ID: id, TenantID: tenantID, Title: title, Description: description,
-		Status: status, Severity: severity, Source: source, Path: path, AssetID: assetID,
+		Status: StatusOpen, Severity: severity, Source: source, Path: path, AssetID: assetID,
 		PlaceCode: strings.TrimSpace(placeCode), ReportedBy: reporter, QRLabelID: labelID,
 		Classification: ClassNone,
 		CreatedAt:      now, UpdatedAt: now,

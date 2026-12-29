@@ -15,7 +15,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
-const issueColumns = `id, tenant_id, title, description, status, severity, triage_severity, source,
+const issueColumns = `id, tenant_id, title, title_ar, description, item, status, severity, triage_severity, source,
 	sector_id, region_id, camp_id, tent_id, asset_id, place_code, reported_by, qr_label_id, task_id,
 	category, classification_state, verify_attempts, verify_next_at,
 	created_at, updated_at, acknowledged_at, resolved_at, closed_at`
@@ -32,14 +32,17 @@ func (r *IssueRepository) Insert(ctx context.Context, issue *domain.Issue) error
 	}
 	_, err = q.Exec(ctx, `INSERT INTO qms_issues (`+issueColumns+`) VALUES (
 		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
-		$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
-		issue.ID, issue.TenantID, issue.Title, issue.Description, issue.Status, issue.Severity, issue.TriageSeverity, issue.Source,
+		$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+		issue.ID, issue.TenantID, issue.Title, issue.TitleAR, issue.Description, issue.Item, issue.Status, issue.Severity, issue.TriageSeverity, issue.Source,
 		nullUUID(issue.Path.SectorID), nullUUID(issue.Path.RegionID), nullUUID(issue.Path.CampID), nullUUID(issue.Path.TentID),
 		nullUUID(issue.AssetID), issue.PlaceCode, nullUUID(issue.ReportedBy), nullUUID(issue.QRLabelID), nullUUID(issue.TaskID),
 		issue.Category, issue.Classification,
 		issue.VerifyAttempts, issue.VerifyNextAt,
 		issue.CreatedAt, issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt,
 	)
+	if pg.IsUniqueViolation(err, "qms_issues_pkey") {
+		return domain.ErrIssueExists
+	}
 	if err != nil {
 		return fmt.Errorf("insert qms issue: %w", err)
 	}
@@ -81,6 +84,18 @@ func (r *IssueRepository) Update(ctx context.Context, issue *domain.Issue) error
 	return nil
 }
 
+// Delete removes the issue with its attachments and recipients.
+func (r *IssueRepository) Delete(ctx context.Context, id uuid.UUID) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = q.Exec(ctx, `DELETE FROM qms_issues WHERE id=$1`, id); err != nil {
+		return fmt.Errorf("delete qms issue: %w", err)
+	}
+	return nil
+}
+
 // ReplaceObjectKey updates one attachment after quarantine promotion.
 func (r *IssueRepository) ReplaceObjectKey(ctx context.Context, attachmentID uuid.UUID, objectKey, contentType string) error {
 	q, err := r.db.TenantQuerier(ctx)
@@ -111,19 +126,17 @@ func (r *IssueRepository) ListPendingVerification(ctx context.Context, now time.
 	if err != nil {
 		return nil, fmt.Errorf("list pending verification: %w", err)
 	}
-	defer rows.Close()
-	var out []*domain.Issue
-	for rows.Next() {
-		iss, err := scanIssue(rows)
-		if err != nil {
-			return nil, err
-		}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.Issue, error) { return scanIssue(row) })
+	if err != nil {
+		return nil, err
+	}
+	// Only now: the connection takes one query at a time.
+	for _, iss := range out {
 		if err := r.loadChildren(ctx, q, iss); err != nil {
 			return nil, err
 		}
-		out = append(out, iss)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (r *IssueRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
@@ -248,7 +261,7 @@ func scanIssue(row scannable) (*domain.Issue, error) {
 		ack, resolved, closed                   *time.Time
 	)
 	err := row.Scan(
-		&iss.ID, &iss.TenantID, &iss.Title, &iss.Description, &iss.Status, &iss.Severity, &iss.TriageSeverity, &iss.Source,
+		&iss.ID, &iss.TenantID, &iss.Title, &iss.TitleAR, &iss.Description, &iss.Item, &iss.Status, &iss.Severity, &iss.TriageSeverity, &iss.Source,
 		&sector, &region, &camp, &tent, &asset, &iss.PlaceCode, &reporter, &label, &task,
 		&iss.Category, &iss.Classification,
 		&iss.VerifyAttempts, &verifyNext,

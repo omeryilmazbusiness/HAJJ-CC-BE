@@ -410,6 +410,16 @@ type ResolvedQR struct {
 	Asset      *domain.SiteAsset
 	Revoked    bool
 	Breadcrumb []string
+	// CampName is the camp number as people write it, such as 21/56; the code leaves the slash out.
+	CampName string
+	// Things is what stands in the tent, when the label is that of a tent.
+	Things []ThingCount
+}
+
+// ThingCount says how many things with the same code letters stand in a tent.
+type ThingCount struct {
+	Code  string // the letters in front of the number, such as AC
+	Count int
 }
 
 // Resolve looks up a scan token without requiring X-Tenant.
@@ -423,17 +433,45 @@ func (s *QRService) Resolve(ctx context.Context, token string) (*ResolvedQR, err
 		return nil, err
 	}
 	out := &ResolvedQR{Label: label, Revoked: !label.Active(), Breadcrumb: breadcrumb(label)}
-	if label.Active() && label.AssetID != uuid.Nil {
-		_ = s.tx.WithinTenantTx(ctx, label.TenantID, func(ctx context.Context) error {
-			a, err := s.assets.FindByID(ctx, label.AssetID)
-			if err != nil {
-				return nil
-			}
-			out.Asset = a
-			return nil
-		})
+	if !label.Active() || label.CampID == uuid.Nil {
+		return out, nil
+	}
+	err = s.tx.WithinTenantTx(ctx, label.TenantID, func(ctx context.Context) error {
+		camp, _, err := s.places.CampPlace(ctx, label.CampID)
+		if err != nil {
+			return err
+		}
+		out.CampName = camp.Name
+		switch {
+		case label.AssetID != uuid.Nil:
+			out.Asset, err = s.assets.FindByID(ctx, label.AssetID)
+		case label.TentID != uuid.Nil:
+			var all []*domain.SiteAsset
+			all, err = s.assets.ListByTent(ctx, label.TentID)
+			out.Things = countThings(all)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// countThings keeps the order in which the kinds first appear.
+func countThings(all []*domain.SiteAsset) []ThingCount {
+	at, out := map[string]int{}, []ThingCount{}
+	for _, a := range all {
+		code, _, _ := strings.Cut(a.LocalCode, "-")
+		i, ok := at[code]
+		if !ok {
+			i = len(out)
+			at[code] = i
+			out = append(out, ThingCount{Code: code})
+		}
+		out[i].Count++
+	}
+	return out
 }
 
 func (s *QRService) ensureOne(ctx context.Context, actor authz.Principal, purpose string, place domain.PlaceRef, assetID uuid.UUID) (*domain.QRLabel, error) {
