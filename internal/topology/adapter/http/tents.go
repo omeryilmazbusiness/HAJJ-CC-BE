@@ -336,6 +336,32 @@ func (h *Handler) listTents(w http.ResponseWriter, r *http.Request) error {
 	return writePage(w, page, toTentResponse)
 }
 
+type tentBrief struct {
+	ID          uuid.UUID `json:"id"`
+	CampID      uuid.UUID `json:"camp_id"`
+	Number      int       `json:"number"`
+	Name        string    `json:"name"`
+	Category    string    `json:"category"`
+	Status      string    `json:"status"`
+	MaxCapacity int       `json:"max_capacity"`
+	WidthM      float64   `json:"width_m"`
+	LengthM     float64   `json:"length_m"`
+	ModelRef    string    `json:"model_ref"`
+	Seating     string    `json:"seating_or_sleeping_type"`
+}
+
+func (h *Handler) listTentsBrief(w http.ResponseWriter, r *http.Request) error {
+	tents, err := h.tents.ListBrief(r.Context())
+	if err != nil {
+		return err
+	}
+	items := make([]tentBrief, len(tents))
+	for i, t := range tents {
+		items[i] = tentBrief(t)
+	}
+	return httpx.JSONCompact(w, r, map[string]any{"items": items})
+}
+
 func (h *Handler) getTent(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, domain.ErrTentNotFound)
 	if err != nil {

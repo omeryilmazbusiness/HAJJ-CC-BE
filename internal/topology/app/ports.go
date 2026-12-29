@@ -101,6 +101,18 @@ type (
 		After    uuid.UUID
 		Limit    int
 	}
+	// TentBrief is what lists and maps need of a tent.
+	TentBrief struct {
+		ID, CampID      uuid.UUID
+		Number          int
+		Name            string
+		Category        string
+		Status          string
+		MaxCapacity     int
+		WidthM, LengthM float64
+		ModelRef        string
+		Seating         string
+	}
 	ContractorFilter struct {
 		Visible scope.Set // unused; contractors are tenant-wide
 		After   uuid.UUID
@@ -174,6 +186,7 @@ type (
 		Update(ctx context.Context, t *domain.Tent) error
 		Delete(ctx context.Context, id uuid.UUID) error
 		List(ctx context.Context, f TentFilter) ([]*domain.Tent, error)
+		ListBrief(ctx context.Context, visible scope.Set) ([]TentBrief, error)
 	}
 	// placeCodeRewriter keeps resolvable tent codes in step when a sector or
 	// region place code changes. Codes are denormalized onto each tent.

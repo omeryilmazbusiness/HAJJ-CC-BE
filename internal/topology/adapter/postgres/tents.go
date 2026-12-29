@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/domain"
 )
@@ -352,6 +353,27 @@ func (r *TentRepository) List(ctx context.Context, in app.TentFilter) ([]*domain
 		if err := r.loadComponents(ctx, t); err != nil {
 			return nil, err
 		}
+	}
+	return tents, nil
+}
+
+func (r *TentRepository) ListBrief(ctx context.Context, visible scope.Set) ([]app.TentBrief, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var args []any
+	where := pg.Covered(visible, tentPath, &args)
+	rows, err := q.Query(ctx, `
+		SELECT id, camp_id, number, name, category, status, COALESCE(max_capacity, 0),
+		       COALESCE(width_m, 0), COALESCE(length_m, 0), COALESCE(scene_model_ref, ''), COALESCE(seating_or_sleeping_type, '')
+		FROM tents WHERE `+where+` ORDER BY camp_id, number`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list tents in short: %w", err)
+	}
+	tents, err := pgx.CollectRows(rows, pgx.RowToStructByPos[app.TentBrief])
+	if err != nil {
+		return nil, fmt.Errorf("list tents in short: %w", err)
 	}
 	return tents, nil
 }
