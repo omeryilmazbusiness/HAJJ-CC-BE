@@ -37,6 +37,8 @@ func (h *QRHandler) Register(mux *http.ServeMux, authenticated ...httpx.Middlewa
 	manage("POST /api/v1/tents/{id}/qr/ensure", h.ensureTent)
 	manage("POST /api/v1/camps/{id}/qr/ensure", h.ensureCamp)
 	manage("POST /api/v1/qr/labels", h.issuePlace)
+	manage("GET /api/v1/qr/labels", h.findLabels)
+	manage("GET /api/v1/qr/codes", h.listCodes)
 	manage("POST /api/v1/qr/labels/{id}/revoke", h.revoke)
 	manage("POST /api/v1/tents/{id}/assets", h.createAsset)
 	manage("POST /api/v1/tents/{id}/assets/import", h.importAssets)
@@ -49,6 +51,31 @@ func (h *QRHandler) Register(mux *http.ServeMux, authenticated ...httpx.Middlewa
 // RegisterResolve mounts the public scan endpoint outside the tenant plane.
 func (h *QRHandler) RegisterResolve(mux *http.ServeMux, middleware ...httpx.Middleware) {
 	mux.Handle("GET /q/{token}", httpx.Chain(h.rsp.Handle(h.resolve), middleware...))
+}
+
+type codeResponse struct {
+	Code string `json:"code"`
+	On   string `json:"on"`
+}
+
+func (h *QRHandler) listCodes(w http.ResponseWriter, r *http.Request) error {
+	codes, err := h.qr.ListCodes(r.Context())
+	if err != nil {
+		return err
+	}
+	items := make([]codeResponse, len(codes))
+	for i, c := range codes {
+		items[i] = codeResponse{Code: c.PlaceCode, On: c.CreatedAt.UTC().Format(time.DateOnly)}
+	}
+	return httpx.JSONCompact(w, r, map[string]any{"items": items})
+}
+
+func (h *QRHandler) findLabels(w http.ResponseWriter, r *http.Request) error {
+	labels, err := h.qr.FindByCodes(r.Context(), r.URL.Query()["code"])
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": mapLabels(labels)})
 }
 
 func (h *QRHandler) ensureTent(w http.ResponseWriter, r *http.Request) error {

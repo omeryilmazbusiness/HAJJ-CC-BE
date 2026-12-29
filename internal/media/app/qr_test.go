@@ -177,6 +177,12 @@ func (m *memLabels) FindActive(_ context.Context, purpose string, subjectID uuid
 	}
 	return nil, domain.ErrQRNotFound
 }
+func (m *memLabels) ListCodes(context.Context, scope.Set) ([]app.QRCode, error) { return nil, nil }
+
+func (m *memLabels) FindByCodes(context.Context, scope.Set, []string) ([]*domain.QRLabel, error) {
+	return nil, nil
+}
+
 func (m *memLabels) ListByTent(_ context.Context, tentID uuid.UUID) ([]*domain.QRLabel, error) {
 	return m.byTent[tentID], nil
 }

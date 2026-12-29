@@ -3312,7 +3312,76 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/qr/codes:
+    get:
+      tags: [QR]
+      operationId: listQRCodes
+      summary: List which places and things have a QR label
+      description: All labels in use that the caller may see, in one answer without pages, by code. Requires `qr.manage` or `topology.manage`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The codes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, "on"]
+                      properties:
+                        code: { type: string, example: ARF-IRQ-C01-T010/AC-01 }
+                        "on": { type: string, format: date, description: The day it was created (UTC). }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /api/v1/qr/labels:
+    get:
+      tags: [QR]
+      operationId: findQRLabels
+      summary: Find labels by their codes
+      description: |
+        Up to 100 codes at once. A code without a label in use is left out. Of a tent it is the label at the entrance.
+        Requires `qr.manage` or `topology.manage`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - name: code
+          in: query
+          required: true
+          schema: { type: array, maxItems: 100, items: { type: string } }
+      responses:
+        "200":
+          description: The labels.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/QRLabel"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
     post:
       tags: [QR]
       operationId: issuePlaceQRLabel
