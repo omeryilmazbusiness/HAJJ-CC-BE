@@ -285,6 +285,18 @@ func TestNoCampInAClosedSeason(t *testing.T) {
 	}
 }
 
+func TestCampNumberRange(t *testing.T) {
+	sector, _ := domain.NewSector(uuid.New(), uuid.New(), "ARF", "Arafat", t0)
+	region, _ := domain.NewRegion(uuid.New(), sector, domain.RegionAttributes{Code: "EGY", Name: "Egypt", CountryCode: "EG"}, t0)
+	season := newSeason(t)
+	for number, ok := range map[int]bool{0: false, 1: true, 12204: true, 99999: true, 100000: false} {
+		_, err := domain.NewCamp(uuid.New(), region, season, number, "12/204", t0)
+		if ok != (err == nil) || (!ok && !errors.Is(err, domain.ErrCampInvalid)) {
+			t.Errorf("number %d: got %v", number, err)
+		}
+	}
+}
+
 // --- tents --------------------------------------------------------------------
 
 type campFixture struct {
