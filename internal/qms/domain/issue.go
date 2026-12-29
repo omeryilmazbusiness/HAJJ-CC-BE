@@ -20,9 +20,12 @@ const (
 	StatusOpen                = "open"
 	StatusAcknowledged        = "acknowledged"
 	StatusInProgress          = "in_progress"
-	StatusResolved            = "resolved"
-	StatusClosed              = "closed"
-	StatusRejected            = "rejected"
+	// StatusBlocked waits for the role in HeldBy.
+	StatusBlocked = "blocked"
+	// StatusResolved is work that waits for the review of the GPM.
+	StatusResolved = "resolved"
+	StatusClosed   = "closed"
+	StatusRejected = "rejected"
 
 	// PublicMaxPhotoBytes is the HeadObject size gate for anonymous uploads (8 MiB).
 	PublicMaxPhotoBytes = 8 << 20
@@ -36,6 +39,8 @@ const (
 
 	RecipientManager    = "manager"
 	RecipientSupervisor = "region_supervisor"
+	RecipientSectorGM   = "sector_gm"
+	RecipientGPM        = "gpm"
 
 	SourceStaff    = "staff"
 	SourceQRPublic = "qr_public"
@@ -47,12 +52,16 @@ const (
 	WithdrawWithin = 2 * time.Minute
 
 	// Default role levels from identity DefaultRoles (names are tenant-local).
+	LevelGPM              = 10
+	LevelSectorGM         = 20
 	LevelRegionSupervisor = 30
 	LevelCampManager      = 40
 
 	EventIssueOpened       = "qms.issue.opened"
 	EventIssueAcknowledged = "qms.issue.acknowledged"
 	EventIssueResolved     = "qms.issue.resolved"
+	EventIssueReturned     = "qms.issue.returned"
+	EventIssueBlocked      = "qms.issue.blocked"
 	EventIssueClosed       = "qms.issue.closed"
 	EventIssueRejected     = "qms.issue.rejected"
 	EventIssueClassified   = "qms.issue.classified"
@@ -94,6 +103,10 @@ type Attachment struct {
 	ContentType string
 	UploadedBy  uuid.UUID // Nil for anonymous QR uploads.
 	CreatedAt   time.Time
+	// Round is 0 for the pictures of the report, else the submission that they belong to.
+	Round int
+	// URL is a signed link to look at it, filled in when an issue is read.
+	URL string
 }
 
 // IsVideo tells a short video from a photo.
@@ -110,7 +123,9 @@ type Recipient struct {
 type Issue struct {
 	ID       uuid.UUID
 	TenantID uuid.UUID
-	Title    string
+	// Number is short enough to say on the phone; storage counts it per company.
+	Number int64
+	Title  string
 	// TitleAR is set when the title comes from a ready issue.
 	TitleAR     string
 	Description string
@@ -143,8 +158,17 @@ type Issue struct {
 	VerifyAttempts int
 	VerifyNextAt   *time.Time
 
+	// HeldBy is the level of the role that a blocked issue waits for, else 0.
+	HeldBy int
+
 	Attachments []Attachment
 	Recipients  []Recipient
+	// Log is every step after the report, the oldest first.
+	Log []LogEntry
+
+	// Names of the place, filled in when an issue is read.
+	RegionName, CountryCode, CampName string
+	TentNumber                        int
 }
 
 // EffectiveSeverity is the severity used for routing and SLA: the triaged one when a
@@ -392,28 +416,6 @@ func (i *Issue) Start(now time.Time) error {
 		i.AcknowledgedAt = &t
 	}
 	i.Status = StatusInProgress
-	i.UpdatedAt = t
-	return nil
-}
-
-func (i *Issue) Resolve(now time.Time) error {
-	if i.Status != StatusInProgress && i.Status != StatusAcknowledged {
-		return ErrTransition
-	}
-	t := now.UTC()
-	i.Status = StatusResolved
-	i.ResolvedAt = &t
-	i.UpdatedAt = t
-	return nil
-}
-
-func (i *Issue) Close(now time.Time) error {
-	if i.Status != StatusResolved {
-		return ErrTransition
-	}
-	t := now.UTC()
-	i.Status = StatusClosed
-	i.ClosedAt = &t
 	i.UpdatedAt = t
 	return nil
 }

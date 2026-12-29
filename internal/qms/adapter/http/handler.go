@@ -43,8 +43,10 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	auth("GET /api/v1/qms/issues/{id}", h.get)
 	manage("POST /api/v1/qms/issues/{id}/acknowledge", h.acknowledge)
 	manage("POST /api/v1/qms/issues/{id}/start", h.start)
-	manage("POST /api/v1/qms/issues/{id}/resolve", h.resolve)
-	manage("POST /api/v1/qms/issues/{id}/close", h.close)
+	manage("POST /api/v1/qms/issues/{id}/submit", h.review(h.issues.Submit))
+	manage("POST /api/v1/qms/issues/{id}/approve", h.review(h.issues.Approve))
+	manage("POST /api/v1/qms/issues/{id}/return", h.review(h.issues.Return))
+	manage("POST /api/v1/qms/issues/{id}/block", h.review(h.issues.Block))
 	manage("POST /api/v1/qms/issues/{id}/reject", h.reject)
 	manage("POST /api/v1/qms/issues/{id}/classification", h.classify)
 	auth("GET /api/v1/qms/issues/{id}/classifications", h.classifications)
@@ -91,7 +93,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 // statusFilter and classificationFilter list the accepted query values.
 func statusFilter(q *httpx.Query) string {
 	return q.OneOf("status", domain.StatusPendingVerification, domain.StatusOpen, domain.StatusAcknowledged,
-		domain.StatusInProgress, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, "")
+		domain.StatusInProgress, domain.StatusBlocked, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, "")
 }
 
 func classificationFilter(q *httpx.Query) string {
@@ -108,6 +110,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		Status:         statusFilter(q),
 		Classification: classificationFilter(q),
 		Category:       categoryFilter(q),
+		ChangedSince:   q.Time("changed_since"),
 		After:          q.Cursor(), Limit: q.Limit(app.MaxPageSize),
 	}
 	if mine := q.Text("mine", 8); mine == "1" || mine == "true" {
@@ -118,11 +121,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	rows, err := h.issues.List(r.Context(), f)
+	rows, next, err := h.issues.List(r.Context(), f)
 	if err != nil {
 		return err
 	}
-	return writeList(w, rows)
+	return writeList(w, rows, next)
 }
 
 func (h *Handler) inbox(w http.ResponseWriter, r *http.Request) error {
@@ -132,11 +135,11 @@ func (h *Handler) inbox(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	rows, err := h.issues.Inbox(r.Context(), status, classification, category, after, limit)
+	rows, next, err := h.issues.Inbox(r.Context(), status, classification, category, after, limit)
 	if err != nil {
 		return err
 	}
-	return writeList(w, rows)
+	return writeList(w, rows, next)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
@@ -157,12 +160,6 @@ func (h *Handler) acknowledge(w http.ResponseWriter, r *http.Request) error {
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	return h.mutate(w, r, h.issues.Start)
 }
-func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) error {
-	return h.mutate(w, r, h.issues.Resolve)
-}
-func (h *Handler) close(w http.ResponseWriter, r *http.Request) error {
-	return h.mutate(w, r, h.issues.Close)
-}
 func (h *Handler) reject(w http.ResponseWriter, r *http.Request) error {
 	return h.mutate(w, r, h.issues.Reject)
 }
@@ -179,6 +176,25 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request, fn func(context
 	return httpx.JSON(w, http.StatusOK, mapIssue(issue))
 }
 
+type reviewRequest struct {
+	Note   string      `json:"note"`
+	Photos []photoBody `json:"photos"`
+}
+
+func (h *Handler) review(fn func(context.Context, uuid.UUID, app.ReviewCommand) (*domain.Issue, error)) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		var req reviewRequest
+		if err := httpx.DecodeJSON(w, r, &req); err != nil {
+			return err
+		}
+		cmd := app.ReviewCommand{Note: req.Note}
+		for _, p := range req.Photos {
+			cmd.Photos = append(cmd.Photos, app.PhotoInput{ObjectKey: p.ObjectKey, ContentType: p.ContentType})
+		}
+		return h.mutate(w, r, func(ctx context.Context, id uuid.UUID) (*domain.Issue, error) { return fn(ctx, id, cmd) })
+	}
+}
+
 func pathID(r *http.Request) (uuid.UUID, error) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -187,16 +203,17 @@ func pathID(r *http.Request) (uuid.UUID, error) {
 	return id, nil
 }
 
-func writeList(w http.ResponseWriter, rows []*domain.Issue) error {
+func writeList(w http.ResponseWriter, rows []*domain.Issue, next uuid.UUID) error {
 	items := make([]issueResponse, 0, len(rows))
 	for _, iss := range rows {
 		items = append(items, mapIssue(iss))
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": ptr(next)})
 }
 
 type issueResponse struct {
 	ID                  uuid.UUID            `json:"id"`
+	Number              int64                `json:"number"`
 	Title               string               `json:"title"`
 	TitleAR             string               `json:"title_ar"`
 	Item                string               `json:"item"`
@@ -216,6 +233,12 @@ type issueResponse struct {
 	AssetID             *uuid.UUID           `json:"asset_id"`
 	ReportedBy          *uuid.UUID           `json:"reported_by"`
 	QRLabelID           *uuid.UUID           `json:"qr_label_id"`
+	RegionName          string               `json:"region_name"`
+	CountryCode         string               `json:"country_code"`
+	CampName            string               `json:"camp_name"`
+	TentNumber          *int                 `json:"tent_number"`
+	HeldBy              string               `json:"held_by"`
+	Log                 []logResponse        `json:"log"`
 	Attachments         []attachmentResponse `json:"attachments"`
 	Recipients          []recipientResponse  `json:"recipients"`
 	CreatedAt           time.Time            `json:"created_at"`
@@ -229,7 +252,35 @@ type attachmentResponse struct {
 	ID          uuid.UUID `json:"id"`
 	ObjectKey   string    `json:"object_key"`
 	ContentType string    `json:"content_type"`
+	URL         string    `json:"url"`
+	Round       int       `json:"round"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type logResponse struct {
+	ID        uuid.UUID `json:"id"`
+	Action    string    `json:"action"`
+	ByID      uuid.UUID `json:"by_id"`
+	ByName    string    `json:"by_name"`
+	ByRole    string    `json:"by_role"`
+	Round     int       `json:"round"`
+	Note      string    `json:"note"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// roleAt names a level of the chain, for people who do not know the numbers.
+func roleAt(level int) string {
+	switch {
+	case level <= 0:
+		return ""
+	case level <= domain.LevelGPM:
+		return domain.RecipientGPM
+	case level <= domain.LevelSectorGM:
+		return domain.RecipientSectorGM
+	case level <= domain.LevelRegionSupervisor:
+		return domain.RecipientSupervisor
+	}
+	return domain.RecipientManager
 }
 
 type recipientResponse struct {
@@ -243,7 +294,7 @@ func mapIssue(iss *domain.Issue) issueResponse {
 		source = domain.SourceStaff
 	}
 	resp := issueResponse{
-		ID: iss.ID, Title: iss.Title, TitleAR: iss.TitleAR, Item: iss.Item, Description: iss.Description,
+		ID: iss.ID, Number: iss.Number, Title: iss.Title, TitleAR: iss.TitleAR, Item: iss.Item, Description: iss.Description,
 		Status: iss.Status, Severity: iss.Severity, EffectiveSeverity: iss.EffectiveSeverity(),
 		Category: iss.Category, ClassificationState: iss.Classification,
 		Source: source, PlaceCode: iss.PlaceCode,
@@ -252,12 +303,23 @@ func mapIssue(iss *domain.Issue) issueResponse {
 		CampID: ptr(iss.Path.CampID), TentID: ptr(iss.Path.TentID), AssetID: ptr(iss.AssetID),
 		CreatedAt: iss.CreatedAt, UpdatedAt: iss.UpdatedAt,
 		AcknowledgedAt: iss.AcknowledgedAt, ResolvedAt: iss.ResolvedAt, ClosedAt: iss.ClosedAt,
+		RegionName: iss.RegionName, CountryCode: iss.CountryCode, CampName: iss.CampName, HeldBy: roleAt(iss.HeldBy),
+		Log:         make([]logResponse, 0, len(iss.Log)),
 		Attachments: make([]attachmentResponse, 0, len(iss.Attachments)),
 		Recipients:  make([]recipientResponse, 0, len(iss.Recipients)),
 	}
+	if iss.TentNumber > 0 {
+		resp.TentNumber = &iss.TentNumber
+	}
+	for _, e := range iss.Log {
+		resp.Log = append(resp.Log, logResponse{
+			ID: e.ID, Action: e.Action, ByID: e.ActorID, ByName: e.ActorName, ByRole: roleAt(e.ActorLevel),
+			Round: e.Round, Note: e.Note, CreatedAt: e.CreatedAt,
+		})
+	}
 	for _, a := range iss.Attachments {
 		resp.Attachments = append(resp.Attachments, attachmentResponse{
-			ID: a.ID, ObjectKey: a.ObjectKey, ContentType: a.ContentType, CreatedAt: a.CreatedAt,
+			ID: a.ID, ObjectKey: a.ObjectKey, ContentType: a.ContentType, URL: a.URL, Round: a.Round, CreatedAt: a.CreatedAt,
 		})
 	}
 	for _, r := range iss.Recipients {

@@ -115,7 +115,7 @@ func (s *Uploads) PresignUpload(ctx context.Context, cmd PresignUploadCommand) (
 	if !domain.ContentTypeAllowed(purpose, ct) {
 		return nil, domain.ErrContentType.WithFields(map[string]string{
 			"content_type": "not allowed for purpose " + purpose,
-			"purpose":      "must be one of work_evidence, photo, document, qr_label, export",
+			"purpose":      "must be one of work_evidence, photo, video, document, qr_label, export",
 		})
 	}
 	if err := requireUploadPermission(actor, purpose); err != nil {
@@ -140,6 +140,8 @@ func (s *Uploads) PresignUpload(ctx context.Context, cmd PresignUploadCommand) (
 		key = domain.EvidenceKey(actor.TenantID, cmd.TaskID, cmd.UnitID, id, ct)
 	case domain.PurposePhoto:
 		key = domain.PhotoKey(actor.TenantID, id, ct, now)
+	case domain.PurposeVideo:
+		key = domain.VideoKey(actor.TenantID, id, domain.ExtensionFor(ct), now)
 	case domain.PurposeDocument:
 		key = domain.DocumentKey(actor.TenantID, id, ct, now)
 	case domain.PurposeQRLabel:
@@ -148,7 +150,7 @@ func (s *Uploads) PresignUpload(ctx context.Context, cmd PresignUploadCommand) (
 		key = domain.ExportKey(actor.TenantID, id, id.String()+domain.ExtensionFor(ct), now)
 	default:
 		return nil, domain.ErrUploadInvalid.WithFields(map[string]string{
-			"purpose": "must be work_evidence, photo, document, qr_label or export",
+			"purpose": "must be work_evidence, photo, video, document, qr_label or export",
 		})
 	}
 
@@ -182,6 +184,16 @@ func (s *Uploads) PresignDownload(ctx context.Context, objectKey string) (*Presi
 	return &PresignDownloadResult{ObjectKey: objectKey, URL: get.URL, ExpiresAt: get.ExpiresAt}, nil
 }
 
+// Link signs a link to an object of the tenant. Whoever asks has checked that
+// the caller may see what the object belongs to.
+func (s *Uploads) Link(ctx context.Context, tenantID uuid.UUID, objectKey string) (string, error) {
+	if s.store == nil || !domain.BelongsToTenant(objectKey, tenantID) {
+		return "", nil
+	}
+	get, err := s.store.PresignGetURL(ctx, objectKey, s.downloadTTL)
+	return get.URL, err
+}
+
 // EnsureUploaded checks the object exists in the bucket (after the client PUT).
 func (s *Uploads) EnsureUploaded(ctx context.Context, tenantID uuid.UUID, objectKey string) error {
 	if s.store == nil {
@@ -207,7 +219,7 @@ func requireUploadPermission(actor authz.Principal, purpose string) error {
 			return nil
 		}
 		return apperr.Forbidden("forbidden", "Missing permission task.submit_test or media.upload.")
-	case domain.PurposePhoto, domain.PurposeDocument, domain.PurposeQRLabel, domain.PurposeExport:
+	case domain.PurposePhoto, domain.PurposeVideo, domain.PurposeDocument, domain.PurposeQRLabel, domain.PurposeExport:
 		if actor.Can(authz.MediaUpload) || actor.Can(authz.TaskSubmitTest) || actor.Can(authz.TaskCreate) {
 			return nil
 		}

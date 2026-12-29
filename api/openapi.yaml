@@ -2653,7 +2653,7 @@ paths:
       parameters:
         - name: status
           in: query
-          schema: { type: string, enum: [open, acknowledged, in_progress, resolved, closed, rejected] }
+          schema: { type: string, enum: [open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
@@ -4105,13 +4105,17 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - name: status
           in: query
-          schema: { type: string, enum: [open, acknowledged, in_progress, resolved, closed, rejected] }
+          schema: { type: string, enum: [open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
         - name: classification
           in: query
           schema: { type: string, enum: [none, manual, reviewed] }
         - name: category
           in: query
           schema: { type: string, enum: [structure, hvac, electrical, plumbing, lighting, furnishing, cleanliness, safety, other] }
+        - name: changed_since
+          in: query
+          description: Only issues that were reported or changed at this time or later.
+          schema: { type: string, format: date-time }
         - name: mine
           in: query
           schema: { type: string, enum: ["true", "1"] }
@@ -4181,7 +4185,7 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - name: status
           in: query
-          schema: { type: string, enum: [open, acknowledged, in_progress, resolved, closed, rejected] }
+          schema: { type: string, enum: [open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
         - name: classification
           in: query
           schema: { type: string, enum: [none, manual, reviewed] }
@@ -4302,7 +4306,7 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /api/v1/qms/issues/{id}/resolve:
+  /api/v1/qms/issues/{id}/submit:
     parameters:
       - $ref: "#/components/parameters/Tenant"
       - name: id
@@ -4311,15 +4315,27 @@ paths:
         schema: { type: string, format: uuid }
     post:
       tags: [QMS]
-      operationId: resolveQMSIssue
-      summary: Mark issue resolved
-      description: "Requires `qms.issue.manage`. Errors: `qms_issue_transition_invalid`, `qms_issue_closed`."
+      operationId: submitQMSIssue
+      summary: Send finished work in for review
+      description: |
+        Needs 1 to 3 photos of how it looks now, and may have one short video;
+        upload them first with `POST /api/v1/media/uploads`. The issue becomes
+        `resolved` and waits for the GPM. Requires `qms.issue.manage`.
+        Errors: `qms_issue_photo_required`, `qms_issue_too_many_photos`,
+        `qms_review_invalid`, `qms_issue_transition_invalid`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QMSSubmitRequest" }
       responses:
         "200":
           description: Updated issue.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/QMSIssue" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -4330,14 +4346,14 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "`qms_issue_transition_invalid` or `qms_issue_closed`."
+          description: "`qms_issue_transition_invalid`."
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /api/v1/qms/issues/{id}/close:
+  /api/v1/qms/issues/{id}/approve:
     parameters:
       - $ref: "#/components/parameters/Tenant"
       - name: id
@@ -4346,15 +4362,24 @@ paths:
         schema: { type: string, format: uuid }
     post:
       tags: [QMS]
-      operationId: closeQMSIssue
-      summary: Close a resolved issue
-      description: "Requires `qms.issue.manage`. Errors: `qms_issue_transition_invalid`, `qms_issue_closed`."
+      operationId: approveQMSIssue
+      summary: Complete work that was sent in
+      description: |
+        Only for whoever manages the issues of the whole company, such as the GPM.
+        Errors: `qms_step_not_allowed`, `qms_issue_transition_invalid`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QMSNoteRequest" }
       responses:
         "200":
           description: Updated issue.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/QMSIssue" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -4365,7 +4390,99 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "`qms_issue_transition_invalid` or `qms_issue_closed`."
+          description: "`qms_issue_transition_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qms/issues/{id}/return:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [QMS]
+      operationId: returnQMSIssue
+      summary: Give an issue back with an explanation or a solution
+      description: |
+        The GPM sends work in review back with what is wrong. Whoever a blocked
+        issue waits for (`held_by`), or somebody above, sends it back with how to
+        solve it. The issue is `in_progress` again. `note` is required.
+        Errors: `qms_step_not_allowed`, `qms_review_invalid`, `qms_issue_transition_invalid`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QMSNoteRequest" }
+      responses:
+        "200":
+          description: Updated issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QMSIssue" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`qms_issue_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`qms_issue_transition_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qms/issues/{id}/block:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [QMS]
+      operationId: blockQMSIssue
+      summary: Pass an issue on that cannot be solved here
+      description: |
+        It goes to the next level above the caller: region supervisor, sector GM,
+        GPM. A level that nobody holds at the place is left out. `note` is the
+        reason and is required. Errors: `qms_step_not_allowed`,
+        `qms_review_invalid`, `qms_issue_transition_invalid`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QMSNoteRequest" }
+      responses:
+        "200":
+          description: Updated issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QMSIssue" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`qms_issue_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`qms_issue_transition_invalid`."
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7220,8 +7337,8 @@ components:
       properties:
         purpose:
           type: string
-          enum: [work_evidence, photo, document, qr_label, export]
-        kind: { type: string, enum: [photo, document] }
+          enum: [work_evidence, photo, video, document, qr_label, export]
+        kind: { type: string, enum: [photo, video, document] }
         content_type: { type: string, minLength: 3, maxLength: 120 }
         task_id: { type: string, format: uuid, description: Required when purpose is work_evidence. }
         unit_id: { type: string, format: uuid, description: Required when purpose is work_evidence. }
@@ -7231,7 +7348,7 @@ components:
       properties:
         object_key: { type: string }
         object_id: { type: string, format: uuid }
-        kind: { type: string, enum: [photo, document] }
+        kind: { type: string, enum: [photo, video, document] }
         content_type: { type: string }
         upload_url: { type: string, format: uri }
         headers:
@@ -7416,14 +7533,15 @@ components:
               content_type: { type: string }
     QMSIssue:
       type: object
-      required: [id, title, status, severity, source, place_code, attachments, recipients, created_at, updated_at]
+      required: [id, number, title, title_ar, item, description, status, severity, effective_severity, category, source, place_code, region_name, country_code, camp_name, tent_number, held_by, log, attachments, recipients, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
+        number: { type: integer, format: int64, description: Short number of the issue in this company. }
         title: { type: string }
         title_ar: { type: string, description: Set when the title comes from a ready issue. }
         item: { type: string, description: "The reported thing, one of the ready issue items; empty when it is about a place." }
         description: { type: string }
-        status: { type: string, enum: [pending_verification, open, acknowledged, in_progress, resolved, closed, rejected] }
+        status: { type: string, enum: [pending_verification, open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
         severity: { type: string, enum: [low, normal, high, critical] }
         source: { type: string, enum: [staff, qr_public] }
         place_code: { type: string }
@@ -7435,15 +7553,37 @@ components:
         asset_id: { type: [string, "null"], format: uuid }
         reported_by: { type: [string, "null"], format: uuid }
         qr_label_id: { type: [string, "null"], format: uuid }
+        region_name: { type: string }
+        country_code: { type: string }
+        camp_name: { type: string }
+        tent_number: { type: [integer, "null"] }
+        held_by: { type: string, enum: ["", manager, region_supervisor, sector_gm, gpm], description: Who a blocked issue waits for. }
+        log:
+          type: array
+          description: Every step after the report, the oldest first.
+          items:
+            type: object
+            required: [id, action, by_id, by_name, by_role, round, note, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              action: { type: string, enum: [acknowledged, started, submitted, returned, approved, blocked, rejected] }
+              by_id: { type: string, format: uuid }
+              by_name: { type: string }
+              by_role: { type: string, enum: [manager, region_supervisor, sector_gm, gpm] }
+              round: { type: integer, description: "The submission that this step sends or decides on, else 0." }
+              note: { type: string }
+              created_at: { type: string, format: date-time }
         attachments:
           type: array
           items:
             type: object
-            required: [id, object_key, created_at]
+            required: [id, object_key, content_type, url, round, created_at]
             properties:
               id: { type: string, format: uuid }
               object_key: { type: string }
               content_type: { type: string }
+              url: { type: string, description: Signed link to look at it, valid for some minutes. Empty while a report is not verified. }
+              round: { type: integer, description: "0 for the pictures of the report, else the submission that they belong to." }
               created_at: { type: string, format: date-time }
         recipients:
           type: array
@@ -7452,7 +7592,7 @@ components:
             required: [user_id, kind]
             properties:
               user_id: { type: string, format: uuid }
-              kind: { type: string, enum: [manager, region_supervisor] }
+              kind: { type: string, enum: [manager, region_supervisor, sector_gm, gpm] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         acknowledged_at: { type: [string, "null"], format: date-time }
@@ -7461,6 +7601,26 @@ components:
         effective_severity: { type: string, enum: [low, normal, high, critical], description: "The person's triage severity when set, otherwise the reporter's." }
         category: { type: string, description: "Empty until a person classifies the issue.", enum: ["", structure, hvac, electrical, plumbing, lighting, furnishing, cleanliness, safety, other] }
         classification_state: { type: string, enum: [none, manual, reviewed], description: "`manual` = waiting for a person; `reviewed` = a person decided." }
+    QMSNoteRequest:
+      type: object
+      properties:
+        note: { type: string, maxLength: 1000 }
+    QMSSubmitRequest:
+      type: object
+      required: [photos]
+      properties:
+        note: { type: string, maxLength: 1000 }
+        photos:
+          type: array
+          minItems: 1
+          maxItems: 4
+          description: 1 to 3 photos and at most one video.
+          items:
+            type: object
+            required: [object_key, content_type]
+            properties:
+              object_key: { type: string }
+              content_type: { type: string }
     QMSClassification:
       type: object
       required: [id, source, category, severity, note, created_at]
@@ -7516,11 +7676,12 @@ components:
         next_cursor: { type: [string, "null"], format: uuid }
     QMSIssuePage:
       type: object
-      required: [items]
+      required: [items, next_cursor]
       properties:
         items:
           type: array
           items: { $ref: "#/components/schemas/QMSIssue" }
+        next_cursor: { type: [string, "null"], format: uuid }
     TaskEvidenceRequest:
       type: object
       required: [object_key]

@@ -346,7 +346,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		},
 	)
 	// Human classification keeps an append-only history.
-	qmsIssues.WithClassificationLog(qmspg.NewClassificationLog(db))
+	qmsIssues.WithClassificationLog(qmspg.NewClassificationLog(db)).WithMediaLinks(mediaUploads)
 
 	// --- M9 Contractor Profiles, Contracts, Documents, Portfolio, KPI & Portal ---
 	contractorRepo := contractorpg.NewRepository(db)

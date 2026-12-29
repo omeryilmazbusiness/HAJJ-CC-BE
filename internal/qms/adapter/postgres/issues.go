@@ -18,7 +18,7 @@ import (
 const issueColumns = `id, tenant_id, title, title_ar, description, item, status, severity, triage_severity, source,
 	sector_id, region_id, camp_id, tent_id, asset_id, place_code, reported_by, qr_label_id, task_id,
 	category, classification_state, verify_attempts, verify_next_at,
-	created_at, updated_at, acknowledged_at, resolved_at, closed_at`
+	created_at, updated_at, acknowledged_at, resolved_at, closed_at, held_by_level`
 
 // IssueRepository stores QMS issues.
 type IssueRepository struct{ db *pg.DB }
@@ -30,36 +30,51 @@ func (r *IssueRepository) Insert(ctx context.Context, issue *domain.Issue) error
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, `INSERT INTO qms_issues (`+issueColumns+`) VALUES (
+	// One report at a time per company, so that no two get the same number.
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('qms_issues.number:' || $1::text, 0))`, issue.TenantID); err != nil {
+		return fmt.Errorf("lock qms issue number: %w", err)
+	}
+	err = q.QueryRow(ctx, `INSERT INTO qms_issues (`+issueColumns+`, number) VALUES (
 		$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
-		$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+		$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,
+		(SELECT coalesce(max(number), 0) + 1 FROM qms_issues WHERE tenant_id = $2)) RETURNING number`,
 		issue.ID, issue.TenantID, issue.Title, issue.TitleAR, issue.Description, issue.Item, issue.Status, issue.Severity, issue.TriageSeverity, issue.Source,
 		nullUUID(issue.Path.SectorID), nullUUID(issue.Path.RegionID), nullUUID(issue.Path.CampID), nullUUID(issue.Path.TentID),
 		nullUUID(issue.AssetID), issue.PlaceCode, nullUUID(issue.ReportedBy), nullUUID(issue.QRLabelID), nullUUID(issue.TaskID),
 		issue.Category, issue.Classification,
 		issue.VerifyAttempts, issue.VerifyNextAt,
-		issue.CreatedAt, issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt,
-	)
+		issue.CreatedAt, issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt, issue.HeldBy,
+	).Scan(&issue.Number)
 	if pg.IsUniqueViolation(err, "qms_issues_pkey") {
 		return domain.ErrIssueExists
 	}
 	if err != nil {
 		return fmt.Errorf("insert qms issue: %w", err)
 	}
+	return saveChildren(ctx, q, issue)
+}
+
+// saveChildren adds what is new to the issue. Nothing of it is ever changed or taken away.
+func saveChildren(ctx context.Context, q pg.Querier, issue *domain.Issue) error {
 	for _, a := range issue.Attachments {
-		_, err = q.Exec(ctx, `INSERT INTO qms_issue_attachments
-			(id, tenant_id, issue_id, object_key, content_type, uploaded_by, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			a.ID, issue.TenantID, issue.ID, a.ObjectKey, a.ContentType, nullUUID(a.UploadedBy), a.CreatedAt)
-		if err != nil {
+		if _, err := q.Exec(ctx, `INSERT INTO qms_issue_attachments
+			(id, tenant_id, issue_id, object_key, content_type, uploaded_by, created_at, round)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`,
+			a.ID, issue.TenantID, issue.ID, a.ObjectKey, a.ContentType, nullUUID(a.UploadedBy), a.CreatedAt, a.Round); err != nil {
 			return fmt.Errorf("insert qms attachment: %w", err)
 		}
 	}
 	for _, rec := range issue.Recipients {
-		_, err = q.Exec(ctx, `INSERT INTO qms_issue_recipients (issue_id, tenant_id, user_id, kind, created_at)
-			VALUES ($1,$2,$3,$4,$5)`, issue.ID, issue.TenantID, rec.UserID, rec.Kind, rec.CreatedAt)
-		if err != nil {
+		if _, err := q.Exec(ctx, `INSERT INTO qms_issue_recipients (issue_id, tenant_id, user_id, kind, created_at)
+			VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, issue.ID, issue.TenantID, rec.UserID, rec.Kind, rec.CreatedAt); err != nil {
 			return fmt.Errorf("insert qms recipient: %w", err)
+		}
+	}
+	for _, e := range issue.Log {
+		if _, err := q.Exec(ctx, `INSERT INTO qms_issue_log (id, tenant_id, issue_id, action, actor_id, actor_level, round, note, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
+			e.ID, issue.TenantID, issue.ID, e.Action, e.ActorID, e.ActorLevel, e.Round, e.Note, e.CreatedAt); err != nil {
+			return fmt.Errorf("insert qms log: %w", err)
 		}
 	}
 	return nil
@@ -73,15 +88,15 @@ func (r *IssueRepository) Update(ctx context.Context, issue *domain.Issue) error
 	_, err = q.Exec(ctx, `UPDATE qms_issues SET
 			status=$2, triage_severity=$3, category=$4, classification_state=$5,
 			verify_attempts=$6, verify_next_at=$7,
-			updated_at=$8, acknowledged_at=$9, resolved_at=$10, closed_at=$11, task_id=$12
+			updated_at=$8, acknowledged_at=$9, resolved_at=$10, closed_at=$11, task_id=$12, held_by_level=$13
 		WHERE id=$1`,
 		issue.ID, issue.Status, issue.TriageSeverity, issue.Category, issue.Classification,
 		issue.VerifyAttempts, issue.VerifyNextAt,
-		issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt, nullUUID(issue.TaskID))
+		issue.UpdatedAt, issue.AcknowledgedAt, issue.ResolvedAt, issue.ClosedAt, nullUUID(issue.TaskID), issue.HeldBy)
 	if err != nil {
 		return fmt.Errorf("update qms issue: %w", err)
 	}
-	return nil
+	return saveChildren(ctx, q, issue)
 }
 
 // Delete removes the issue with its attachments and recipients.
@@ -119,7 +134,7 @@ func (r *IssueRepository) ListPendingVerification(ctx context.Context, now time.
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT `+issueColumns+` FROM qms_issues
+	rows, err := q.Query(ctx, `SELECT `+issueColumns+`, number FROM qms_issues
 		WHERE status=$1 AND (verify_next_at IS NULL OR verify_next_at <= $2)
 		ORDER BY created_at ASC, id ASC LIMIT $3`,
 		domain.StatusPendingVerification, now.UTC(), limit)
@@ -131,33 +146,33 @@ func (r *IssueRepository) ListPendingVerification(ctx context.Context, now time.
 		return nil, err
 	}
 	// Only now: the connection takes one query at a time.
-	for _, iss := range out {
-		if err := r.loadChildren(ctx, q, iss); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return out, loadChildren(ctx, q, out...)
 }
 
 func (r *IssueRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
-	q, err := r.db.TenantQuerier(ctx)
-	if err != nil {
-		return nil, err
-	}
-	issue, err := scanIssue(q.QueryRow(ctx, `SELECT `+issueColumns+` FROM qms_issues WHERE id=$1`, id))
-	if err != nil {
-		return nil, err
-	}
-	if err := r.loadChildren(ctx, q, issue); err != nil {
-		return nil, err
-	}
-	return issue, nil
+	return r.find(ctx, id, "")
 }
 
-func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domain.Issue, error) {
+func (r *IssueRepository) LockByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
+	return r.find(ctx, id, " FOR UPDATE")
+}
+
+func (r *IssueRepository) find(ctx context.Context, id uuid.UUID, lock string) (*domain.Issue, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
 		return nil, err
+	}
+	issue, err := scanIssue(q.QueryRow(ctx, `SELECT `+issueColumns+`, number FROM qms_issues WHERE id=$1`+lock, id))
+	if err != nil {
+		return nil, err
+	}
+	return issue, loadChildren(ctx, q, issue)
+}
+
+func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domain.Issue, uuid.UUID, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, uuid.Nil, err
 	}
 	args := []any{}
 	where := "WHERE true"
@@ -180,74 +195,106 @@ func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domai
 	if f.CampID != uuid.Nil {
 		where += " AND i.camp_id = " + arg(f.CampID)
 	}
+	if !f.ChangedSince.IsZero() {
+		where += " AND i.updated_at >= " + arg(f.ChangedSince.UTC())
+	}
 	if f.InboxFor != uuid.Nil {
 		where += " AND EXISTS (SELECT 1 FROM qms_issue_recipients r WHERE r.issue_id = i.id AND r.user_id = " + arg(f.InboxFor) + ")"
 	}
 	if f.After != uuid.Nil {
-		where += " AND i.id < " + arg(f.After)
+		// Ids of public reports are made on the phone, so only the time puts them in order.
+		where += " AND (i.created_at, i.id) < (SELECT p.created_at, p.id FROM qms_issues p WHERE p.id = " + arg(f.After) + ")"
 	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = app.DefaultPageSize
 	}
-	rows, err := q.Query(ctx, `SELECT `+issueColumns+` FROM qms_issues i `+where+`
-		ORDER BY i.created_at DESC, i.id DESC LIMIT `+arg(limit), args...)
+	rows, err := q.Query(ctx, `SELECT `+issueColumns+`, number FROM qms_issues i `+where+`
+		ORDER BY i.created_at DESC, i.id DESC LIMIT `+arg(limit+1), args...)
 	if err != nil {
-		return nil, fmt.Errorf("list qms issues: %w", err)
+		return nil, uuid.Nil, fmt.Errorf("list qms issues: %w", err)
 	}
-	defer rows.Close()
-	var out []*domain.Issue
-	for rows.Next() {
-		iss, err := scanIssue(rows)
-		if err != nil {
-			return nil, err
-		}
-		if !f.Visible.Empty() && f.InboxFor == uuid.Nil && f.ReportedBy == uuid.Nil {
-			if !f.Visible.Covers(iss.Path) {
-				continue
-			}
-		}
-		out = append(out, iss)
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.Issue, error) { return scanIssue(row) })
+	if err != nil {
+		return nil, uuid.Nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	next := uuid.Nil
+	if len(found) > limit {
+		found = found[:limit]
+		next = found[limit-1].ID
 	}
-	for _, iss := range out {
-		if err := r.loadChildren(ctx, q, iss); err != nil {
-			return nil, err
+	// A page may hold fewer than its limit when some of it is outside the caller's part of the organization.
+	out := found[:0]
+	for _, iss := range found {
+		if f.Visible.Empty() || f.InboxFor != uuid.Nil || f.ReportedBy != uuid.Nil || f.Visible.Covers(iss.Path) {
+			out = append(out, iss)
 		}
 	}
-	return out, nil
+	return out, next, loadChildren(ctx, q, out...)
 }
 
-func (r *IssueRepository) loadChildren(ctx context.Context, q pg.Querier, issue *domain.Issue) error {
-	rows, err := q.Query(ctx, `SELECT id, tenant_id, issue_id, object_key, content_type, uploaded_by, created_at
-		FROM qms_issue_attachments WHERE issue_id=$1 ORDER BY created_at, id`, issue.ID)
-	if err != nil {
-		return fmt.Errorf("list attachments: %w", err)
+// loadChildren fills in what belongs to the issues, with one question for all of them.
+func loadChildren(ctx context.Context, q pg.Querier, issues ...*domain.Issue) error {
+	if len(issues) == 0 {
+		return nil
 	}
-	issue.Attachments, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Attachment, error) {
-		var a domain.Attachment
-		var uploadedBy *uuid.UUID
-		err := row.Scan(&a.ID, &a.TenantID, &a.IssueID, &a.ObjectKey, &a.ContentType, &uploadedBy, &a.CreatedAt)
-		a.UploadedBy = deref(uploadedBy)
-		a.CreatedAt = a.CreatedAt.UTC()
-		return a, err
-	})
-	if err != nil {
+	ids, byID := make([]uuid.UUID, 0, len(issues)), make(map[uuid.UUID]*domain.Issue, len(issues))
+	for _, iss := range issues {
+		ids = append(ids, iss.ID)
+		byID[iss.ID] = iss
+	}
+	var id uuid.UUID
+	each := func(what, query string, dest []any, add func(*domain.Issue)) error {
+		rows, err := q.Query(ctx, query, ids)
+		if err == nil {
+			_, err = pgx.ForEachRow(rows, append([]any{&id}, dest...), func() error { add(byID[id]); return nil })
+		}
+		if err != nil {
+			return fmt.Errorf("list qms issue %s: %w", what, err)
+		}
+		return nil
+	}
+
+	var a domain.Attachment
+	var uploadedBy *uuid.UUID
+	if err := each("attachments", `SELECT issue_id, id, tenant_id, object_key, content_type, uploaded_by, created_at, round
+		FROM qms_issue_attachments WHERE issue_id = ANY($1) ORDER BY created_at, id`,
+		[]any{&a.ID, &a.TenantID, &a.ObjectKey, &a.ContentType, &uploadedBy, &a.CreatedAt, &a.Round},
+		func(iss *domain.Issue) {
+			a.IssueID, a.UploadedBy, a.CreatedAt = iss.ID, deref(uploadedBy), a.CreatedAt.UTC()
+			iss.Attachments = append(iss.Attachments, a)
+		}); err != nil {
 		return err
 	}
-	rows, err = q.Query(ctx, `SELECT user_id, kind, created_at FROM qms_issue_recipients WHERE issue_id=$1`, issue.ID)
-	if err != nil {
-		return fmt.Errorf("list recipients: %w", err)
+	var rec domain.Recipient
+	if err := each("recipients", `SELECT issue_id, user_id, kind, created_at FROM qms_issue_recipients
+		WHERE issue_id = ANY($1) ORDER BY created_at, user_id`,
+		[]any{&rec.UserID, &rec.Kind, &rec.CreatedAt},
+		func(iss *domain.Issue) {
+			rec.CreatedAt = rec.CreatedAt.UTC()
+			iss.Recipients = append(iss.Recipients, rec)
+		}); err != nil {
+		return err
 	}
-	issue.Recipients, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Recipient, error) {
-		var rec domain.Recipient
-		err := row.Scan(&rec.UserID, &rec.Kind, &rec.CreatedAt)
-		rec.CreatedAt = rec.CreatedAt.UTC()
-		return rec, err
-	})
-	return err
+	var e domain.LogEntry
+	if err := each("log", `SELECT l.issue_id, l.id, l.action, l.actor_id, u.full_name, l.actor_level, l.round, l.note, l.created_at
+		FROM qms_issue_log l JOIN users u ON u.id = l.actor_id
+		WHERE l.issue_id = ANY($1) ORDER BY l.created_at, l.id`,
+		[]any{&e.ID, &e.Action, &e.ActorID, &e.ActorName, &e.ActorLevel, &e.Round, &e.Note, &e.CreatedAt},
+		func(iss *domain.Issue) {
+			e.CreatedAt = e.CreatedAt.UTC()
+			iss.Log = append(iss.Log, e)
+		}); err != nil {
+		return err
+	}
+	var region, country, camp string
+	var tent int
+	return each("places", `SELECT i.id, coalesce(r.name, ''), coalesce(r.country_code, ''), coalesce(c.name, ''), coalesce(t.number, 0)
+		FROM qms_issues i LEFT JOIN regions r ON r.id = i.region_id LEFT JOIN camps c ON c.id = i.camp_id LEFT JOIN tents t ON t.id = i.tent_id
+		WHERE i.id = ANY($1)`, []any{&region, &country, &camp, &tent},
+		func(iss *domain.Issue) {
+			iss.RegionName, iss.CountryCode, iss.CampName, iss.TentNumber = region, country, camp, tent
+		})
 }
 
 type scannable interface{ Scan(dest ...any) error }
@@ -265,7 +312,7 @@ func scanIssue(row scannable) (*domain.Issue, error) {
 		&sector, &region, &camp, &tent, &asset, &iss.PlaceCode, &reporter, &label, &task,
 		&iss.Category, &iss.Classification,
 		&iss.VerifyAttempts, &verifyNext,
-		&iss.CreatedAt, &iss.UpdatedAt, &ack, &resolved, &closed,
+		&iss.CreatedAt, &iss.UpdatedAt, &ack, &resolved, &closed, &iss.HeldBy, &iss.Number,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrIssueNotFound

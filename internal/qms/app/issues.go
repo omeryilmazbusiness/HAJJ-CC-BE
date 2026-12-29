@@ -23,7 +23,10 @@ type IssueStore interface {
 	Update(ctx context.Context, issue *domain.Issue) error
 	Delete(ctx context.Context, id uuid.UUID) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error)
-	List(ctx context.Context, f IssueFilter) ([]*domain.Issue, error)
+	// LockByID is FindByID that makes other steps on the same issue wait.
+	LockByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error)
+	// List returns a page and the "after" of the next one, or uuid.Nil on the last.
+	List(ctx context.Context, f IssueFilter) ([]*domain.Issue, uuid.UUID, error)
 }
 
 type PlaceLocator interface {
@@ -37,10 +40,17 @@ type StaffRouter interface {
 	ListCampManagers(ctx context.Context, campID uuid.UUID) ([]uuid.UUID, error)
 	// ListRegionSupervisors returns active users holding region-scoped supervisor roles on regionID.
 	ListRegionSupervisors(ctx context.Context, regionID uuid.UUID) ([]uuid.UUID, error)
+	// ListHolders returns who holds a role of this level on the place or above it.
+	ListHolders(ctx context.Context, level int, path scope.Path) ([]uuid.UUID, error)
 }
 
 type ObjectGuard interface {
 	EnsureUploaded(ctx context.Context, tenantID uuid.UUID, objectKey string) error
+}
+
+// MediaLinks signs links to look at a photo or a video.
+type MediaLinks interface {
+	Link(ctx context.Context, tenantID uuid.UUID, objectKey string) (string, error)
 }
 
 type OutboxWriter interface {
@@ -55,6 +65,7 @@ type IssueFilter struct {
 	InboxFor       uuid.UUID // recipient inbox
 	ReportedBy     uuid.UUID
 	CampID         uuid.UUID
+	ChangedSince   time.Time // reported or changed at this time or later
 	After          uuid.UUID
 	Limit          int
 }
@@ -72,6 +83,7 @@ type Issues struct {
 	places      PlaceLocator
 	staff       StaffRouter
 	objects     ObjectGuard
+	links       MediaLinks
 	outbox      OutboxWriter
 	log         audit.Recorder
 	now         func() time.Time
@@ -96,6 +108,33 @@ func NewIssues(
 		tx: tx, store: store, places: places, staff: staff, objects: objects,
 		outbox: outbox, log: log, now: now, newID: uuid.NewV7,
 	}
+}
+
+// WithMediaLinks adds a link to every picture of the issues that are read.
+func (s *Issues) WithMediaLinks(links MediaLinks) *Issues {
+	s.links = links
+	return s
+}
+
+// link signs the pictures. Those that nobody has verified yet stay without one.
+func (s *Issues) link(ctx context.Context, issues ...*domain.Issue) error {
+	if s.links == nil {
+		return nil
+	}
+	for _, i := range issues {
+		if i == nil || i.Status == domain.StatusPendingVerification {
+			continue
+		}
+		for n := range i.Attachments {
+			a := &i.Attachments[n]
+			url, err := s.links.Link(ctx, i.TenantID, a.ObjectKey)
+			if err != nil {
+				return err
+			}
+			a.URL = url
+		}
+	}
+	return nil
 }
 
 // CreateCommand opens a new QMS issue with photo evidence.
@@ -187,7 +226,11 @@ func (s *Issues) Create(ctx context.Context, cmd CreateCommand) (*domain.Issue, 
 				After: map[string]any{"status": issue.Status, "place_code": issue.PlaceCode},
 			})
 		}
-		return nil
+		// Read again: the answer has the names of the place and links to the pictures.
+		if issue, err = s.store.FindByID(ctx, id); err != nil {
+			return err
+		}
+		return s.link(ctx, issue)
 	})
 	return issue, err
 }
@@ -207,15 +250,15 @@ func (s *Issues) Get(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
 			return err
 		}
 		issue = iss
-		return nil
+		return s.link(ctx, issue)
 	})
 	return issue, err
 }
 
-func (s *Issues) List(ctx context.Context, f IssueFilter) ([]*domain.Issue, error) {
+func (s *Issues) List(ctx context.Context, f IssueFilter) ([]*domain.Issue, uuid.UUID, error) {
 	actor, err := caller(ctx)
 	if err != nil {
-		return nil, err
+		return nil, uuid.Nil, err
 	}
 	if f.Limit <= 0 {
 		f.Limit = DefaultPageSize
@@ -232,78 +275,26 @@ func (s *Issues) List(ctx context.Context, f IssueFilter) ([]*domain.Issue, erro
 		f.ReportedBy = actor.UserID
 	}
 	var rows []*domain.Issue
+	var next uuid.UUID
 	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
 		var err error
-		rows, err = s.store.List(ctx, f)
+		rows, next, err = s.store.List(ctx, f)
 		return err
 	})
-	return rows, err
+	if err == nil {
+		err = s.link(ctx, rows...)
+	}
+	return rows, next, err
 }
 
-func (s *Issues) Inbox(ctx context.Context, status, classification, category string, after uuid.UUID, limit int) ([]*domain.Issue, error) {
+func (s *Issues) Inbox(ctx context.Context, status, classification, category string, after uuid.UUID, limit int) ([]*domain.Issue, uuid.UUID, error) {
 	actor, err := caller(ctx)
 	if err != nil {
-		return nil, err
+		return nil, uuid.Nil, err
 	}
 	return s.List(ctx, IssueFilter{
 		InboxFor: actor.UserID, Status: status, Classification: classification, Category: category, After: after, Limit: limit,
 	})
-}
-
-func (s *Issues) Acknowledge(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
-	return s.transition(ctx, id, domain.EventIssueAcknowledged, (*domain.Issue).Acknowledge)
-}
-
-func (s *Issues) Start(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
-	return s.transition(ctx, id, "", (*domain.Issue).Start)
-}
-
-func (s *Issues) Resolve(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
-	return s.transition(ctx, id, domain.EventIssueResolved, (*domain.Issue).Resolve)
-}
-
-func (s *Issues) Close(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
-	return s.transition(ctx, id, domain.EventIssueClosed, (*domain.Issue).Close)
-}
-
-func (s *Issues) Reject(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
-	return s.transition(ctx, id, domain.EventIssueRejected, (*domain.Issue).Reject)
-}
-
-type transitionFn func(*domain.Issue, time.Time) error
-
-func (s *Issues) transition(ctx context.Context, id uuid.UUID, event string, fn transitionFn) (*domain.Issue, error) {
-	actor, err := caller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !actor.Can(authz.QMSIssueManage) {
-		return nil, apperr.Forbidden("forbidden", "Missing permission qms.issue.manage.")
-	}
-	var issue *domain.Issue
-	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
-		iss, err := s.store.FindByID(ctx, id)
-		if err != nil {
-			return err
-		}
-		if !actor.CanIn(authz.QMSIssueManage, iss.Path) && !isRecipient(actor.UserID, iss) {
-			return scope.ErrOutOfScope
-		}
-		if err := fn(iss, s.now()); err != nil {
-			return err
-		}
-		if err := s.store.Update(ctx, iss); err != nil {
-			return err
-		}
-		if event != "" && s.outbox != nil {
-			_ = s.outbox.Insert(ctx, actor.TenantID, event, map[string]any{
-				"issue_id": iss.ID, "status": iss.Status, "by": actor.UserID,
-			}, s.now())
-		}
-		issue = iss
-		return nil
-	})
-	return issue, err
 }
 
 func (s *Issues) routeRecipients(ctx context.Context, path scope.Path) ([]domain.Recipient, error) {

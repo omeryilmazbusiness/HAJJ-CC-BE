@@ -18,6 +18,7 @@ import (
 const (
 	PurposeWorkEvidence = "work_evidence"
 	PurposePhoto        = "photo"
+	PurposeVideo        = "video"
 	PurposeDocument     = "document"
 	PurposeQRLabel      = "qr_label"
 	PurposeExport       = "export"
@@ -26,6 +27,7 @@ const (
 // Kinds classify the bytes for evidence / gallery UIs.
 const (
 	KindPhoto    = "photo"
+	KindVideo    = "video"
 	KindDocument = "document"
 )
 
@@ -195,7 +197,7 @@ func datedMedia(tenantID uuid.UUID, folder string, objectID uuid.UUID, contentTy
 	)
 }
 
-// VideoKey stores a short verified video of a QR report.
+// VideoKey stores a short video, of a QR report or of finished work.
 //
 //	tenants/{tenant}/media/videos/{yyyy}/{mm}/{id}{ext}
 func VideoKey(tenantID, objectID uuid.UUID, ext string, at time.Time) string {
