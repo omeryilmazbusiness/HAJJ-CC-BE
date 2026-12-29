@@ -4426,7 +4426,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "404":
-          description: "`sla_profile_not_found`, `camp_not_found`, `tent_not_found` or similar scope miss."
+          description: "`assignee_not_found`, `sla_profile_not_found`, `camp_not_found`, `tent_not_found` or similar scope miss."
           content:
             application/problem+json:
               schema:

@@ -45,6 +45,9 @@ func (r *TaskRepository) Insert(ctx context.Context, t *domain.Task) error {
 	switch {
 	case pg.IsUniqueViolation(err, "tasks_pkey") || pg.IsUniqueViolation(err, "tasks_tenant_id_id_key"):
 		return domain.ErrTaskExists
+	case pg.IsForeignKeyViolation(err):
+		// The place and the SLA profile were read in this transaction.
+		return domain.ErrAssigneeNotFound
 	case err != nil:
 		return fmt.Errorf("insert task: %w", err)
 	}
