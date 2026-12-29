@@ -40,6 +40,15 @@ const (
 	AssetWaterPoint       = "water_point"
 	AssetRestroomFixture  = "restroom_fixture"
 	AssetFurnitureUnit    = "furniture_unit"
+	AssetPowerSocket      = "power_socket"
+	AssetCeilingLight     = "ceiling_light"
+	AssetSmokeDetector    = "smoke_detector"
+	AssetScreen           = "screen"
+	AssetSpeaker          = "speaker"
+	AssetFan              = "fan"
+	AssetMosquitoTrap     = "mosquito_trap"
+	AssetFridge           = "fridge"
+	AssetCooker           = "cooker"
 	AssetOther            = "other"
 )
 
@@ -189,10 +198,60 @@ func NewSiteAsset(id, tenantID uuid.UUID, place PlaceRef, kind, localCode, name,
 	}, nil
 }
 
+// MaxAssetImport is how many assets one import may carry: more than any tent holds.
+const MaxAssetImport = 500
+
+// AssetInput is one row of an asset import.
+type AssetInput struct {
+	Kind      string
+	LocalCode string
+	Name      string
+	Notes     string
+}
+
+// NewSiteAssets builds many assets for one tent, or reports every bad row.
+func NewSiteAssets(tenantID uuid.UUID, place PlaceRef, rows []AssetInput, newID func() (uuid.UUID, error), now time.Time) ([]*SiteAsset, error) {
+	if len(rows) == 0 || len(rows) > MaxAssetImport {
+		return nil, ErrAssetInvalid.WithFields(map[string]string{"assets": fmt.Sprintf("must contain between 1 and %d assets", MaxAssetImport)})
+	}
+	assets := make([]*SiteAsset, 0, len(rows))
+	fields := map[string]string{}
+	seen := map[string]int{}
+	for i, row := range rows {
+		id, err := newID()
+		if err != nil {
+			return nil, err
+		}
+		asset, err := NewSiteAsset(id, tenantID, place, row.Kind, row.LocalCode, row.Name, row.Notes, now)
+		if err != nil {
+			problem, ok := apperr.As(err)
+			if !ok || len(problem.Fields) == 0 {
+				return nil, err
+			}
+			for name, message := range problem.Fields {
+				fields[fmt.Sprintf("assets[%d].%s", i, name)] = message
+			}
+			continue
+		}
+		if prev, dup := seen[asset.LocalCode]; dup {
+			fields[fmt.Sprintf("assets[%d].local_code", i)] = fmt.Sprintf("duplicates assets[%d]", prev)
+			continue
+		}
+		seen[asset.LocalCode] = i
+		assets = append(assets, asset)
+	}
+	if len(fields) > 0 {
+		return nil, ErrAssetInvalid.WithFields(fields)
+	}
+	return assets, nil
+}
+
 func validAssetKind(k string) bool {
 	switch k {
 	case AssetACUnit, AssetElectricalPanel, AssetFireExtinguisher, AssetWaterPoint,
-		AssetRestroomFixture, AssetFurnitureUnit, AssetOther:
+		AssetRestroomFixture, AssetFurnitureUnit, AssetPowerSocket, AssetCeilingLight,
+		AssetSmokeDetector, AssetScreen, AssetSpeaker, AssetFan, AssetMosquitoTrap,
+		AssetFridge, AssetCooker, AssetOther:
 		return true
 	default:
 		return false

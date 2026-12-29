@@ -73,9 +73,13 @@ func assumeAppRole(ctx context.Context, conn *pgx.Conn) error {
 		    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '`+appRole+`') THEN
 		        CREATE ROLE `+appRole+` NOLOGIN;
 		    END IF;
+		    -- Only when needed: two new connections granting at once fail with
+		    -- "tuple concurrently updated".
+		    IF NOT has_schema_privilege('`+appRole+`', 'public', 'USAGE') THEN
+		        GRANT USAGE ON SCHEMA public TO `+appRole+`;
+		    END IF;
 		END
 		$$;
-		GRANT USAGE ON SCHEMA public TO `+appRole+`;
 	`); err != nil {
 		return fmt.Errorf("ensure %s role: %w", appRole, err)
 	}
