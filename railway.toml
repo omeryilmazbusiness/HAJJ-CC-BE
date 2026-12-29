@@ -2,12 +2,14 @@
 # has test files there (arch_test.go); the API binary lives under cmd/api.
 [build]
 builder = "RAILPACK"
-buildCommand = "go build -ldflags=\"-w -s\" -o out ./cmd/api && go build -ldflags=\"-w -s\" -o migrate ./cmd/migrate"
+buildCommand = "go build -ldflags=\"-w -s\" -o out ./cmd/api && go build -ldflags=\"-w -s\" -o migrate ./cmd/migrate && go build -ldflags=\"-w -s\" -o worker ./cmd/worker"
 
 [deploy]
 # Hosted Postgres usually exposes a single owner DSN as DATABASE_URL. Prefer
 # MIGRATE_DATABASE_URL when set; otherwise reuse DATABASE_URL for migrate.
 # The API still assumes hajjcc_app after connect so RLS stays on.
-startCommand = "sh -c 'MIGRATE_DATABASE_URL=\"${MIGRATE_DATABASE_URL:-$DATABASE_URL}\" ./migrate && ./out'"
+# The worker (photo checks, escalation) runs beside the API and is started again
+# if it ends; the API stays the main process.
+startCommand = "sh -c 'MIGRATE_DATABASE_URL=\"${MIGRATE_DATABASE_URL:-$DATABASE_URL}\" ./migrate && { while true; do ./worker; sleep 10; done & } && exec ./out'"
 healthcheckPath = "/healthz"
 restartPolicyType = "ON_FAILURE"

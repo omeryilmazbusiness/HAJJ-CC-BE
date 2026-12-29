@@ -260,13 +260,13 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.RateLimitAPIPerMinute, err = parseInt(getenv("RATE_LIMIT_API_PER_MINUTE"), 1200); err != nil || cfg.RateLimitAPIPerMinute < 0 {
 		fail("RATE_LIMIT_API_PER_MINUTE must be a non-negative integer")
 	}
-	if cfg.RateLimitPublicReportPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE"), 30); err != nil || cfg.RateLimitPublicReportPerMinute < 0 {
+	if cfg.RateLimitPublicReportPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE"), 120); err != nil || cfg.RateLimitPublicReportPerMinute < 0 {
 		fail("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE must be a non-negative integer")
 	}
-	if cfg.RateLimitPublicIPQRPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE"), 10); err != nil || cfg.RateLimitPublicIPQRPerMinute < 0 {
+	if cfg.RateLimitPublicIPQRPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE"), 40); err != nil || cfg.RateLimitPublicIPQRPerMinute < 0 {
 		fail("RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE must be a non-negative integer")
 	}
-	if cfg.RateLimitPublicQRGlobalPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE"), 60); err != nil || cfg.RateLimitPublicQRGlobalPerMinute < 0 {
+	if cfg.RateLimitPublicQRGlobalPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE"), 120); err != nil || cfg.RateLimitPublicQRGlobalPerMinute < 0 {
 		fail("RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE must be a non-negative integer")
 	}
 	if cfg.PublicSessionTTL, err = parseDuration(getenv("PUBLIC_QR_SESSION_TTL"), 8*time.Minute); err != nil || cfg.PublicSessionTTL <= 0 {

@@ -3804,6 +3804,78 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /q/{token}/ready-issues:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string, minLength: 20 }
+    get:
+      tags: [QMS]
+      operationId: listPublicReadyIssues
+      summary: List the ready issues for a scanned QR
+      description: |
+        The likely problems of each kind of thing, in the order they were entered:
+        the buttons of the page behind a sticker. Public capability, no sign-in.
+        Errors: `qr_label_not_found`, `qms_qr_revoked`, `qms_qr_not_reportable`.
+      security: []
+      responses:
+        "200":
+          description: All ready issues of the company.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicReadyIssueList" }
+        "400":
+          description: "`qms_qr_not_reportable`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`qms_qr_revoked`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /q/{token}/issues/{id}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string, minLength: 20 }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [QMS]
+      operationId: withdrawPublicQRIssue
+      summary: Take back a report that was sent by mistake
+      description: |
+        Within two minutes, with the same sticker, and only while nobody has
+        started on it. Errors: `qms_issue_not_found`, `qms_issue_transition_invalid`,
+        `qr_label_not_found`, `qms_qr_revoked`, `qms_public_rate_limited`.
+      security: []
+      responses:
+        "204":
+          description: Taken back.
+        "404":
+          description: "`qms_issue_not_found` or `qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`qms_issue_transition_invalid` or `qms_qr_revoked`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /q/{token}/issues:
     parameters:
       - name: token
@@ -3815,8 +3887,12 @@ paths:
       operationId: createPublicQRIssue
       summary: Submit an anonymous QMS issue (consumes the session)
       description: |
-        Atomically consumes the one-time session, HeadObject-checks quarantine keys,
-        and stages `pending_verification`. Worker scrubs EXIF and promotes to `open`.
+        Atomically consumes the one-time session. With `ready_issue_id` the report
+        needs nothing else and is `open` at once. Any other problem needs up to three
+        photos and one short video: the quarantine keys are checked and the report is
+        `pending_verification` until the worker has verified them.
+        A client that sends its own `id` can send again after a lost answer:
+        `qms_issue_exists` then says that the first try arrived. Other
         Errors: `qms_session_required`, `qms_session_invalid`, `qms_issue_invalid`,
         `qms_issue_photo_required`, `qms_issue_too_many_photos`, `qms_photo_too_large`, `qms_photo_not_image`,
         `qms_qr_revoked`, `qms_qr_not_reportable`, `qr_label_not_found`,
@@ -3834,7 +3910,7 @@ paths:
             schema: { $ref: "#/components/schemas/PublicQRIssueCreateRequest" }
       responses:
         "201":
-          description: Accepted receipt (pending_verification).
+          description: Accepted receipt.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PublicQRIssueReceipt" }
@@ -3854,7 +3930,7 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: "`qms_qr_revoked` or `media_object_missing`."
+          description: "`qms_qr_revoked`, `qms_issue_exists` or `media_object_missing`."
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -7233,6 +7309,16 @@ components:
         camp_id: { type: [string, "null"], format: uuid }
         tent_id: { type: [string, "null"], format: uuid }
         asset_id: { type: [string, "null"], format: uuid }
+        camp_name: { type: string, description: "The camp number as people write it, such as 21/56." }
+        things:
+          type: array
+          description: What stands in the tent, by the letters of the item codes. Only for the label of a tent.
+          items:
+            type: object
+            required: [code, count]
+            properties:
+              code: { type: string, example: AC }
+              count: { type: integer }
         asset: { $ref: "#/components/schemas/SiteAsset" }
         report: { $ref: "#/components/schemas/QRReportCapability" }
     QRReportCapability:
@@ -7267,27 +7353,45 @@ components:
         max_bytes: { type: integer, example: 8388608 }
     PublicQRIssueCreateRequest:
       type: object
-      required: [description, photos]
       properties:
+        id: { type: string, format: uuid, description: Chosen by the client. }
         session_token: { type: string, description: Optional when cookie or X-QR-Session is set. }
-        description: { type: string, minLength: 1, maxLength: 4000 }
+        ready_issue_id: { type: string, format: uuid, description: "Gives the report its title, thing and severity. No photo is needed then." }
+        item: { $ref: "#/components/schemas/QMSReadyItem" }
+        description: { type: string, maxLength: 4000 }
         severity: { type: string, enum: [low, normal, high, critical], default: normal }
         photos:
           type: array
-          minItems: 1
-          maxItems: 3
+          description: Up to three photos and one video.
+          maxItems: 4
           items:
             type: object
             required: [object_key]
             properties:
               object_key: { type: string }
               content_type: { type: string }
+    PublicReadyIssueList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, item, name, name_ar, icon, severity]
+            properties:
+              id: { type: string, format: uuid }
+              item: { $ref: "#/components/schemas/QMSReadyItem" }
+              name: { type: string }
+              name_ar: { type: string }
+              icon: { type: string }
+              severity: { type: string, enum: [low, normal, high, critical] }
     PublicQRIssueReceipt:
       type: object
       required: [id, status, place_code, source, created_at]
       properties:
         id: { type: string, format: uuid }
-        status: { type: string, enum: [pending_verification] }
+        status: { type: string, enum: [pending_verification, open] }
         place_code: { type: string }
         source: { type: string, enum: [qr_public] }
         created_at: { type: string, format: date-time }
@@ -7316,6 +7420,8 @@ components:
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
+        title_ar: { type: string, description: Set when the title comes from a ready issue. }
+        item: { type: string, description: "The reported thing, one of the ready issue items; empty when it is about a place." }
         description: { type: string }
         status: { type: string, enum: [pending_verification, open, acknowledged, in_progress, resolved, closed, rejected] }
         severity: { type: string, enum: [low, normal, high, critical] }

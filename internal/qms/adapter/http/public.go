@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/domain"
@@ -20,6 +22,8 @@ func (h *Handler) RegisterPublic(mux *http.ServeMux, middleware ...httpx.Middlew
 	mount := func(pattern string, fn httpx.HandlerFunc) {
 		mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), middleware...))
 	}
+	mux.Handle("GET /q/{token}/ready-issues", h.rsp.Handle(h.publicReady))
+	mount("DELETE /q/{token}/issues/{id}", h.publicWithdraw)
 	mount("POST /q/{token}/session", h.publicSession)
 	mount("POST /q/{token}/upload-intent", h.publicUploadIntent)
 	mount("POST /q/{token}/issues", h.publicCreate)
@@ -35,7 +39,10 @@ type publicUploadRequest struct {
 }
 
 type publicCreateRequest struct {
+	ID           *uuid.UUID  `json:"id"`
 	SessionToken string      `json:"session_token"`
+	ReadyIssueID *uuid.UUID  `json:"ready_issue_id"`
+	Item         string      `json:"item"`
 	Description  string      `json:"description"`
 	Severity     string      `json:"severity"`
 	Photos       []photoBody `json:"photos"`
@@ -81,13 +88,17 @@ func (h *Handler) publicUploadIntent(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
+	most := domain.PublicMaxPhotoBytes
+	if strings.HasPrefix(out.ContentType, "video/") {
+		most = domain.PublicMaxVideoBytes
+	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{
 		"object_key":   out.ObjectKey,
 		"content_type": out.ContentType,
 		"upload_url":   out.UploadURL,
 		"headers":      out.Headers,
 		"expires_at":   out.ExpiresAt.UTC().Format(time.RFC3339Nano),
-		"max_bytes":    domain.PublicMaxPhotoBytes,
+		"max_bytes":    most,
 	})
 }
 
@@ -103,7 +114,13 @@ func (h *Handler) publicCreate(w http.ResponseWriter, r *http.Request) error {
 		sessTok = sessionFrom(r)
 	}
 	cmd := app.CreateFromQRCommand{
-		SessionToken: sessTok, Description: req.Description, Severity: req.Severity, ClientIP: ip,
+		SessionToken: sessTok, Item: req.Item, Description: req.Description, Severity: req.Severity, ClientIP: ip,
+	}
+	if req.ID != nil {
+		cmd.ID = *req.ID
+	}
+	if req.ReadyIssueID != nil {
+		cmd.ReadyIssueID = *req.ReadyIssueID
 	}
 	for _, p := range req.Photos {
 		cmd.Photos = append(cmd.Photos, app.PhotoInput{ObjectKey: p.ObjectKey, ContentType: p.ContentType})
@@ -119,6 +136,39 @@ func (h *Handler) publicCreate(w http.ResponseWriter, r *http.Request) error {
 		"source":     issue.Source,
 		"created_at": issue.CreatedAt.UTC().Format(time.RFC3339Nano),
 	})
+}
+
+func (h *Handler) publicWithdraw(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	if err := h.issues.WithdrawFromQR(r.Context(), r.PathValue("token"), id, reqinfo.From(r.Context()).ClientIP); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+type publicReadyIssue struct {
+	ID       uuid.UUID `json:"id"`
+	Item     string    `json:"item"`
+	Name     string    `json:"name"`
+	NameAR   string    `json:"name_ar"`
+	Icon     string    `json:"icon"`
+	Severity string    `json:"severity"`
+}
+
+func (h *Handler) publicReady(w http.ResponseWriter, r *http.Request) error {
+	rows, err := h.issues.ReadyFromQR(r.Context(), r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	items := make([]publicReadyIssue, len(rows))
+	for i, x := range rows {
+		items[i] = publicReadyIssue{ID: x.ID, Item: x.Item, Name: x.Name, NameAR: x.NameAR, Icon: x.Icon, Severity: x.Severity}
+	}
+	return httpx.JSONCompact(w, r, map[string]any{"items": items})
 }
 
 func sessionFrom(r *http.Request) string {

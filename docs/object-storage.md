@@ -58,5 +58,5 @@ go run ./cmd/seedbucket
 ```
 
 CORS for browser PUT must allow the front-end origin against the storage
-endpoint (`t3.storageapi.dev`). Railway bucket CORS is configured in the
-bucket settings when the web app goes live.
+endpoint (`t3.storageapi.dev`). The API sets this rule itself when it starts,
+from `CORS_ALLOWED_ORIGINS`.

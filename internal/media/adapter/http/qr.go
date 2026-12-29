@@ -259,6 +259,16 @@ func (h *QRHandler) resolve(w http.ResponseWriter, r *http.Request) error {
 		"asset_id":      nullUUID(out.Label.AssetID),
 		"report":        report,
 	}
+	if out.CampName != "" {
+		resp["camp_name"] = out.CampName
+	}
+	if out.Things != nil {
+		things := make([]map[string]any, len(out.Things))
+		for i, t := range out.Things {
+			things[i] = map[string]any{"code": t.Code, "count": t.Count}
+		}
+		resp["things"] = things
+	}
 	if out.Asset != nil {
 		resp["asset"] = mapAsset(out.Asset)
 	}

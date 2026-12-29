@@ -21,6 +21,7 @@ type Transactor interface {
 type IssueStore interface {
 	Insert(ctx context.Context, issue *domain.Issue) error
 	Update(ctx context.Context, issue *domain.Issue) error
+	Delete(ctx context.Context, id uuid.UUID) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error)
 	List(ctx context.Context, f IssueFilter) ([]*domain.Issue, error)
 }
@@ -76,6 +77,7 @@ type Issues struct {
 	now         func() time.Time
 	newID       func() (uuid.UUID, error)
 	history     ClassificationLog
+	ready       ReadyIssueStore
 	scan        ScanSite
 	kv          OneTimeStore
 	bots        BotGuard

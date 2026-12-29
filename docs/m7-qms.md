@@ -10,7 +10,9 @@ Anyone with `qms.issue.create`: M6 media upload → `POST /api/v1/qms/issues` �
 
 `qms_ready_issues` holds the likely problems of each kind of thing in a tent, so that a scan needs one tap.
 `POST /api/v1/qms/ready-issues` needs `qms.issue.manage` company-wide; every signed-in user can read them.
-`PUT` and `DELETE` on `/api/v1/qms/ready-issues/{id}` change and remove one. Showing them on the public scan page is still to come.
+`PUT` and `DELETE` on `/api/v1/qms/ready-issues/{id}` change and remove one. The page behind a sticker reads them with
+`GET /q/{token}/ready-issues`, and a report with `ready_issue_id` needs no photo and is `open` at once. The person can take it back
+with `DELETE /q/{token}/issues/{id}` for two minutes, as long as nobody has started on it.
 
 ## Public QR intake (hardened)
 
@@ -36,7 +38,9 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 
 ### Image & retry policy
 
-- Accepted formats for promotion: **JPEG, PNG, WebP** (up to 40M pixels, 8 MiB max).
+- Accepted formats for promotion: **JPEG, PNG, WebP** (up to 40M pixels, 8 MiB max), at most three.
+- One short video: **MP4, QuickTime, WebM** (60 MiB max). Its first bytes are checked and it is kept as it is, so what a phone writes into
+  the file, such as the place, stays in it.
 - **HEIC** is not decoded server-side; the client must convert HEIC to JPEG or WebP before uploading.
 - Promotion writes permanent keys first, commits the database transaction, and only then deletes quarantine objects. Any failure before commit cleans up partially promoted permanent keys.
 - Permanent media failures (not an image, corrupt, oversized, missing) reject the report and discard quarantine objects.
@@ -53,6 +57,7 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 - Quarantine prefix `tenants/{tid}/media/temp/{session}/{id}.ext` (auto-swept after 24h by worker)
 - HeadObject size gate (8 MiB) before staging
 - Redis multi-dim limits: `IP+qr_token` and global `qr_token` / minute
+- A report with three photos and a video makes six calls, and a camp shares one address: keep the limits well above that
 - Edge IP limit still applies (`RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE`)
 
 ### Env
@@ -63,8 +68,8 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 | `TURNSTILE_SECRET` | bypass in dev | **Required outside development** |
 | `PUBLIC_QR_SESSION_TTL` | `8m` | Session lifetime |
 | `PUBLIC_QR_UPLOAD_TTL` | `90s` | Presign lifetime |
-| `RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE` | `10` | Per IP+QR |
-| `RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE` | `60` | Per QR |
+| `RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE` | `40` | Per IP+QR |
+| `RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE` | `120` | Per QR |
 
 ## Routing (inbox)
 

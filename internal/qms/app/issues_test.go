@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestHardenedPublicSessionAndSubmit(t *testing.T) {
 			Path:      scope.Path{SectorID: sectorID, RegionID: regionID, CampID: campID, TentID: tentID},
 			PlaceCode: "ARF-IRQ-C01-T001",
 		},
-	}, sessionkv.Bridge{Store: memKV}, bypassBot{}, temps, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})
+	}, sessionkv.Bridge{Store: memKV}, bypassBot{}, temps, nil, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})
 
 	// Force predictable session id via temps binding after OpenReportSession.
 	sess, err := svc.OpenReportSession(context.Background(), "tok", "cf-ok", "", "1.2.3.4")
@@ -77,12 +78,82 @@ func TestHardenedPublicSessionAndSubmit(t *testing.T) {
 	}
 }
 
+func TestReadyIssueIsOpenAtOnceAndCanBeTakenBack(t *testing.T) {
+	ctx, clock := context.Background(), newFakeClock()
+	site := &app.ScannedSite{
+		TenantID: uuid.New(), LabelID: uuid.New(), Active: true, Reportable: true, AccessMode: "active",
+		Path: scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New(), TentID: uuid.New()}, PlaceCode: "ARF-IRQ-C01-T001/AC-01",
+	}
+	ready := &domain.ReadyIssue{ID: uuid.New(), Item: "ac_unit", Name: "Not cooling", NameAR: "لا يبرد", Severity: domain.SeverityHigh}
+	store, outbox := &memIssues{}, &memOutbox{}
+	svc := app.NewIssues(&memTx{}, store, nil, &fixedStaff{}, nil, outbox, nil, clock.Now).
+		EnableHardenedPublic(&fixedScan{site: site}, sessionkv.Bridge{Store: kv.NewMemory(clock.Now)}, bypassBot{}, nil, fixedReady{ready}, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})
+	send := func(cmd app.CreateFromQRCommand) (*domain.Issue, error) {
+		sess, err := svc.OpenReportSession(ctx, "tok", "", "", "1.1.1.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.SessionToken = sess.Token
+		return svc.CreateFromQR(ctx, "tok", cmd)
+	}
+
+	id := uuid.New()
+	issue, err := send(app.CreateFromQRCommand{ID: id, ReadyIssueID: ready.ID, Severity: domain.SeverityLow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue.ID != id || issue.Status != domain.StatusOpen || issue.Title != ready.Name || issue.TitleAR != ready.NameAR ||
+		issue.Item != ready.Item || issue.Severity != ready.Severity || issue.Classification != domain.ClassManual || outbox.n != 1 {
+		t.Fatalf("%+v, %d events", issue, outbox.n)
+	}
+	if _, err := send(app.CreateFromQRCommand{ReadyIssueID: uuid.New()}); !errors.Is(err, domain.ErrReadyIssueNotFound) {
+		t.Fatalf("an unknown ready issue gave %v", err)
+	}
+	if _, err := send(app.CreateFromQRCommand{Description: "no photo"}); !errors.Is(err, domain.ErrPhotoRequired) {
+		t.Fatalf("a report without a photo gave %v", err)
+	}
+
+	clock.Advance(domain.WithdrawWithin + time.Second)
+	if err := svc.WithdrawFromQR(ctx, "tok", id, "1.1.1.1"); !errors.Is(err, domain.ErrTransition) {
+		t.Fatalf("taking it back too late gave %v", err)
+	}
+	clock.Advance(-domain.WithdrawWithin)
+	own := site.LabelID
+	site.LabelID = uuid.New()
+	if err := svc.WithdrawFromQR(ctx, "tok", id, "1.1.1.1"); !errors.Is(err, domain.ErrIssueNotFound) {
+		t.Fatalf("taking it back with another sticker gave %v", err)
+	}
+	site.LabelID = own
+	if err := svc.WithdrawFromQR(ctx, "tok", id, "1.1.1.1"); err != nil || len(store.byID) != 0 {
+		t.Fatalf("%v, %d left", err, len(store.byID))
+	}
+}
+
+// fixedReady holds one ready issue.
+type fixedReady struct{ one *domain.ReadyIssue }
+
+func (f fixedReady) FindByID(_ context.Context, id uuid.UUID) (*domain.ReadyIssue, error) {
+	if id != f.one.ID {
+		return nil, domain.ErrReadyIssueNotFound
+	}
+	return f.one, nil
+}
+func (f fixedReady) LockByID(ctx context.Context, id uuid.UUID) (*domain.ReadyIssue, error) {
+	return f.FindByID(ctx, id)
+}
+func (f fixedReady) List(context.Context, string, uuid.UUID, int) ([]*domain.ReadyIssue, error) {
+	return []*domain.ReadyIssue{f.one}, nil
+}
+func (fixedReady) Insert(context.Context, *domain.ReadyIssue) error { return nil }
+func (fixedReady) Update(context.Context, *domain.ReadyIssue) error { return nil }
+func (fixedReady) Delete(context.Context, uuid.UUID) error          { return nil }
+
 func TestStrictRequiresCode(t *testing.T) {
 	svc := app.NewIssues(&memTx{}, &memIssues{}, &fixedPlace{}, &fixedStaff{}, nil, nil, nil, time.Now).
 		EnableHardenedPublic(&fixedScan{site: &app.ScannedSite{
 			TenantID: uuid.New(), LabelID: uuid.New(), Active: true, Reportable: true,
 			AccessMode: "strict", StrictCode: "GATE-7",
-		}}, sessionkv.Bridge{Store: kv.NewMemory(time.Now)}, bypassBot{}, &memTempUploads{}, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})
+		}}, sessionkv.Bridge{Store: kv.NewMemory(time.Now)}, bypassBot{}, &memTempUploads{}, nil, app.SessionConfig{IPQRLimit: 100, QRGlobalLimit: 100})
 	if _, err := svc.OpenReportSession(context.Background(), "tok", "cf", "", "1.1.1.1"); err == nil {
 		t.Fatal("expected strict failure")
 	}
@@ -170,6 +241,10 @@ func (m *memIssues) Insert(_ context.Context, issue *domain.Issue) error {
 func (m *memIssues) Update(_ context.Context, issue *domain.Issue) error {
 	cp := *issue
 	m.byID[issue.ID] = &cp
+	return nil
+}
+func (m *memIssues) Delete(_ context.Context, id uuid.UUID) error {
+	delete(m.byID, id)
 	return nil
 }
 func (m *memIssues) FindByID(_ context.Context, id uuid.UUID) (*domain.Issue, error) {

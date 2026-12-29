@@ -264,6 +264,15 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 			return nil, fmt.Errorf("object store: %w", err)
 		}
 		mediaStore = storebridge.Bridge{Inner: s3}
+		// Phones upload photos straight to the bucket, which refuses other origins
+		// until it is told. Without this the API still works, so it is no reason to stop.
+		if len(cfg.CORSAllowedOrigins) > 0 {
+			corsCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := s3.AllowOrigins(corsCtx, cfg.CORSAllowedOrigins); err != nil {
+				log.Warn("the bucket did not accept the browser origins", slog.String("error", err.Error()))
+			}
+			cancel()
+		}
 		log.Info("object store enabled",
 			slog.String("bucket", cfg.ObjectStore.Bucket),
 			slog.String("endpoint", cfg.ObjectStore.Endpoint),
@@ -330,6 +339,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		sessionkv.Bridge{Store: kvStore},
 		bots,
 		mediaUploadBridge,
+		qmspg.NewReadyIssueRepository(db),
 		qmsapp.SessionConfig{
 			TTL: cfg.PublicSessionTTL, UploadTTL: cfg.PublicUploadTTL,
 			IPQRLimit: cfg.RateLimitPublicIPQRPerMinute, QRGlobalLimit: cfg.RateLimitPublicQRGlobalPerMinute,

@@ -91,12 +91,14 @@ func (s *Issues) EnableHardenedPublic(
 	store OneTimeStore,
 	bots BotGuard,
 	uploads PublicTempUploader,
+	ready ReadyIssueStore,
 	cfg SessionConfig,
 ) *Issues {
 	s.scan = scan
 	s.kv = store
 	s.bots = bots
 	s.tempUploads = uploads
+	s.ready = ready
 	s.sessionCfg = cfg.withDefaults()
 	return s
 }

@@ -43,6 +43,10 @@ func (b Bridge) Get(ctx context.Context, key string) (io.ReadCloser, string, int
 	return b.Inner.Get(ctx, key)
 }
 
+func (b Bridge) Copy(ctx context.Context, from, to string) error {
+	return b.Inner.Copy(ctx, from, to)
+}
+
 func (b Bridge) Delete(ctx context.Context, key string) error {
 	return b.Inner.Delete(ctx, key)
 }

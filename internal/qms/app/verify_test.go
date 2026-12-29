@@ -68,9 +68,9 @@ func seedPendingIssue(t *testing.T, store *memIssues, tenant uuid.UUID, tempKeys
 		})
 	}
 	iss, err := domain.CreatePublicIssue(
-		uuid.New(), tenant, uuid.New(), "water leak", "water dripping from AC", domain.SeverityNormal,
+		uuid.New(), tenant, uuid.New(), domain.PublicReport{Description: "water dripping from AC", Media: photos},
 		scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New(), TentID: uuid.New()},
-		"ARF-IRQ-C01-T001", uuid.Nil, photos, nil, time.Now().UTC(),
+		"ARF-IRQ-C01-T001", uuid.Nil, nil, time.Now().UTC(),
 	)
 	if err != nil {
 		t.Fatalf("CreatePublicIssue: %v", err)

@@ -46,6 +46,7 @@ type Store interface {
 	// Get opens an object for reading (quarantine verification).
 	Get(ctx context.Context, key string) (body io.ReadCloser, contentType string, size int64, err error)
 	// Delete removes one object. Missing keys are not an error.
+	Copy(ctx context.Context, from, to string) error
 	Delete(ctx context.Context, key string) error
 }
 

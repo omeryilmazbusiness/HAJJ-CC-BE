@@ -84,9 +84,11 @@ func (s *Issues) VerifyPending(ctx context.Context, tenantID, issueID uuid.UUID,
 
 		for i := range iss.Attachments {
 			iss.Attachments[i].ObjectKey = perms[i]
-			iss.Attachments[i].ContentType = "image/jpeg"
+			if !iss.Attachments[i].IsVideo() {
+				iss.Attachments[i].ContentType = "image/jpeg"
+			}
 			if rewrite != nil {
-				if err := rewrite.ReplaceObjectKey(ctx, iss.Attachments[i].ID, perms[i], "image/jpeg"); err != nil {
+				if err := rewrite.ReplaceObjectKey(ctx, iss.Attachments[i].ID, perms[i], iss.Attachments[i].ContentType); err != nil {
 					return err
 				}
 			}
@@ -98,13 +100,7 @@ func (s *Issues) VerifyPending(ctx context.Context, tenantID, issueID uuid.UUID,
 		if err := s.store.Update(ctx, iss); err != nil {
 			return err
 		}
-		if s.outbox != nil {
-			_ = s.outbox.Insert(ctx, tenantID, domain.EventIssueOpened, map[string]any{
-				"issue_id": iss.ID, "title": iss.Title, "severity": iss.Severity,
-				"place_code": iss.PlaceCode, "source": iss.Source,
-				"qr_label_id": iss.QRLabelID, "recipient_ids": recipientIDs(iss.Recipients),
-			}, now)
-		}
+		s.announce(ctx, iss)
 		if s.log != nil {
 			_ = s.log.Record(ctx, audit.Entry{
 				At: now, Actor: audit.System(),

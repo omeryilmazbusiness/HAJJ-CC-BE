@@ -17,6 +17,7 @@ const entityReadyIssue = "qms_ready_issue"
 // ReadyIssueStore keeps the ready issues of a company.
 type ReadyIssueStore interface {
 	Insert(ctx context.Context, issue *domain.ReadyIssue) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.ReadyIssue, error)
 	LockByID(ctx context.Context, id uuid.UUID) (*domain.ReadyIssue, error)
 	Update(ctx context.Context, issue *domain.ReadyIssue) error
 	Delete(ctx context.Context, id uuid.UUID) error

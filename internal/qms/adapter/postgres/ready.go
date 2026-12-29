@@ -60,12 +60,20 @@ func scanReady(row pgx.CollectableRow) (*domain.ReadyIssue, error) {
 	return x, err
 }
 
+func (r *ReadyIssueRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.ReadyIssue, error) {
+	return r.find(ctx, id, "")
+}
+
 func (r *ReadyIssueRepository) LockByID(ctx context.Context, id uuid.UUID) (*domain.ReadyIssue, error) {
+	return r.find(ctx, id, " FOR UPDATE")
+}
+
+func (r *ReadyIssueRepository) find(ctx context.Context, id uuid.UUID, lock string) (*domain.ReadyIssue, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, "SELECT "+readyColumns+" FROM qms_ready_issues WHERE id = $1 FOR UPDATE", id)
+	rows, err := q.Query(ctx, "SELECT "+readyColumns+" FROM qms_ready_issues WHERE id = $1"+lock, id)
 	if err != nil {
 		return nil, fmt.Errorf("find ready issue: %w", err)
 	}

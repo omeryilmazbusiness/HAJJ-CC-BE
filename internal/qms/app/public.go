@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"path"
 	"strings"
 	"time"
 
@@ -42,7 +43,11 @@ type PublicPresignResult struct {
 
 // CreateFromQRCommand is the anonymous submit body (place comes from the token).
 type CreateFromQRCommand struct {
+	// ID is chosen by the client, so that sending again after a lost answer is safe.
+	ID           uuid.UUID
 	SessionToken string
+	ReadyIssueID uuid.UUID
+	Item         string
 	Description  string
 	Severity     string
 	Photos       []PhotoInput
@@ -72,8 +77,8 @@ func (s *Issues) PresignFromQRSession(ctx context.Context, qrToken, sessionToken
 }
 
 // CreateFromQR opens an anonymous issue in pending_verification after consuming the session.
-// Photos must be quarantine keys issued to this session; nothing is classified or
-// routed until the worker has verified them.
+// Photos and videos must be quarantine keys; such a report is not routed until the
+// worker has verified them. A ready issue without any is open at once.
 func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQRCommand) (*domain.Issue, error) {
 	if strings.TrimSpace(cmd.SessionToken) == "" {
 		return nil, domain.ErrSessionRequired
@@ -92,41 +97,54 @@ func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQ
 	if site.LabelID != sess.LabelID || site.TenantID != sess.TenantID {
 		return nil, domain.ErrSessionInvalid
 	}
-	if s.tempUploads == nil {
+	if s.tempUploads == nil && len(cmd.Photos) > 0 {
 		return nil, errStoreDisabled()
 	}
-	id, err := s.newID()
-	if err != nil {
-		return nil, err
+	id := cmd.ID
+	if id == uuid.Nil {
+		if id, err = s.newID(); err != nil {
+			return nil, err
+		}
 	}
 	var issue *domain.Issue
 	err = s.tx.WithinTenantTx(ctx, site.TenantID, func(ctx context.Context) error {
-		photos := make([]domain.Attachment, 0, len(cmd.Photos))
+		report := domain.PublicReport{Item: cmd.Item, Description: cmd.Description, Severity: cmd.Severity}
+		if cmd.ReadyIssueID != uuid.Nil {
+			if s.ready == nil {
+				return domain.ErrReadyIssueNotFound
+			}
+			ready, err := s.ready.FindByID(ctx, cmd.ReadyIssueID)
+			if err != nil {
+				return err
+			}
+			report.Ready = ready
+		}
 		for _, p := range cmd.Photos {
 			key := strings.TrimSpace(p.ObjectKey)
 			if err := s.tempUploads.CheckTempKey(site.TenantID, key); err != nil {
 				return mapPhotoErr(err)
 			}
-			if err := s.tempUploads.EnsureTemp(ctx, site.TenantID, key, s.sessionCfg.MaxPhotoBytes); err != nil {
+			// The key was made here, so its ending says what may be behind it.
+			media, most := domain.Attachment{ObjectKey: key, ContentType: mediaType(key)}, s.sessionCfg.MaxPhotoBytes
+			if media.IsVideo() {
+				most = domain.PublicMaxVideoBytes
+			}
+			if err := s.tempUploads.EnsureTemp(ctx, site.TenantID, key, most); err != nil {
 				return mapPhotoErr(err)
 			}
-			aid, err := s.newID()
-			if err != nil {
+			if media.ID, err = s.newID(); err != nil {
 				return err
 			}
-			photos = append(photos, domain.Attachment{
-				ID: aid, ObjectKey: key, ContentType: p.ContentType,
-			})
+			report.Media = append(report.Media, media)
 		}
 		recipients, err := s.routeRecipients(ctx, site.Path)
 		if err != nil {
 			return err
 		}
 		issue, err = domain.CreatePublicIssue(
-			id, site.TenantID, site.LabelID,
-			"", cmd.Description, cmd.Severity,
+			id, site.TenantID, site.LabelID, report,
 			site.Path, site.PlaceCode, site.AssetID,
-			photos, recipients, s.now(),
+			recipients, s.now(),
 		)
 		if err != nil {
 			return err
@@ -134,13 +152,92 @@ func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQ
 		if err := s.store.Insert(ctx, issue); err != nil {
 			return err
 		}
-		// No outbox event yet: the manager is notified only after verification.
+		// Photos are verified first; only then the manager is notified.
+		if issue.Status == domain.StatusOpen {
+			s.announce(ctx, issue)
+		}
 		if s.log != nil {
 			_ = s.log.Record(ctx, auditPublic(issue, s.now()))
 		}
 		return nil
 	})
 	return issue, err
+}
+
+// WithdrawFromQR takes back a report that was sent by mistake, shortly after it was sent.
+func (s *Issues) WithdrawFromQR(ctx context.Context, token string, id uuid.UUID, clientIP string) error {
+	if err := s.enforcePublicLimits(ctx, clientIP, token); err != nil {
+		return err
+	}
+	site, err := s.requireReportSite(ctx, token)
+	if err != nil {
+		return err
+	}
+	return s.tx.WithinTenantTx(ctx, site.TenantID, func(ctx context.Context) error {
+		issue, err := s.store.FindByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := issue.CheckWithdraw(site.LabelID, s.now()); err != nil {
+			return err
+		}
+		if err := s.store.Delete(ctx, id); err != nil {
+			return err
+		}
+		if s.log == nil {
+			return nil
+		}
+		return s.log.Record(ctx, audit.Entry{
+			At: s.now(), Actor: audit.System(),
+			Action: entityIssue + ".withdrawn", EntityType: entityIssue, EntityID: id,
+			Before: map[string]any{"title": issue.Title, "place_code": issue.PlaceCode, "status": issue.Status},
+		})
+	})
+}
+
+// ReadyFromQR lists the ready issues of the company whose sticker was scanned.
+func (s *Issues) ReadyFromQR(ctx context.Context, token string) ([]*domain.ReadyIssue, error) {
+	site, err := s.requireReportSite(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	var out []*domain.ReadyIssue
+	err = s.tx.WithinTenantTx(ctx, site.TenantID, func(ctx context.Context) error {
+		out, err = s.ready.List(ctx, "", uuid.Nil, maxReadyOnPage)
+		return err
+	})
+	return out, err
+}
+
+// maxReadyOnPage is far above what one-tap buttons for some twenty things add up to.
+const maxReadyOnPage = 1000
+
+// announce tells the people responsible that an issue is open.
+func (s *Issues) announce(ctx context.Context, issue *domain.Issue) {
+	if s.outbox == nil {
+		return
+	}
+	_ = s.outbox.Insert(ctx, issue.TenantID, domain.EventIssueOpened, map[string]any{
+		"issue_id": issue.ID, "title": issue.Title, "severity": issue.Severity,
+		"place_code": issue.PlaceCode, "source": issue.Source,
+		"qr_label_id": issue.QRLabelID, "recipient_ids": recipientIDs(issue.Recipients),
+	}, s.now())
+}
+
+func mediaType(key string) string {
+	switch path.Ext(key) {
+	case ".mp4":
+		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
+	case ".png":
+		return "image/png"
+	case ".webp":
+		return "image/webp"
+	}
+	return "image/jpeg"
 }
 
 func (s *Issues) requireReportSite(ctx context.Context, token string) (*ScannedSite, error) {
@@ -189,7 +286,7 @@ func mapPhotoErr(err error) error {
 		switch {
 		case hasField(e, "object_key", "exceeds maximum size"):
 			return domain.ErrPhotoTooLarge
-		case hasField(e, "object_key", "not an image"), hasField(e, "object_key", "decode failed"),
+		case hasField(e, "object_key", "not an image"), hasField(e, "object_key", "not a video"), hasField(e, "object_key", "decode failed"),
 			hasField(e, "object_key", "dimensions out of range"):
 			return domain.ErrPhotoNotImage
 		}
