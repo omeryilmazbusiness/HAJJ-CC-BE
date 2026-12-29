@@ -142,6 +142,9 @@ func isCountryCode(code string) bool {
 	return true
 }
 
+// maxCampNumber leaves room for 12/204, which is stored as 12204.
+const maxCampNumber = 99999
+
 // Camp is a site allocated to the company for one season. How many camps a
 // region has, and how many tents a camp has, is unbounded.
 type Camp struct {
@@ -150,7 +153,7 @@ type Camp struct {
 	SeasonID  uuid.UUID
 	SectorID  uuid.UUID
 	RegionID  uuid.UUID
-	Number    int // place number within the region for the season, e.g. 1 → C01
+	Number    int // place number within the region for the season, e.g. 1 → C01, 12/204 → C12204
 	Name      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -164,8 +167,8 @@ func NewCamp(id uuid.UUID, region *Region, season *Season, number int, name stri
 		return nil, err
 	}
 	fields := map[string]string{}
-	if number < 1 || number > 9999 {
-		fields["number"] = "must be between 1 and 9999"
+	if number < 1 || number > maxCampNumber {
+		fields["number"] = "must be between 1 and 99999"
 	}
 	clean, problem := cleanName(name)
 	if problem != "" {
