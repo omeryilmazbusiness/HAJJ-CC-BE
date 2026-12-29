@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -50,9 +51,57 @@ func (r *ReadyIssueRepository) List(ctx context.Context, item string, after uuid
 	if err != nil {
 		return nil, fmt.Errorf("list ready issues: %w", err)
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.ReadyIssue, error) {
-		x := &domain.ReadyIssue{}
-		err := row.Scan(&x.ID, &x.TenantID, &x.Item, &x.Name, &x.NameAR, &x.Icon, &x.Severity, &x.CreatedBy, &x.CreatedAt, &x.UpdatedAt)
-		return x, err
-	})
+	return pgx.CollectRows(rows, scanReady)
+}
+
+func scanReady(row pgx.CollectableRow) (*domain.ReadyIssue, error) {
+	x := &domain.ReadyIssue{}
+	err := row.Scan(&x.ID, &x.TenantID, &x.Item, &x.Name, &x.NameAR, &x.Icon, &x.Severity, &x.CreatedBy, &x.CreatedAt, &x.UpdatedAt)
+	return x, err
+}
+
+func (r *ReadyIssueRepository) LockByID(ctx context.Context, id uuid.UUID) (*domain.ReadyIssue, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, "SELECT "+readyColumns+" FROM qms_ready_issues WHERE id = $1 FOR UPDATE", id)
+	if err != nil {
+		return nil, fmt.Errorf("find ready issue: %w", err)
+	}
+	x, err := pgx.CollectExactlyOneRow(rows, scanReady)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, domain.ErrReadyIssueNotFound
+	case err != nil:
+		return nil, fmt.Errorf("find ready issue: %w", err)
+	}
+	return x, nil
+}
+
+func (r *ReadyIssueRepository) Update(ctx context.Context, x *domain.ReadyIssue) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, "UPDATE qms_ready_issues SET name = $2, name_ar = $3, icon = $4, severity = $5, updated_at = $6 WHERE id = $1",
+		x.ID, x.Name, x.NameAR, x.Icon, x.Severity, x.UpdatedAt)
+	switch {
+	case pg.IsUniqueViolation(err, "qms_ready_issues_name_key"):
+		return domain.ErrReadyIssueNameTaken
+	case err != nil:
+		return fmt.Errorf("update ready issue: %w", err)
+	}
+	return nil
+}
+
+func (r *ReadyIssueRepository) Delete(ctx context.Context, id uuid.UUID) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = q.Exec(ctx, "DELETE FROM qms_ready_issues WHERE id = $1", id); err != nil {
+		return fmt.Errorf("delete ready issue: %w", err)
+	}
+	return nil
 }

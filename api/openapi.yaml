@@ -3836,6 +3836,87 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/qms/ready-issues/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [QMS]
+      operationId: updateQMSReadyIssue
+      summary: Change a ready issue
+      description: |
+        Requires `qms.issue.manage` company-wide. The thing it belongs to stays.
+        Errors: `qms_ready_issue_not_found`, `qms_ready_issue_invalid`,
+        `qms_ready_issue_name_taken`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QMSReadyIssueChange" }
+      responses:
+        "200":
+          description: The changed ready issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QMSReadyIssue" }
+        "400":
+          description: "`qms_ready_issue_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`qms_ready_issue_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`qms_ready_issue_name_taken`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [QMS]
+      operationId: deleteQMSReadyIssue
+      summary: Remove a ready issue
+      description: |
+        Requires `qms.issue.manage` company-wide. Errors:
+        `qms_ready_issue_not_found`, `out_of_scope`.
+      responses:
+        "204":
+          description: The ready issue was removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`qms_ready_issue_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/qms/issues:
     get:
       tags: [QMS]
@@ -4538,6 +4619,55 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    put:
+      tags: [Work]
+      operationId: updateTask
+      summary: Change a task
+      description: |
+        Requires `task.create` on the task's place, and `task.assign` when the
+        assignee changes. Replaces all of these fields. The place stays. A time
+        limit runs from the creation of the task. Errors: `task_not_found`,
+        `task_closed`, `task_invalid`, `assignee_not_found`,
+        `sla_profile_not_found`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskChange" }
+      responses:
+        "200":
+          description: The changed task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400":
+          description: "`task_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found`, `assignee_not_found` or `sla_profile_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_closed`."
           content:
             application/problem+json:
               schema:
@@ -6842,6 +6972,16 @@ components:
           type: array
           items: { type: string, format: uuid }
           description: Required for `announcement` — who must tap "okudum anladım".
+    TaskChange:
+      type: object
+      required: [title, priority, program]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 4000 }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        program: { type: string, enum: [cahiziye, imtithal, quality_quantity, custom, announcement], description: Field work and announcements cannot be turned into each other. }
+        sla_profile_id: { type: [string, "null"], format: uuid }
+        assignee_id: { type: [string, "null"], format: uuid }
     Task:
       type: object
       required: [id, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, units_total, units_done, progress_percent, created_at, updated_at]
@@ -7126,6 +7266,14 @@ components:
         name: { type: string, minLength: 1, maxLength: 40 }
         name_ar: { type: string, maxLength: 40 }
         icon: { type: string, pattern: "^[a-z][a-z0-9-]{0,39}$", description: Name of the drawing on the button. }
+        severity: { type: string, enum: [low, normal, high, critical] }
+    QMSReadyIssueChange:
+      type: object
+      required: [name, icon, severity]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 40 }
+        name_ar: { type: string, maxLength: 40 }
+        icon: { type: string, pattern: "^[a-z][a-z0-9-]{0,39}$" }
         severity: { type: string, enum: [low, normal, high, critical] }
     QMSReadyIssue:
       type: object

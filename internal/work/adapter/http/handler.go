@@ -45,6 +45,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	read("GET /api/v1/tasks", h.listTasks)
 	read("GET /api/v1/tasks/{id}", h.getTask)
 	write("POST /api/v1/tasks", authz.TaskCreate, h.createTask)
+	write("PUT /api/v1/tasks/{id}", authz.TaskCreate, h.updateTask)
 	write("POST /api/v1/tasks/{id}/assign", authz.TaskAssign, h.assignTask)
 	write("POST /api/v1/tasks/{id}/start", authz.TaskCreate, h.startTask)
 	write("POST /api/v1/tasks/{id}/complete", authz.TaskCreate, h.completeTask)
@@ -441,6 +442,38 @@ func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) error {
 		items = append(items, toTask(t))
 	}
 	return writeList(w, items, page.Next)
+}
+
+type updateTaskRequest struct {
+	Title        string     `json:"title"`
+	Description  string     `json:"description"`
+	Priority     string     `json:"priority"`
+	Program      string     `json:"program"`
+	SLAProfileID *uuid.UUID `json:"sla_profile_id"`
+	AssigneeID   *uuid.UUID `json:"assignee_id"`
+}
+
+func (h *Handler) updateTask(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrTaskNotFound)
+	if err != nil {
+		return err
+	}
+	var req updateTaskRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	in := app.UpdateTask{Title: req.Title, Description: req.Description, Priority: req.Priority, Program: req.Program}
+	if req.SLAProfileID != nil {
+		in.SLAProfileID = *req.SLAProfileID
+	}
+	if req.AssigneeID != nil {
+		in.AssigneeID = *req.AssigneeID
+	}
+	task, err := h.tasks.Update(r.Context(), id, in)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toTask(task))
 }
 
 func (h *Handler) assignTask(w http.ResponseWriter, r *http.Request) error {

@@ -190,12 +190,35 @@ func (t *Task) applyAttrs(attrs TaskAttributes, profile *SLAProfile, now time.Ti
 	return nil
 }
 
-// Update replaces title, description, priority and SLA binding while open.
+// Update replaces title, description, priority, program, time limit and
+// assignee while the task is not closed. The place stays: its units hang on it.
+// A time limit runs from the creation of the task, so changing a word does not
+// give more time, and a longer limit takes back a warning that came too early.
 func (t *Task) Update(attrs TaskAttributes, profile *SLAProfile, now time.Time) error {
 	if t.closed() {
 		return ErrTaskClosed
 	}
-	return t.applyAttrs(attrs, profile, now, false)
+	if attrs.Program != "" && PolicyFor(attrs.Program).IsAnnouncement() != PolicyFor(t.Program).IsAnnouncement() {
+		// The units of an announcement are people, those of field work are places.
+		return ErrTaskInvalid.WithFields(map[string]string{"program": "an announcement and field work cannot be turned into each other"})
+	}
+	before := *t
+	if err := t.applyAttrs(attrs, profile, now, false); err != nil {
+		return err
+	}
+	if t.SLAProfileID == before.SLAProfileID {
+		t.WarnAt, t.BreachAt, t.DueAt = before.WarnAt, before.BreachAt, before.DueAt
+		return nil
+	}
+	if profile != nil {
+		t.WarnAt, t.BreachAt = profile.DeadlinesFrom(t.CreatedAt)
+		t.DueAt = t.BreachAt
+	}
+	t.WarnSent = t.WarnSent && !t.WarnAt.IsZero() && !t.WarnAt.After(now)
+	if t.BreachAt.IsZero() || t.BreachAt.After(now) {
+		t.BreachedHandled, t.LastEscalationAt = false, time.Time{}
+	}
+	return nil
 }
 
 // Assign sets or clears the assignee.

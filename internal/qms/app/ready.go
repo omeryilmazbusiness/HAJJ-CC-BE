@@ -17,6 +17,9 @@ const entityReadyIssue = "qms_ready_issue"
 // ReadyIssueStore keeps the ready issues of a company.
 type ReadyIssueStore interface {
 	Insert(ctx context.Context, issue *domain.ReadyIssue) error
+	LockByID(ctx context.Context, id uuid.UUID) (*domain.ReadyIssue, error)
+	Update(ctx context.Context, issue *domain.ReadyIssue) error
+	Delete(ctx context.Context, id uuid.UUID) error
 	// List returns ready issues in the order they were entered; an empty item means all.
 	List(ctx context.Context, item string, after uuid.UUID, limit int) ([]*domain.ReadyIssue, error)
 }
@@ -46,12 +49,9 @@ type ReadyIssueCommand struct {
 }
 
 func (s *ReadyIssues) Create(ctx context.Context, cmd ReadyIssueCommand) (*domain.ReadyIssue, error) {
-	actor, err := caller(ctx)
+	actor, err := readyManager(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if !actor.CanIn(authz.QMSIssueManage, scope.Path{}) {
-		return nil, scope.ErrOutOfScope
 	}
 	id := cmd.ID
 	if id == uuid.Nil {
@@ -67,14 +67,7 @@ func (s *ReadyIssues) Create(ctx context.Context, cmd ReadyIssueCommand) (*domai
 		if err := s.store.Insert(ctx, issue); err != nil {
 			return err
 		}
-		return s.log.Record(ctx, audit.Entry{
-			At: issue.CreatedAt, Actor: audit.User(actor.UserID),
-			Action: entityReadyIssue + ".created", EntityType: entityReadyIssue, EntityID: issue.ID,
-			After: map[string]any{
-				"item": issue.Item, "name": issue.Name, "name_ar": issue.NameAR,
-				"icon": issue.Icon, "severity": issue.Severity,
-			},
-		})
+		return s.record(ctx, actor, ".created", issue.ID, nil, readyRecord(issue), issue.CreatedAt)
 	})
 	if err != nil {
 		return nil, err
@@ -94,4 +87,67 @@ func (s *ReadyIssues) List(ctx context.Context, item string, after uuid.UUID, li
 		return err
 	})
 	return rows, err
+}
+
+// Update changes the name, icon and severity; cmd.ID and cmd.Item are not used.
+func (s *ReadyIssues) Update(ctx context.Context, id uuid.UUID, cmd ReadyIssueCommand) (*domain.ReadyIssue, error) {
+	actor, err := readyManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var issue *domain.ReadyIssue
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		if issue, err = s.store.LockByID(ctx, id); err != nil {
+			return err
+		}
+		before := readyRecord(issue)
+		if err := issue.Update(cmd.Name, cmd.NameAR, cmd.Icon, cmd.Severity, s.now()); err != nil {
+			return err
+		}
+		if err := s.store.Update(ctx, issue); err != nil {
+			return err
+		}
+		return s.record(ctx, actor, ".updated", id, before, readyRecord(issue), issue.UpdatedAt)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return issue, nil
+}
+
+// Delete removes a ready issue. Reports that were made with it keep their text.
+func (s *ReadyIssues) Delete(ctx context.Context, id uuid.UUID) error {
+	actor, err := readyManager(ctx)
+	if err != nil {
+		return err
+	}
+	return s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		issue, err := s.store.LockByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.store.Delete(ctx, id); err != nil {
+			return err
+		}
+		return s.record(ctx, actor, ".deleted", id, readyRecord(issue), nil, s.now())
+	})
+}
+
+func readyManager(ctx context.Context) (authz.Principal, error) {
+	actor, err := caller(ctx)
+	if err == nil && !actor.CanIn(authz.QMSIssueManage, scope.Path{}) {
+		err = scope.ErrOutOfScope
+	}
+	return actor, err
+}
+
+func (s *ReadyIssues) record(ctx context.Context, actor authz.Principal, did string, id uuid.UUID, before, after map[string]any, at time.Time) error {
+	return s.log.Record(ctx, audit.Entry{
+		At: at.UTC(), Actor: audit.User(actor.UserID),
+		Action: entityReadyIssue + did, EntityType: entityReadyIssue, EntityID: id, Before: before, After: after,
+	})
+}
+
+func readyRecord(x *domain.ReadyIssue) map[string]any {
+	return map[string]any{"item": x.Item, "name": x.Name, "name_ar": x.NameAR, "icon": x.Icon, "severity": x.Severity}
 }
