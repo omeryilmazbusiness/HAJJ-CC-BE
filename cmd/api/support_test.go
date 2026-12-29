@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"strings"
 	"testing"
 
@@ -14,25 +19,42 @@ import (
 
 func TestSupportMessageReachesTheInbox(t *testing.T) {
 	type sent struct {
-		key, auth string
-		mail      map[string]string
+		header mail.Header
+		text   string
 	}
 	var got []sent
-	broken := false
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if broken {
+	broken, tokens := false, 0
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			tokens++
+			if r.FormValue("grant_type") != "refresh_token" || r.FormValue("refresh_token") != "refresh" || r.FormValue("client_secret") != "secret" {
+				t.Errorf("token request: %v", r.Form)
+			}
+			_, _ = w.Write([]byte(`{"access_token":"access","expires_in":3599}`))
+			return
+		}
+		if broken || r.Header.Get("Authorization") != "Bearer access" {
 			http.Error(w, "provider detail", http.StatusForbidden)
 			return
 		}
-		s := sent{key: r.Header.Get("Idempotency-Key"), auth: r.Header.Get("Authorization")}
-		_ = json.NewDecoder(r.Body).Decode(&s.mail)
-		got = append(got, s)
+		var body struct{ Raw string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		raw, err := base64.URLEncoding.DecodeString(body.Raw)
+		if err != nil {
+			t.Error(err)
+		}
+		m, err := mail.ReadMessage(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _ := io.ReadAll(base64.NewDecoder(base64.StdEncoding, m.Body))
+		got = append(got, sent{m.Header, string(text)})
 		_, _ = w.Write([]byte(`{"id":"1"}`))
 	}))
-	defer provider.Close()
+	defer google.Close()
 
 	s := newServer(t, func(cfg *config.Config) {
-		cfg.Support = config.Support{To: "inbox@example.com", From: "App <app@example.com>", ResendAPIKey: "key", ResendURL: provider.URL}
+		cfg.Support = config.Support{To: "inbox@example.com", GmailClientID: "id", GmailClientSecret: "secret", GmailRefreshToken: "refresh", GmailURL: google.URL}
 	})
 	account, session := s.signedInAdmin("aisha@acme.example")
 	id := uuid.NewString()
@@ -53,27 +75,36 @@ func TestSupportMessageReachesTheInbox(t *testing.T) {
 		t.Fatalf("%d mails, want 1", len(got))
 	}
 	m := got[0]
-	if m.auth != "Bearer key" || !strings.HasSuffix(m.key, id) || !strings.Contains(m.key, account.Admin.ID.String()) {
-		t.Errorf("headers: %+v", m)
+	subject, _ := new(mime.WordDecoder).DecodeHeader(m.header.Get("Subject"))
+	if m.header.Get("To") != "<inbox@example.com>" || m.header.Get("Reply-To") != "<aisha@acme.example>" || subject != "HAJJ 360 Destek | Sorun: The map is empty" {
+		t.Errorf("mail: %v, subject %q", m.header, subject)
 	}
-	if m.mail["to"] != "inbox@example.com" || m.mail["reply_to"] != "aisha@acme.example" || m.mail["subject"] != "HAJJ 360 Destek | Sorun: The map is empty" {
-		t.Errorf("mail: %v", m.mail)
+	if m.header.Get("Bcc") != "" {
+		t.Error("the message added a header")
 	}
 	for _, want := range []string{"The map\nis empty\n", "Gönderen: Aisha Admin", "Şirket: End-to-end", "Ekran: Camps Bcc: x\n"} {
-		if !strings.Contains(m.mail["text"], want) {
-			t.Errorf("the mail lacks %q:\n%s", want, m.mail["text"])
+		if !strings.Contains(m.text, want) {
+			t.Errorf("the mail lacks %q:\n%s", want, m.text)
 		}
 	}
 
-	// A provider failure is said, without its details.
+	// The answer was lost and the client tries again: one mail, not two.
+	send(session.AccessToken, valid).want(http.StatusNoContent, "")
+	if len(got) != 1 {
+		t.Errorf("a repeated message was mailed again")
+	}
+
+	// A provider failure is said, without its details, and can be repeated.
 	broken = true
+	valid["id"] = uuid.NewString()
 	res := send(session.AccessToken, valid).want(http.StatusServiceUnavailable, "support_unavailable")
 	if strings.Contains(string(res.body), "provider detail") {
 		t.Errorf("provider details reach the client: %s", res.body)
 	}
 	broken = false
-	for range 2 {
-		send(session.AccessToken, valid).want(http.StatusNoContent, "")
+	send(session.AccessToken, valid).want(http.StatusNoContent, "")
+	if len(got) != 2 || tokens != 1 {
+		t.Errorf("%d mails with %d tokens, want 2 with 1", len(got), tokens)
 	}
 	send(session.AccessToken, valid).want(http.StatusTooManyRequests, "rate_limited")
 }

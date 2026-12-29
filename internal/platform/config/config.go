@@ -113,16 +113,18 @@ type Support struct {
 	// To is the inbox of the support team. It is configuration and never
 	// part of the code or of an answer to a client.
 	To string
-	// From is the sender; Resend accepts only verified domains, or its own
-	// test address for mail to the account's owner.
-	From         string
-	ResendAPIKey string
-	// ResendURL replaces the Resend API; tests set it.
-	ResendURL string
+	// The OAuth client and the token of the Google account that sends.
+	GmailClientID     string
+	GmailClientSecret string
+	GmailRefreshToken string
+	// GmailURL replaces Google's API; tests set it.
+	GmailURL string
 }
 
 // Enabled reports whether support messages can be delivered.
-func (s Support) Enabled() bool { return s.To != "" && s.ResendAPIKey != "" }
+func (s Support) Enabled() bool {
+	return s.To != "" && s.GmailClientID != "" && s.GmailClientSecret != "" && s.GmailRefreshToken != ""
+}
 
 // Auth configures sign-in and sessions.
 type Auth struct {
@@ -168,9 +170,10 @@ func Load(getenv func(string) string) (Config, error) {
 			PasswordResetDelivery: strings.ToLower(strings.TrimSpace(getenv("PASSWORD_RESET_DELIVERY"))),
 		},
 		Support: Support{
-			To:           strings.TrimSpace(getenv("SUPPORT_EMAIL_TO")),
-			From:         orDefault(strings.TrimSpace(getenv("SUPPORT_EMAIL_FROM")), "HAJJ 360 <onboarding@resend.dev>"),
-			ResendAPIKey: strings.TrimSpace(getenv("RESEND_API_KEY")),
+			To:                strings.TrimSpace(getenv("SUPPORT_EMAIL_TO")),
+			GmailClientID:     strings.TrimSpace(getenv("GMAIL_CLIENT_ID")),
+			GmailClientSecret: strings.TrimSpace(getenv("GMAIL_CLIENT_SECRET")),
+			GmailRefreshToken: strings.TrimSpace(getenv("GMAIL_REFRESH_TOKEN")),
 		},
 		CORSAllowedOrigins: splitList(getenv("CORS_ALLOWED_ORIGINS")),
 	}
@@ -240,9 +243,6 @@ func Load(getenv func(string) string) (Config, error) {
 		if _, err := mail.ParseAddress(to); err != nil {
 			fail("SUPPORT_EMAIL_TO must be an email address")
 		}
-	}
-	if _, err := mail.ParseAddress(cfg.Support.From); err != nil {
-		fail("SUPPORT_EMAIL_FROM must be an email address such as HAJJ 360 <support@example.com>")
 	}
 
 	// --- edge ---

@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
+	"time"
 
 	identityapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/resend"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/gmail"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/tenantctx"
 	supportapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/support/app"
 )
@@ -32,17 +33,19 @@ func (s supportSenders) Current(ctx context.Context) (supportapp.Sender, error) 
 
 // supportMailer delivers support messages to the configured inbox.
 type supportMailer struct {
-	client   resend.Client
-	from, to string
+	client *gmail.Client
+	to     string
 }
 
 func newSupportMailer(cfg config.Support) supportapp.Mailer {
 	if !cfg.Enabled() {
 		return nil
 	}
-	return supportMailer{client: resend.Client{APIKey: cfg.ResendAPIKey, Endpoint: cfg.ResendURL}, from: cfg.From, to: cfg.To}
+	return supportMailer{to: cfg.To, client: gmail.New(gmail.Credentials{
+		ClientID: cfg.GmailClientID, ClientSecret: cfg.GmailClientSecret, RefreshToken: cfg.GmailRefreshToken,
+	}, cfg.GmailURL, time.Now)}
 }
 
 func (m supportMailer) Send(ctx context.Context, mail supportapp.Mail) error {
-	return m.client.Send(ctx, mail.Key, resend.Email{From: m.from, To: m.to, ReplyTo: mail.ReplyTo, Subject: mail.Subject, Text: mail.Text})
+	return m.client.Send(ctx, mail.Key, gmail.Email{To: m.to, ReplyTo: mail.ReplyTo, Subject: mail.Subject, Text: mail.Text})
 }

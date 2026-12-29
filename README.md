@@ -55,7 +55,7 @@ lists every variable with its default. What needs a decision per deployment:
 | `CORS_ALLOWED_ORIGINS` | Empty allows no browser origin. |
 | `TRUSTED_PROXIES` | Behind a load balancer, list it: rate limits and the audit log use the client address. |
 | `PASSWORD_RESET_DELIVERY` | Empty turns self-service reset off. `log` is for development only and refused elsewhere. |
-| `SUPPORT_EMAIL_TO`, `RESEND_API_KEY` | Inbox and mail provider key of Settings > Support. Without them messages are refused. |
+| `SUPPORT_EMAIL_TO`, `GMAIL_*` | Inbox and sending Google account of Settings > Support. Without them messages are refused. |
 | `AWS_S3_*` / `OBJECT_STORE_*` | Private Railway bucket. Required outside development. See [docs/object-storage.md](docs/object-storage.md). |
 
 Rate limits are kept in the process: with several API instances each one

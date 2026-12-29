@@ -217,7 +217,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 
 	// --- support ---
 	if !cfg.Support.Enabled() {
-		log.Warn("SUPPORT_EMAIL_TO or RESEND_API_KEY is not set: support messages are refused with support_unavailable")
+		log.Warn("SUPPORT_EMAIL_TO or a GMAIL_* value is not set: support messages are refused with support_unavailable")
 	}
 	// A few messages in a row are fine, a stream of them is not. Keyed on the
 	// user: a whole office can sit behind one address.
