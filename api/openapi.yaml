@@ -2796,7 +2796,11 @@ paths:
           description: Announcements.
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Announcement" } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
@@ -4972,6 +4976,33 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/progress:
+    get:
+      tags: [Work]
+      operationId: getTaskProgress
+      summary: How far the three programmes are
+      description: |
+        Counted in places of work, in the caller's scope. Requires
+        `task.read.subtree`. Cancelled work and other tasks are left out. Work for
+        a whole region or sector stands without the levels below it.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: Progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskProgress"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -7689,6 +7720,69 @@ components:
         progress_percent: { type: integer, minimum: 0, maximum: 100, description: STE-verified units / total under SLA. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Announcement:
+      type: object
+      required: [id, title, body, priority, status, scope_kind, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        body: { type: string }
+        priority: { type: string, enum: [normal, urgent] }
+        status: { type: string, enum: [draft, published, archived] }
+        scope_kind: { type: string }
+        sector_id: { type: string, format: uuid }
+        region_id: { type: string, format: uuid }
+        camp_id: { type: string, format: uuid }
+        created_by: { type: string, format: uuid }
+        published_at: { type: string, format: date-time }
+        archived_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        summary:
+          type: object
+          required: [total, acknowledged, pending]
+          properties:
+            total: { type: integer }
+            acknowledged: { type: integer }
+            pending: { type: integer }
+    TaskProgress:
+      type: object
+      required: [places, history, limits]
+      properties:
+        places:
+          type: array
+          items:
+            type: object
+            required: [sector_id, region_id, camp_id, program, total, done]
+            properties:
+              sector_id: { type: [string, "null"], format: uuid }
+              region_id: { type: [string, "null"], format: uuid }
+              camp_id: { type: [string, "null"], format: uuid }
+              program: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+              total: { type: integer }
+              done: { type: integer }
+        history:
+          type: array
+          description: How a programme stood on each of the last 15 days, the oldest first and now last.
+          items:
+            type: object
+            required: [sector_id, program, total, done]
+            properties:
+              sector_id: { type: [string, "null"], format: uuid }
+              program: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
+              total: { type: array, items: { type: integer }, minItems: 15, maxItems: 15 }
+              done: { type: array, items: { type: integer }, minItems: 15, maxItems: 15 }
+        limits:
+          type: array
+          description: Tasks with a time limit that are finished or whose time is over, and those of them that were finished in time.
+          items:
+            type: object
+            required: [sector_id, due, in_time]
+            properties:
+              sector_id: { type: [string, "null"], format: uuid }
+              due: { type: integer }
+              in_time: { type: integer }
     TaskPage:
       type: object
       required: [items, next_cursor]

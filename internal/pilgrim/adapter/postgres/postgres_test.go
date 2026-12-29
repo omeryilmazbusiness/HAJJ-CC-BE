@@ -33,15 +33,15 @@ func TestPilgrimSessionGuidesRequestsAndRLS(t *testing.T) {
 			return err
 		}
 		if _, err := q.Exec(ctx, `
-			INSERT INTO users (id, tenant_id, email, full_name, password_hash, status)
-			VALUES ($1, $2, 'staff@a.test', 'Staff A', 'hash', 'active')`,
+			INSERT INTO users (id, tenant_id, email, full_name, password_hash, status, must_change_password, created_at, updated_at)
+			VALUES ($1, $2, 'staff@a.test', 'Staff A', 'hash', 'active', false, now(), now())`,
 			staffID, tenantA); err != nil {
 			return err
 		}
 		_, err = q.Exec(ctx, `
-			INSERT INTO qr_labels (id, tenant_id, token, purpose, subject_kind, subject_id, place_code, label_text, active)
-			VALUES ($1, $2, 'sofa_tok_12345678901234567890', 'tent_sofa', 'tent', $3, 'MINA-C01-T001', 'Tent 001 Sofa', true)`,
-			qrLabelID, tenantA, tentID)
+			INSERT INTO qr_labels (id, tenant_id, token, purpose, subject_kind, subject_id, tent_id, place_code, label_text, payload_url, object_key, created_by, created_at)
+			VALUES ($1, $2, 'sofa_tok_12345678901234567890', 'tent_sofa', 'tent', $3, $3, 'MINA-C01-T001', 'Tent 001 Sofa', 'https://example.test/q', '', $4, now())`,
+			qrLabelID, tenantA, tentID, staffID)
 		return err
 	}); err != nil {
 		t.Fatalf("seed tenantA: %v", err)
@@ -56,6 +56,10 @@ func TestPilgrimSessionGuidesRequestsAndRLS(t *testing.T) {
 	tokenHash := "sha256_test_hash_pilgrim_session_1"
 
 	if err := db.WithinTenantTx(ctx, tenantA, func(ctx context.Context) error {
+		// The event goes into the same transaction as the request, so it must not fail.
+		if err := repo.Insert(ctx, tenantA, "pilgrim.request.created", map[string]any{"place_code": sess.PlaceCode}, now); err != nil {
+			return err
+		}
 		if err := repo.InsertSession(ctx, sess, tokenHash, now); err != nil {
 			return err
 		}

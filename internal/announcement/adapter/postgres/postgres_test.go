@@ -44,6 +44,11 @@ func TestAnnouncementPublishFeedAcknowledgeAndRLS(t *testing.T) {
 			return err
 		}
 
+		// The event goes into the same transaction, so it must not fail.
+		if err := postgres.NewOutboxWriter(db).Insert(ctx, tenantA, "announcement.published", map[string]any{"announcement_id": a.ID}, now); err != nil {
+			return err
+		}
+
 		// Recipient sees it unread in feed.
 		feed, err := repo.FeedForUser(ctx, recipient, true, 10)
 		if err != nil {
@@ -116,8 +121,8 @@ func seedUser(t *testing.T, db *pg.DB, tenantID uuid.UUID, email, name string) u
 			return err
 		}
 		_, err = q.Exec(ctx, `
-			INSERT INTO users (id, tenant_id, email, full_name, password_hash, status)
-			VALUES ($1, $2, $3, $4, 'hash', 'active')`,
+			INSERT INTO users (id, tenant_id, email, full_name, password_hash, status, must_change_password, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'hash', 'active', false, now(), now())`,
 			id, tenantID, email, name)
 		return err
 	}); err != nil {

@@ -391,7 +391,7 @@ func (o *OutboxWriter) Insert(ctx context.Context, tenantID uuid.UUID, topic str
 		return err
 	}
 	_, err = q.Exec(ctx, `
-		INSERT INTO outbox_events (id, tenant_id, topic, payload, created_at)
+		INSERT INTO outbox_events (id, tenant_id, event_type, payload, created_at)
 		VALUES ($1, $2, $3, $4, $5)`,
 		uuid.New(), tenantID, topic, raw, at.UTC(),
 	)
