@@ -29,7 +29,18 @@ type LabelStore interface {
 	FindActive(ctx context.Context, purpose string, subjectID uuid.UUID) (*domain.QRLabel, error)
 	ListByTent(ctx context.Context, tentID uuid.UUID) ([]*domain.QRLabel, error)
 	PeekByToken(ctx context.Context, token string) (*domain.QRLabel, error)
+	ListCodes(ctx context.Context, visible scope.Set) ([]QRCode, error)
+	FindByCodes(ctx context.Context, visible scope.Set, codes []string) ([]*domain.QRLabel, error)
 }
+
+// QRCode says that a place or thing has a label, and since when.
+type QRCode struct {
+	PlaceCode string
+	CreatedAt time.Time
+}
+
+// MaxCodes bounds how many labels are looked up at once.
+const MaxCodes = 100
 
 // AssetStore persists site assets.
 type AssetStore interface {
@@ -306,6 +317,38 @@ func (s *QRService) ListTentLabels(ctx context.Context, tentID uuid.UUID) ([]*do
 		return err
 	})
 	return rows, err
+}
+
+// ListCodes returns the codes of all labels in use that the caller may see.
+func (s *QRService) ListCodes(ctx context.Context) ([]QRCode, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []QRCode
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		out, err = s.labels.ListCodes(ctx, actor.Scope())
+		return err
+	})
+	return out, err
+}
+
+// FindByCodes returns the labels in use with these codes. A code without a
+// label is left out. Of a tent it is the label at the entrance.
+func (s *QRService) FindByCodes(ctx context.Context, codes []string) ([]*domain.QRLabel, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(codes) == 0 || len(codes) > MaxCodes {
+		return nil, domain.ErrQRInvalid
+	}
+	var out []*domain.QRLabel
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		out, err = s.labels.FindByCodes(ctx, actor.Scope(), codes)
+		return err
+	})
+	return out, err
 }
 
 // GetLabel returns one label in the caller's tenant.

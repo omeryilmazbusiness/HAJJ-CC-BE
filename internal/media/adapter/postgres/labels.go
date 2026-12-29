@@ -9,8 +9,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
 
 const labelColumns = `id, tenant_id, purpose, subject_kind, subject_id, token, place_code, label_text,
@@ -99,6 +101,47 @@ func (r *LabelRepository) ListByTent(ctx context.Context, tentID uuid.UUID) ([]*
 		out = append(out, l)
 	}
 	return out, rows.Err()
+}
+
+var labelPath = pg.ScopeColumns{Sector: "sector_id", Region: "region_id", Camp: "camp_id", Tent: "tent_id"}
+
+// inUse holds for the labels that a place or thing is known by.
+const inUse = "revoked_at IS NULL AND purpose <> 'tent_sofa' AND "
+
+func (r *LabelRepository) ListCodes(ctx context.Context, visible scope.Set) ([]app.QRCode, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var args []any
+	where := pg.Covered(visible, labelPath, &args)
+	rows, err := q.Query(ctx, `SELECT place_code, created_at FROM qr_labels WHERE `+inUse+where+` ORDER BY place_code`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list qr codes: %w", err)
+	}
+	codes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[app.QRCode])
+	if err != nil {
+		return nil, fmt.Errorf("list qr codes: %w", err)
+	}
+	return codes, nil
+}
+
+func (r *LabelRepository) FindByCodes(ctx context.Context, visible scope.Set, codes []string) ([]*domain.QRLabel, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	args := []any{codes}
+	where := pg.Covered(visible, labelPath, &args)
+	rows, err := q.Query(ctx, `SELECT `+labelColumns+` FROM qr_labels WHERE place_code = ANY($1) AND `+inUse+where+` ORDER BY place_code`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("find qr labels by code: %w", err)
+	}
+	labels, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.QRLabel, error) { return scanLabel(row) })
+	if err != nil {
+		return nil, fmt.Errorf("find qr labels by code: %w", err)
+	}
+	return labels, nil
 }
 
 // PeekByToken uses the SECURITY DEFINER helper so resolve works without X-Tenant.
