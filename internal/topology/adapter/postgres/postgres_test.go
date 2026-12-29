@@ -797,6 +797,15 @@ func TestListsFollowTheScope(t *testing.T) {
 			wantNames(t, s.name+": regions", regionNames(regions), s.regions...)
 			wantNames(t, s.name+": camps", campNames(camps), s.camps...)
 			wantNames(t, s.name+": tents", tentNames(tents), s.tents...)
+			brief, err := f.tents.ListBrief(ctx, s.set)
+			if err != nil {
+				return err
+			}
+			names := make([]string, len(brief))
+			for i, b := range brief {
+				names[i] = b.Name
+			}
+			wantNames(t, s.name+": tents in short", names, s.tents...)
 
 			// The same answer, node by node, from the rule itself.
 			for _, sector := range []*domain.Sector{tr.mina, tr.arafat} {

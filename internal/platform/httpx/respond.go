@@ -4,11 +4,13 @@ package httpx
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 )
@@ -124,6 +126,28 @@ func writeProblem(w http.ResponseWriter, p Problem) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.Status)
 	_, _ = w.Write(body)
+}
+
+// JSONCompact answers 200 with a long list, compressed when the client can read
+// that. Only for answers that repeat nothing the client has sent.
+func JSONCompact(w http.ResponseWriter, r *http.Request, v any) error {
+	w.Header().Add("Vary", "Accept-Encoding")
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		return JSON(w, http.StatusOK, v)
+	}
+	var buf bytes.Buffer
+	zip := gzip.NewWriter(&buf)
+	if err := json.NewEncoder(zip).Encode(v); err != nil {
+		return err
+	}
+	if err := zip.Close(); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Encoding", "gzip")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+	return nil
 }
 
 // JSON writes v with the given status. The body is encoded before any header

@@ -1961,6 +1961,35 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /api/v1/tents/brief:
+    get:
+      tags: [Topology]
+      operationId: listTentsBrief
+      summary: List all tents in short
+      description: Every tent the caller may see, in one answer without pages, by camp and number.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: All tents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TentBrief"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /api/v1/tents/{id}:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -6785,6 +6814,21 @@ components:
         in_scope: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    TentBrief:
+      type: object
+      required: [id, camp_id, number, name, category, status, max_capacity, width_m, length_m, model_ref, seating_or_sleeping_type]
+      properties:
+        id: { type: string, format: uuid }
+        camp_id: { type: string, format: uuid }
+        number: { type: integer }
+        name: { type: string }
+        category: { type: string, enum: [pilgrim_accommodation, food, prayer, toilet, clinic, other] }
+        status: { type: string, enum: [planned, ready, operational, maintenance, closed] }
+        max_capacity: { type: integer, description: 0 when it is not known. }
+        width_m: { type: number, description: 0 when it is not known. }
+        length_m: { type: number, description: 0 when it is not known. }
+        model_ref: { type: string }
+        seating_or_sleeping_type: { type: string }
     TentPage:
       type: object
       required: [items, next_cursor]

@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/audit"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/domain"
 )
@@ -854,6 +855,20 @@ func (r *Tents) List(ctx context.Context, f app.TentFilter) ([]*domain.Tent, err
 	}
 	slices.SortFunc(out, func(a, b *domain.Tent) int { return byID(a.ID, b.ID) })
 	return limited(out, f.Limit), nil
+}
+
+// ListBrief returns all tents in short.
+func (r *Tents) ListBrief(ctx context.Context, visible scope.Set) ([]app.TentBrief, error) {
+	tents, err := r.List(ctx, app.TentFilter{Visible: visible, Limit: len(r.s.tents) + 1})
+	out := make([]app.TentBrief, 0, len(tents))
+	for _, t := range tents {
+		out = append(out, app.TentBrief{
+			ID: t.ID, CampID: t.CampID, Number: t.Number, Name: t.Name, Category: string(t.Category), Status: string(t.Status),
+			MaxCapacity: t.MaxCapacity, WidthM: t.Dimensions.WidthM, LengthM: t.Dimensions.LengthM,
+			ModelRef: t.Scene.ModelRef, Seating: t.Structure.SeatingOrSleepingType,
+		})
+	}
+	return out, err
 }
 
 // --- contractors ------------------------------------------------------------

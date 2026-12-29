@@ -85,6 +85,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("POST /api/v1/camps/{id}/tents/import", authz.TopologyManage, h.importTents)
 
 	read("GET /api/v1/tents", h.listTents)
+	read("GET /api/v1/tents/brief", h.listTentsBrief)
 	read("GET /api/v1/tents/{id}", h.getTent)
 	write("POST /api/v1/tents", authz.TopologyManage, h.createTent)
 	write("PUT /api/v1/tents/{id}", authz.TopologyManage, h.updateTent)

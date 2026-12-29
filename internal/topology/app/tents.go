@@ -308,6 +308,20 @@ func (s *Tents) List(ctx context.Context, in ListTents) (Page[Seen[*domain.Tent]
 		func(t *domain.Tent) uuid.UUID { return t.ID }, func(t *domain.Tent) scope.Path { return t.Path() }), nil
 }
 
+// ListBrief returns every tent the caller may see at once, in short.
+func (s *Tents) ListBrief(ctx context.Context) ([]TentBrief, error) {
+	actor, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var tents []TentBrief
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		tents, err = s.tents.ListBrief(ctx, actor.Scope())
+		return err
+	})
+	return tents, err
+}
+
 func tentRecord(t *domain.Tent) map[string]any {
 	record := map[string]any{
 		"camp_id": t.CampID, "code": t.Code, "number": t.Number, "name": t.Name,
