@@ -88,4 +88,14 @@ Opened issues enter `classification_state=manual`. A manager (or issue recipient
 
 Public: `pending_verification` → `open` → …  
 Staff: `open` → `acknowledged` → `in_progress` → `resolved` → `closed`  
-also `rejected` (including failed verification).
+also `blocked` and `rejected` (including failed verification).
+
+- `submit` (camp manager): work is done, with 1 to 3 photos and at most one video → `resolved`, which people see as "In review".
+- `approve` (GPM): → `closed`. `return` (GPM, with an explanation): → `in_progress`.
+- `block` (with a reason): cannot be solved here → `blocked`, waits for the next level in `held_by`:
+  region supervisor, sector GM, GPM. A level that nobody holds at the place is left out.
+  Each of them can `return` it with a solution or `block` it once more.
+- Whoever holds `qms.issue.manage` on the whole company counts as the GPM.
+
+Every step is a row in `qms_issue_log` (append only) and in the audit log. Pictures carry the number of the
+submission they belong to; 0 is the report itself. Issues have a `number` per company for people to say.

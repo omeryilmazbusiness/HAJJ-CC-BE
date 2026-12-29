@@ -228,6 +228,13 @@ func (f *fixedStaff) ListRegionSupervisors(context.Context, uuid.UUID) ([]uuid.U
 	return f.supervisors, nil
 }
 
+func (f *fixedStaff) ListHolders(_ context.Context, level int, _ scope.Path) ([]uuid.UUID, error) {
+	if level == domain.LevelRegionSupervisor {
+		return f.supervisors, nil
+	}
+	return nil, nil
+}
+
 type memIssues struct{ byID map[uuid.UUID]*domain.Issue }
 
 func (m *memIssues) Insert(_ context.Context, issue *domain.Issue) error {
@@ -254,7 +261,12 @@ func (m *memIssues) FindByID(_ context.Context, id uuid.UUID) (*domain.Issue, er
 	}
 	return nil, domain.ErrIssueNotFound
 }
-func (m *memIssues) List(context.Context, app.IssueFilter) ([]*domain.Issue, error) { return nil, nil }
+func (m *memIssues) LockByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error) {
+	return m.FindByID(ctx, id)
+}
+func (m *memIssues) List(context.Context, app.IssueFilter) ([]*domain.Issue, uuid.UUID, error) {
+	return nil, uuid.Nil, nil
+}
 
 type memOutbox struct{ n int }
 

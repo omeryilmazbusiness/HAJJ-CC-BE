@@ -121,7 +121,7 @@ func TestIssueAndClassificationRoundTripAndFilters(t *testing.T) {
 
 	// Filter by classification state and category.
 	if err := db.WithinTenantTx(ctx, tenantA, func(ctx context.Context) error {
-		reviewed, err := issues.List(ctx, app.IssueFilter{Classification: domain.ClassReviewed})
+		reviewed, _, err := issues.List(ctx, app.IssueFilter{Classification: domain.ClassReviewed})
 		if err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ func TestIssueAndClassificationRoundTripAndFilters(t *testing.T) {
 			t.Fatalf("reviewed filter = %+v", reviewed)
 		}
 
-		hvac, err := issues.List(ctx, app.IssueFilter{Category: domain.CategoryHVAC})
+		hvac, _, err := issues.List(ctx, app.IssueFilter{Category: domain.CategoryHVAC})
 		if err != nil {
 			return err
 		}
@@ -137,7 +137,7 @@ func TestIssueAndClassificationRoundTripAndFilters(t *testing.T) {
 			t.Fatalf("category filter = %+v", hvac)
 		}
 
-		manual, err := issues.List(ctx, app.IssueFilter{Classification: domain.ClassManual})
+		manual, _, err := issues.List(ctx, app.IssueFilter{Classification: domain.ClassManual})
 		if err != nil {
 			return err
 		}

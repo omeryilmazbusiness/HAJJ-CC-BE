@@ -413,9 +413,9 @@ func (r *Repository) KPI(ctx context.Context, contractorID uuid.UUID, now time.T
 	}
 	if err := q.QueryRow(ctx, `SELECT
 		COUNT(*),
-		COUNT(*) FILTER (WHERE i.status IN ('open', 'acknowledged', 'in_progress')),
+		COUNT(*) FILTER (WHERE i.status IN ('open', 'acknowledged', 'in_progress', 'blocked')),
 		COUNT(*) FILTER (WHERE i.status IN ('resolved', 'closed')),
-		COUNT(*) FILTER (WHERE i.status IN ('open', 'acknowledged', 'in_progress') AND COALESCE(NULLIF(i.triage_severity,''), i.severity) = 'critical'),
+		COUNT(*) FILTER (WHERE i.status IN ('open', 'acknowledged', 'in_progress', 'blocked') AND COALESCE(NULLIF(i.triage_severity,''), i.severity) = 'critical'),
 		AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.created_at)) / 3600.0) FILTER (WHERE i.resolved_at IS NOT NULL)
 		FROM qms_issues i
 		WHERE i.status <> 'pending_verification'

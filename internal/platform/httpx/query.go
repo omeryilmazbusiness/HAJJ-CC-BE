@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -92,6 +93,19 @@ func (q *Query) Text(name string, maxLength int) string {
 }
 
 // Err returns ErrInvalidQuery naming every bad parameter, or nil.
+// Time returns an RFC 3339 time, or the zero time when the parameter is missing.
+func (q *Query) Time(name string) time.Time {
+	raw := q.values.Get(name)
+	if raw == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		q.fields[name] = "must be a time such as 2027-01-31T08:00:00Z"
+	}
+	return t
+}
+
 func (q *Query) Err() error {
 	if len(q.fields) > 0 {
 		return ErrInvalidQuery.WithFields(q.fields)

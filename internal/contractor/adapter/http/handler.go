@@ -465,7 +465,7 @@ func (h *Handler) portalIssues(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	q := httpx.ParseQuery(r)
-	status := q.OneOf("status", "open", "acknowledged", "in_progress", "resolved", "closed", "rejected", "")
+	status := q.OneOf("status", "open", "acknowledged", "in_progress", "blocked", "resolved", "closed", "rejected", "")
 	limit := q.Limit(200)
 	if err := q.Err(); err != nil {
 		return err

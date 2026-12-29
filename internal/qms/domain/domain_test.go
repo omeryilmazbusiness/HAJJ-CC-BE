@@ -28,10 +28,11 @@ func TestIssueLifecycle(t *testing.T) {
 	if err := issue.Start(time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := issue.Resolve(time.Now()); err != nil {
+	gpm := domain.Actor{UserID: uuid.New(), Level: domain.LevelGPM}
+	if err := issue.Submit(uuid.New(), gpm, "", photo, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := issue.Close(time.Now()); err != nil {
+	if err := issue.Approve(uuid.New(), gpm, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if !issue.Terminal() {

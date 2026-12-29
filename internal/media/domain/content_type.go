@@ -9,6 +9,8 @@ func AllowedContentTypes(purpose string) []string {
 		return []string{
 			"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif",
 		}
+	case PurposeVideo:
+		return []string{"video/mp4", "video/webm", "video/quicktime"}
 	case PurposeDocument:
 		return []string{
 			"application/pdf",
@@ -66,6 +68,8 @@ func KindForPurpose(purpose, requestedKind string) string {
 		}
 	case PurposePhoto, PurposeQRLabel:
 		return KindPhoto
+	case PurposeVideo:
+		return KindVideo
 	case PurposeDocument, PurposeExport:
 		return KindDocument
 	default:
