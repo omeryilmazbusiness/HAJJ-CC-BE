@@ -93,6 +93,8 @@ func statusFor(kind apperr.Kind) int {
 		return http.StatusConflict
 	case apperr.KindRateLimited:
 		return http.StatusTooManyRequests
+	case apperr.KindUnavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

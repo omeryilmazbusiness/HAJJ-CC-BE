@@ -22,6 +22,9 @@ const (
 	KindNotFound
 	KindConflict
 	KindRateLimited
+	// KindUnavailable is a dependency that does not work right now: the
+	// request was fine and may be repeated.
+	KindUnavailable
 )
 
 // Error is a classified error that is safe to show to API clients.
@@ -47,6 +50,8 @@ func Forbidden(code, message string) *Error       { return New(KindForbidden, co
 func NotFound(code, message string) *Error        { return New(KindNotFound, code, message) }
 func Conflict(code, message string) *Error        { return New(KindConflict, code, message) }
 func RateLimited(code, message string) *Error     { return New(KindRateLimited, code, message) }
+
+func Unavailable(code, message string) *Error { return New(KindUnavailable, code, message) }
 
 func (e *Error) Error() string {
 	if e.cause != nil {
