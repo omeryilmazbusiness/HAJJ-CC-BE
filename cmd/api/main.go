@@ -391,6 +391,8 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	}
 	pilgrimhttp.NewHandler(rsp, pilgrimSvc).Register(mux, pilgrimLimit, guards.Tenant, guards.Authenticated)
 
+	qmshttp.NewReadyHandler(rsp, qmsapp.NewReadyIssues(db, qmspg.NewReadyIssueRepository(db), auditLog, time.Now)).
+		Register(mux, guards.Tenant, guards.Authenticated)
 	qmsHandler := qmshttp.NewHandler(rsp, qmsIssues)
 	qmsHandler.Register(mux, guards.Tenant, guards.Authenticated)
 	var publicReportLimit httpx.Middleware

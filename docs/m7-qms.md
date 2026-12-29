@@ -6,6 +6,12 @@ QMS and Issue are **the same thing**: one `qms_issues` module.
 
 Anyone with `qms.issue.create`: M6 media upload → `POST /api/v1/qms/issues` → status `open`, classification `manual`.
 
+## Ready issues
+
+`qms_ready_issues` holds the likely problems of each kind of thing in a tent, so that a scan needs one tap.
+`POST /api/v1/qms/ready-issues` needs `qms.issue.manage` company-wide; every signed-in user can read them.
+Changing, removing and showing them on the public scan page are still to come.
+
 ## Public QR intake (hardened)
 
 No account. Token is the capability. Status machine for public creates starts at

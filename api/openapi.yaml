@@ -3763,6 +3763,79 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/qms/ready-issues:
+    get:
+      tags: [QMS]
+      operationId: listQMSReadyIssues
+      summary: List ready issues
+      description: |
+        The likely problems of each kind of thing in a tent, in the order they
+        were entered. Open to every signed-in user of the company.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+        - name: item
+          in: query
+          schema: { $ref: "#/components/schemas/QMSReadyItem" }
+      responses:
+        "200":
+          description: One page of ready issues.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QMSReadyIssuePage" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [QMS]
+      operationId: createQMSReadyIssue
+      summary: Add a ready issue
+      description: |
+        Requires `qms.issue.manage` company-wide. The name is unique for its item.
+        Without `name_ar` the English name stands in. Send your own `id` to try
+        again safely after a lost answer. Errors: `qms_ready_issue_invalid`,
+        `qms_ready_issue_exists`, `qms_ready_issue_name_taken`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QMSReadyIssueRequest" }
+      responses:
+        "201":
+          description: The ready issue was added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QMSReadyIssue" }
+        "400":
+          description: "`qms_ready_issue_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`qms_ready_issue_exists` or `qms_ready_issue_name_taken`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/qms/issues:
     get:
       tags: [QMS]
@@ -7040,6 +7113,40 @@ components:
         note: { type: string }
         actor_id: { type: [string, "null"], format: uuid }
         created_at: { type: string, format: date-time }
+    QMSReadyItem:
+      type: string
+      description: A thing in a tent, as people call it; finer than the kind of an asset.
+      enum: [ac_unit, water_point, power_socket, ceiling_light, fire_extinguisher, smoke_detector, fan, screen, speaker, mosquito_trap, fridge, cooker, toilet, shower, basin, bunk_bed, sofa_bed, bedding, carpet, shoe_shelf, small_bin, large_bin, door, tent_cover]
+    QMSReadyIssueRequest:
+      type: object
+      required: [item, name, icon, severity]
+      properties:
+        id: { type: string, format: uuid }
+        item: { $ref: "#/components/schemas/QMSReadyItem" }
+        name: { type: string, minLength: 1, maxLength: 40 }
+        name_ar: { type: string, maxLength: 40 }
+        icon: { type: string, pattern: "^[a-z][a-z0-9-]{0,39}$", description: Name of the drawing on the button. }
+        severity: { type: string, enum: [low, normal, high, critical] }
+    QMSReadyIssue:
+      type: object
+      required: [id, item, name, name_ar, icon, severity, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        item: { $ref: "#/components/schemas/QMSReadyItem" }
+        name: { type: string, minLength: 1, maxLength: 40 }
+        name_ar: { type: string, maxLength: 40 }
+        icon: { type: string, pattern: "^[a-z][a-z0-9-]{0,39}$", description: Name of the drawing on the button. }
+        severity: { type: string, enum: [low, normal, high, critical] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    QMSReadyIssuePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/QMSReadyIssue" }
+        next_cursor: { type: [string, "null"], format: uuid }
     QMSIssuePage:
       type: object
       required: [items]
