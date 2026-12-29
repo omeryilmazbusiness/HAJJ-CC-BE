@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -149,5 +150,65 @@ func TestContractorProfileContractsDocumentsMembersAndRLS(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("rls check: %v", err)
+	}
+}
+
+// An issue belongs to whoever holds the part of the tent it is about, not to everybody who works there.
+func TestOverviewAndScope(t *testing.T) {
+	db := pg.NewDB(pgtest.App(t))
+	repo := postgres.NewRepository(db)
+	tenant := pgtest.NewTenant(t)
+	cooling, user := seedContractorAndUser(t, db, tenant)
+	sector, region, season, camp, tent, water := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	now := time.Now().UTC()
+	if err := db.WithinTenantTx(ctx, tenant, func(ctx context.Context) error {
+		q, err := db.TenantQuerier(ctx)
+		if err != nil {
+			return err
+		}
+		for _, x := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO contractors (id, tenant_id, name, status, created_at, updated_at) VALUES ($1,$2,'Mawrid','active',$3,$3)`, []any{water, tenant, now}},
+			{`INSERT INTO sectors (id, tenant_id, name, code, created_at, updated_at) VALUES ($1,$2,'Arafat','ARF',$3,$3)`, []any{sector, tenant, now}},
+			{`INSERT INTO regions (id, tenant_id, sector_id, name, code, country_code, created_at, updated_at) VALUES ($1,$2,$3,'Iraq','IRQ','IQ',$4,$4)`, []any{region, tenant, sector, now}},
+			{`INSERT INTO seasons (id, tenant_id, year, name, starts_on, ends_on, phase, status, created_at, updated_at) VALUES ($1,$2,2027,'Hajj','2027-05-01','2027-06-30','pre','planned',$3,$3)`, []any{season, tenant, now}},
+			{`INSERT INTO camps (id, tenant_id, season_id, sector_id, region_id, number, name, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,1,'1',$6,$6)`, []any{camp, tenant, season, sector, region, now}},
+			{`INSERT INTO tents (id, tenant_id, sector_id, region_id, camp_id, code, number, name, audience, category, service_class, quality_grade, status, created_at, updated_at)
+				VALUES ($1,$2,$3,$4,$5,'ARF-IRQ-C01-T001',1,'001','private','pilgrim_accommodation','standard','C','planned',$6,$6)`, []any{tent, tenant, sector, region, camp, now}},
+			{`INSERT INTO tent_components (id, tenant_id, tent_id, component, contractor_id, contractor_name, handover_status, created_at, updated_at)
+				VALUES (gen_random_uuid(),$1,$2,'hvac',$3,'a','approved',$5,$5), (gen_random_uuid(),$1,$2,'water_and_sanitation',$4,'b','pending',$5,$5)`, []any{tenant, tent, cooling, water, now}},
+			{`INSERT INTO qms_issues (id, tenant_id, number, title, item, status, severity, source, reported_by, sector_id, region_id, camp_id, tent_id, place_code, created_at, updated_at)
+				VALUES (gen_random_uuid(),$1,1,'No cooling','ac_unit','open','critical','staff',$7,$2,$3,$4,$5,'x',$6,$6)`, []any{tenant, sector, region, camp, tent, now, user}},
+		} {
+			if _, err := q.Exec(ctx, x.sql, x.args...); err != nil {
+				return fmt.Errorf("%.60s: %w", x.sql, err)
+			}
+		}
+		all, err := repo.Overview(ctx, now)
+		if err != nil {
+			return err
+		}
+		if len(all) != 2 || all[0].ID != cooling || all[0].OpenIssues != 1 || all[0].CriticalIssues != 1 || all[0].Tents != 1 || all[0].PartsApproved != 1 || all[1].OpenIssues != 0 || all[1].Parts != 1 {
+			t.Errorf("overview: %+v", all)
+		}
+		s, err := repo.Scope(ctx, water)
+		if err != nil {
+			return err
+		}
+		if len(s.Camps) != 1 || s.Camps[0].CampID != camp || len(s.Parts) != 1 || s.Parts[0].Pending != 1 {
+			t.Errorf("scope: %+v", s)
+		}
+		parts, err := repo.CampParts(ctx, camp)
+		if err != nil {
+			return err
+		}
+		if len(parts) != 2 || parts[0].ContractorID != cooling || parts[0].TentNumber != 1 || parts[0].HandoverStatus != "approved" {
+			t.Errorf("camp parts: %+v", parts)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

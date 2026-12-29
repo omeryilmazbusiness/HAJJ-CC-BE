@@ -57,6 +57,9 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 
 	auth("GET /api/v1/contractors/{id}/portfolio", h.portfolio)
 	auth("GET /api/v1/contractors/{id}/kpi", h.kpi)
+	auth("GET /api/v1/contractors/{id}/scope", h.scope)
+	auth("GET /api/v1/contractors/overview", h.overview)
+	auth("GET /api/v1/camps/{id}/contractors", h.campParts)
 
 	// Contractor Portal
 	portal("GET /api/v1/contractor-portal/me", h.portalMe)
@@ -274,6 +277,7 @@ type documentResponse struct {
 	Kind         string    `json:"kind"`
 	Title        string    `json:"title"`
 	ObjectKey    string    `json:"object_key"`
+	URL          string    `json:"url"`
 	ContentType  string    `json:"content_type"`
 	ExpiresOn    *string   `json:"expires_on"`
 	UploadedBy   uuid.UUID `json:"uploaded_by"`
@@ -551,7 +555,7 @@ func mapDocument(d *domain.Document) documentResponse {
 	}
 	return documentResponse{
 		ID: d.ID, ContractorID: d.ContractorID, Kind: d.Kind, Title: d.Title,
-		ObjectKey: d.ObjectKey, ContentType: d.ContentType, ExpiresOn: exp,
+		ObjectKey: d.ObjectKey, URL: d.URL, ContentType: d.ContentType, ExpiresOn: exp,
 		UploadedBy: d.UploadedBy, CreatedAt: d.CreatedAt,
 	}
 }

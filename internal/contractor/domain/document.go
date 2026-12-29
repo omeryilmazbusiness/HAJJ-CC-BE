@@ -31,10 +31,12 @@ type Document struct {
 	Kind         string
 	Title        string
 	ObjectKey    string
-	ContentType  string
-	ExpiresOn    *time.Time
-	UploadedBy   uuid.UUID
-	CreatedAt    time.Time
+	// URL is a signed link, filled in when papers are listed.
+	URL         string
+	ContentType string
+	ExpiresOn   *time.Time
+	UploadedBy  uuid.UUID
+	CreatedAt   time.Time
 }
 
 // NewDocument validates and builds a contractor document record.

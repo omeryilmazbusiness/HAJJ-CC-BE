@@ -169,6 +169,14 @@ type Issue struct {
 	// Names of the place, filled in when an issue is read.
 	RegionName, CountryCode, CampName string
 	TentNumber                        int
+	// Contractor holds the part of the tent that the issue is about; nil when nobody does.
+	Contractor *Contractor
+}
+
+// Contractor is whom to call about an issue.
+type Contractor struct {
+	ID          uuid.UUID
+	Name, Phone string
 }
 
 // EffectiveSeverity is the severity used for routing and SLA: the triaged one when a

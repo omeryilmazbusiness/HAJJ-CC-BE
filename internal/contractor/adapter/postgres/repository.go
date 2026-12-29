@@ -419,7 +419,7 @@ func (r *Repository) KPI(ctx context.Context, contractorID uuid.UUID, now time.T
 		AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.created_at)) / 3600.0) FILTER (WHERE i.resolved_at IS NOT NULL)
 		FROM qms_issues i
 		WHERE i.status <> 'pending_verification'
-		  AND EXISTS (SELECT 1 FROM tent_components tc WHERE tc.tenant_id = i.tenant_id AND tc.tent_id = i.tent_id AND tc.contractor_id = $1)`,
+		  AND `+issueOfContractor,
 		contractorID).Scan(&kpi.TotalIssues, &kpi.OpenIssues, &kpi.ResolvedIssues, &kpi.CriticalOpenIssues, &kpi.AvgResolutionHours); err != nil {
 		return domain.KPI{}, fmt.Errorf("kpi issues: %w", err)
 	}
@@ -433,7 +433,7 @@ func (r *Repository) PortalIssues(ctx context.Context, contractorID uuid.UUID, s
 	}
 	args := []any{contractorID}
 	where := `WHERE i.status <> 'pending_verification'
-		AND EXISTS (SELECT 1 FROM tent_components tc WHERE tc.tenant_id = i.tenant_id AND tc.tent_id = i.tent_id AND tc.contractor_id = $1)`
+		AND ` + issueOfContractor
 	if status != "" {
 		args = append(args, status)
 		where += fmt.Sprintf(" AND i.status = $%d", len(args))

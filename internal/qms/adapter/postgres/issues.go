@@ -289,12 +289,21 @@ func loadChildren(ctx context.Context, q pg.Querier, issues ...*domain.Issue) er
 	}
 	var region, country, camp string
 	var tent int
-	return each("places", `SELECT i.id, coalesce(r.name, ''), coalesce(r.country_code, ''), coalesce(c.name, ''), coalesce(t.number, 0)
+	if err := each("places", `SELECT i.id, coalesce(r.name, ''), coalesce(r.country_code, ''), coalesce(c.name, ''), coalesce(t.number, 0)
 		FROM qms_issues i LEFT JOIN regions r ON r.id = i.region_id LEFT JOIN camps c ON c.id = i.camp_id LEFT JOIN tents t ON t.id = i.tent_id
 		WHERE i.id = ANY($1)`, []any{&region, &country, &camp, &tent},
 		func(iss *domain.Issue) {
 			iss.RegionName, iss.CountryCode, iss.CampName, iss.TentNumber = region, country, camp, tent
-		})
+		}); err != nil {
+		return err
+	}
+	var firm domain.Contractor
+	return each("contractors", `SELECT i.id, c.id, c.name, coalesce(p.contact_phone, '')
+		FROM qms_issues i JOIN tent_components tc ON tc.tenant_id = i.tenant_id AND tc.tent_id = i.tent_id AND tc.component = tent_component_of(i.item)
+			JOIN contractors c ON c.tenant_id = tc.tenant_id AND c.id = tc.contractor_id
+			LEFT JOIN contractor_profiles p ON p.tenant_id = c.tenant_id AND p.contractor_id = c.id
+		WHERE i.id = ANY($1)`, []any{&firm.ID, &firm.Name, &firm.Phone},
+		func(iss *domain.Issue) { f := firm; iss.Contractor = &f })
 }
 
 type scannable interface{ Scan(dest ...any) error }

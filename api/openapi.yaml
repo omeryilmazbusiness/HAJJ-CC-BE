@@ -2281,6 +2281,92 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/contractors/overview:
+    get:
+      tags: [Contractors]
+      operationId: listContractorOverview
+      summary: List all contractors with their profile and numbers
+      description: "All in one answer, by name. Requires `topology.manage` (company-wide) or `qms.issue.read.subtree`. An issue belongs to whoever holds the part of the tent that the reported thing is a piece of. Errors: `contractor_portal_forbidden`."
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: Contractors.
+          content:
+            application/json:
+              schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: "#/components/schemas/ContractorOverview" } } } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/contractors/{id}/scope:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: getContractorScope
+      summary: Where a contractor works and how far the handover is
+      description: "Tents added up by camp and by part. Requires `topology.manage` (company-wide), `qms.issue.read.subtree`, or portal membership (`contractor.self.read`). Errors: `contractor_not_found`, `contractor_portal_forbidden`."
+      responses:
+        "200":
+          description: Camps, those with the most tents first, and parts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContractorScope" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/camps/{id}/contractors:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Contractors]
+      operationId: listCampContractors
+      summary: Who holds which part of the tents of a camp
+      description: "Tent by tent, empty for a camp that is not there. Requires `topology.manage` (company-wide) or `qms.issue.read.subtree`. Errors: `contractor_portal_forbidden`."
+      responses:
+        "200":
+          description: Parts of tents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [tent_id, tent_number, component, handover_status, contractor]
+                      properties:
+                        tent_id: { type: string, format: uuid }
+                        tent_number: { type: integer }
+                        component: { type: string }
+                        handover_status: { type: string, enum: [pending, in_progress, approved, rejected] }
+                        contractor:
+                          type: object
+                          required: [id, name, work, phone]
+                          properties:
+                            id: { type: string, format: uuid }
+                            name: { type: string }
+                            work: { type: string }
+                            phone: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /api/v1/contractors/{id}/profile:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -2298,7 +2384,7 @@ paths:
           description: Profile.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/ContractorProfile" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
@@ -2346,7 +2432,7 @@ paths:
           description: Contracts.
           content:
             application/json:
-              schema: { type: object }
+              schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: "#/components/schemas/ContractorContract" } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
@@ -2452,7 +2538,7 @@ paths:
           description: Documents.
           content:
             application/json:
-              schema: { type: object }
+              schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: "#/components/schemas/ContractorDocument" } } } }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
@@ -7325,6 +7411,101 @@ components:
           enum: ["", structures_hvac, textiles_interiors, catering_disposables, safety_hygiene]
         work: { type: string, maxLength: 200, description: What the firm does, in a few words. }
         licence_no: { type: string, maxLength: 100 }
+    ContractorProfile:
+      type: object
+      required: [contractor_id, legal_name, registration_no, tax_id, contact_name, contact_email, contact_phone, address, notes, trade_group, work, licence_no, updated_at]
+      properties:
+        contractor_id: { type: string, format: uuid }
+        legal_name: { type: string, maxLength: 200 }
+        registration_no: { type: string, maxLength: 100 }
+        tax_id: { type: string, maxLength: 100 }
+        contact_name: { type: string, maxLength: 160 }
+        contact_email: { type: string, maxLength: 160 }
+        contact_phone: { type: string, maxLength: 60 }
+        address: { type: string, maxLength: 500 }
+        notes: { type: string, maxLength: 2000 }
+        trade_group:
+          type: string
+          description: Group in the contractor directory; empty while unknown.
+          enum: ["", structures_hvac, textiles_interiors, catering_disposables, safety_hygiene]
+        work: { type: string, maxLength: 200, description: What the firm does, in a few words. }
+        licence_no: { type: string, maxLength: 100 }
+        updated_at: { type: string, format: date-time }
+    ContractorContract:
+      type: object
+      required: [id, contractor_id, season_id, contract_no, title, status, starts_on, ends_on, value_amount, currency, scope_summary, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        contractor_id: { type: string, format: uuid }
+        season_id: { type: [string, "null"], format: uuid }
+        contract_no: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [draft, active, expired, terminated] }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+        value_amount: { type: integer }
+        currency: { type: string }
+        scope_summary: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ContractorDocument:
+      type: object
+      required: [id, contractor_id, kind, title, object_key, url, content_type, expires_on, uploaded_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        contractor_id: { type: string, format: uuid }
+        kind: { type: string, enum: [commercial_registration, insurance, license, contract_pdf, safety_cert, other] }
+        title: { type: string }
+        object_key: { type: string }
+        url: { type: string, description: Signed link that works for a short time; empty without a storage. }
+        content_type: { type: string }
+        expires_on: { type: [string, "null"], format: date }
+        uploaded_by: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+    ContractorOverview:
+      type: object
+      required: [id, name, status, profile, sector_ids, camps, tents, parts, parts_approved, active_contracts, papers_due, open_issues, critical_issues, resolved_issues, avg_resolution_hours]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, inactive] }
+        profile: { $ref: "#/components/schemas/ContractorProfile" }
+        sector_ids: { type: array, items: { type: string, format: uuid } }
+        camps: { type: integer }
+        tents: { type: integer }
+        parts: { type: integer, description: Parts of tents that the contractor holds. }
+        parts_approved: { type: integer, description: Those of them that are handed over. }
+        active_contracts: { type: integer }
+        papers_due: { type: integer, description: Papers that have expired or do so within 30 days. }
+        open_issues: { type: integer }
+        critical_issues: { type: integer }
+        resolved_issues: { type: integer }
+        avg_resolution_hours: { type: [number, "null"] }
+    ContractorScope:
+      type: object
+      required: [camps, parts]
+      properties:
+        camps:
+          type: array
+          items:
+            type: object
+            required: [camp_id, tents, parts, approved]
+            properties:
+              camp_id: { type: string, format: uuid }
+              tents: { type: integer }
+              parts: { type: integer }
+              approved: { type: integer }
+        parts:
+          type: array
+          items:
+            type: object
+            required: [component, pending, in_progress, approved, rejected]
+            properties:
+              component: { type: string }
+              pending: { type: integer }
+              in_progress: { type: integer }
+              approved: { type: integer }
+              rejected: { type: integer }
     ContractorPage:
       type: object
       required: [items, next_cursor]
@@ -7719,7 +7900,7 @@ components:
               content_type: { type: string }
     QMSIssue:
       type: object
-      required: [id, number, title, title_ar, item, description, status, severity, effective_severity, category, source, place_code, region_name, country_code, camp_name, tent_number, held_by, log, attachments, recipients, created_at, updated_at]
+      required: [id, number, title, title_ar, item, description, status, severity, effective_severity, category, source, place_code, region_name, country_code, camp_name, tent_number, held_by, contractor, log, attachments, recipients, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         number: { type: integer, format: int64, description: Short number of the issue in this company. }
@@ -7744,6 +7925,14 @@ components:
         camp_name: { type: string }
         tent_number: { type: [integer, "null"] }
         held_by: { type: string, enum: ["", manager, region_supervisor, sector_gm, gpm], description: Who a blocked issue waits for. }
+        contractor:
+          description: Who holds the part of the tent that the issue is about; null when nobody does.
+          type: [object, "null"]
+          required: [id, name, phone]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            phone: { type: string }
         log:
           type: array
           description: Every step after the report, the oldest first.

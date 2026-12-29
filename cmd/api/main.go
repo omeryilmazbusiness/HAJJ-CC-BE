@@ -363,7 +363,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		Log:         auditLog,
 		Now:         time.Now,
 	})
-	contractorHandler = contractorhttp.NewHandler(rsp, contractorSvc)
+	contractorHandler = contractorhttp.NewHandler(rsp, contractorSvc.WithFileLinks(mediaUploads))
 	contractorHandler.Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- M10 Announcements ---
