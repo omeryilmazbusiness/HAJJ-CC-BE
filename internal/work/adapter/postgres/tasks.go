@@ -15,7 +15,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/work/domain"
 )
 
-const taskColumns = `id, tenant_id, title, description, status, priority, program, external_code, batch_id,
+const taskColumns = `id, tenant_id, number, units_blocked, title, description, status, priority, program, external_code, batch_id,
 	sector_id, region_id, camp_id, tent_id,
 	assignee_id, created_by, sla_profile_id,
 	due_at, warn_at, breach_at, warn_sent, breached_handled, last_escalation_at,
@@ -35,13 +35,17 @@ func (r *TaskRepository) Insert(ctx context.Context, t *domain.Task) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO tasks ("+taskColumns+") VALUES ("+
-		"$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)",
+	// One task at a time per company, so that no two get the same number.
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('tasks.number:' || $1::text, 0))`, t.TenantID); err != nil {
+		return fmt.Errorf("lock task number: %w", err)
+	}
+	err = q.QueryRow(ctx, "INSERT INTO tasks ("+taskColumns+") VALUES ("+
+		"$1,$2,(SELECT coalesce(max(number), 0) + 1 FROM tasks WHERE tenant_id = $2),$29,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) RETURNING number",
 		t.ID, t.TenantID, t.Title, t.Description, t.Status, t.Priority, t.Program, t.ExternalCode, nullUUID(t.BatchID),
 		nullUUID(t.Path.SectorID), nullUUID(t.Path.RegionID), nullUUID(t.Path.CampID), nullUUID(t.Path.TentID),
 		nullUUID(t.AssigneeID), t.CreatedBy, nullUUID(t.SLAProfileID),
 		nullTime(t.DueAt), nullTime(t.WarnAt), nullTime(t.BreachAt), t.WarnSent, t.BreachedHandled, nullTime(t.LastEscalationAt),
-		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.UnitsTotal, t.UnitsDone, t.CreatedAt, t.UpdatedAt)
+		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.UnitsTotal, t.UnitsDone, t.CreatedAt, t.UpdatedAt, t.UnitsBlocked).Scan(&t.Number)
 	switch {
 	case pg.IsUniqueViolation(err, "tasks_pkey") || pg.IsUniqueViolation(err, "tasks_tenant_id_id_key"):
 		return domain.ErrTaskExists
@@ -74,14 +78,14 @@ func (r *TaskRepository) Update(ctx context.Context, t *domain.Task) error {
 			assignee_id = $9, sla_profile_id = $10,
 			due_at = $11, warn_at = $12, breach_at = $13,
 			warn_sent = $14, breached_handled = $15, last_escalation_at = $16,
-			started_at = $17, completed_at = $18, units_total = $19, units_done = $20, updated_at = $21
+			started_at = $17, completed_at = $18, units_total = $19, units_done = $20, updated_at = $21, units_blocked = $22
 		WHERE id = $1`,
 		t.ID, t.Title, t.Description, t.Status, t.Priority,
 		t.Program, t.ExternalCode, nullUUID(t.BatchID),
 		nullUUID(t.AssigneeID), nullUUID(t.SLAProfileID),
 		nullTime(t.DueAt), nullTime(t.WarnAt), nullTime(t.BreachAt),
 		t.WarnSent, t.BreachedHandled, nullTime(t.LastEscalationAt),
-		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.UnitsTotal, t.UnitsDone, t.UpdatedAt)
+		nullTime(t.StartedAt), nullTime(t.CompletedAt), t.UnitsTotal, t.UnitsDone, t.UpdatedAt, t.UnitsBlocked)
 	switch {
 	case pg.IsForeignKeyViolation(err):
 		return domain.ErrAssigneeNotFound
@@ -104,6 +108,7 @@ func (r *TaskRepository) List(ctx context.Context, in app.TaskFilter) ([]*domain
 	f.text("program", in.Program)
 	f.equal("assignee_id", in.Assignee)
 	f.equal("batch_id", in.BatchID)
+	f.since("updated_at", in.ChangedSince)
 	f.conditions = append(f.conditions, pg.Covered(in.Visible, taskPath, &f.args))
 	query, args := f.query("SELECT "+taskColumns+" FROM tasks", in.Limit)
 	rows, err := q.Query(ctx, query, args...)
@@ -173,7 +178,7 @@ func scanTask(row pgx.Row) (*domain.Task, error) {
 	var batch, sector, region, camp, tent, assignee, sla *uuid.UUID
 	var due, warn, breach, lastEsc, started, completed *time.Time
 	err := row.Scan(
-		&t.ID, &t.TenantID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Program, &t.ExternalCode, &batch,
+		&t.ID, &t.TenantID, &t.Number, &t.UnitsBlocked, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Program, &t.ExternalCode, &batch,
 		&sector, &region, &camp, &tent,
 		&assignee, &t.CreatedBy, &sla,
 		&due, &warn, &breach, &t.WarnSent, &t.BreachedHandled, &lastEsc,

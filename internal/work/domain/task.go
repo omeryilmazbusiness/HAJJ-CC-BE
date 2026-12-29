@@ -16,8 +16,10 @@ const (
 	StatusOpen        = "open"
 	StatusInProgress  = "in_progress"
 	StatusReadyToTest = "ready_to_test"
-	StatusDone        = "done"
-	StatusCancelled   = "cancelled"
+	// StatusBlocked is for a place only; the task counts such places.
+	StatusBlocked   = "blocked"
+	StatusDone      = "done"
+	StatusCancelled = "cancelled"
 )
 
 // Task priority values.
@@ -49,7 +51,9 @@ type TaskAttributes struct {
 
 // Task is a unit of work hanging on a place in the organization tree.
 type Task struct {
-	ID               uuid.UUID
+	ID uuid.UUID
+	// Number is counted per company and given when the task is stored.
+	Number           int64
 	TenantID         uuid.UUID
 	Title            string
 	Description      string
@@ -72,6 +76,7 @@ type Task struct {
 	CompletedAt      time.Time
 	UnitsTotal       int
 	UnitsDone        int
+	UnitsBlocked     int
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
@@ -86,6 +91,7 @@ func (t *Task) SyncFromUnits(progress UnitProgress, now time.Time) {
 	now = storable(now)
 	t.UnitsTotal = progress.Total
 	t.UnitsDone = progress.Done
+	t.UnitsBlocked = progress.Blocked
 	active := progress.Total - progress.Cancelled
 	switch {
 	case t.Status == StatusCancelled:
@@ -98,7 +104,7 @@ func (t *Task) SyncFromUnits(progress UnitProgress, now time.Time) {
 	case active > 0 && progress.Done+progress.Ready >= active:
 		t.Status = StatusReadyToTest
 		t.CompletedAt = time.Time{}
-	case progress.InProgress > 0 || progress.Ready > 0 || progress.Done > 0:
+	case progress.InProgress > 0 || progress.Ready > 0 || progress.Done > 0 || progress.Blocked > 0:
 		t.Status = StatusInProgress
 		if t.StartedAt.IsZero() {
 			t.StartedAt = now

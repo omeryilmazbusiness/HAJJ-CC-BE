@@ -64,8 +64,10 @@ type TaskFilter struct {
 	Program  string
 	Assignee uuid.UUID
 	BatchID  uuid.UUID
-	After    uuid.UUID
-	Limit    int
+	// ChangedSince leaves out what has not changed from then on.
+	ChangedSince time.Time
+	After        uuid.UUID
+	Limit        int
 }
 
 type (
@@ -107,6 +109,10 @@ type (
 		Update(ctx context.Context, u *domain.TaskUnit) error
 		ListByTask(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskUnit, error)
 	}
+	logStore interface {
+		Insert(ctx context.Context, e *domain.LogEntry) error
+		ListByTask(ctx context.Context, taskID uuid.UUID) ([]*domain.LogEntry, error)
+	}
 	outboxStore interface {
 		Insert(ctx context.Context, e *domain.OutboxEvent) error
 		ListPending(ctx context.Context, limit int) ([]*domain.OutboxEvent, error)
@@ -129,6 +135,7 @@ const (
 	didDelete      = ".deleted"
 	didAssign      = ".assigned"
 	didStart       = ".started"
+	didBlock       = ".blocked"
 	didComplete    = ".completed"
 	didCancel      = ".cancelled"
 	didSubmitTest  = ".submitted_for_test"

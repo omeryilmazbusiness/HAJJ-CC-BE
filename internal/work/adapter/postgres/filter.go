@@ -34,6 +34,14 @@ func (f *filter) text(column, value string) {
 	f.conditions = append(f.conditions, column+" = $"+strconv.Itoa(len(f.args)))
 }
 
+func (f *filter) since(column string, at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	f.args = append(f.args, at)
+	f.conditions = append(f.conditions, column+" >= $"+strconv.Itoa(len(f.args)))
+}
+
 func (f *filter) query(selectFrom string, limit int) (string, []any) {
 	f.args = append(f.args, limit)
 	return selectFrom + " WHERE " + strings.Join(f.conditions, " AND ") +

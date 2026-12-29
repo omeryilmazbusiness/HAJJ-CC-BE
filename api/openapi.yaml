@@ -4815,6 +4815,10 @@ paths:
         - name: batch_id
           in: query
           schema: { type: string, format: uuid }
+        - name: changed_since
+          in: query
+          description: Only tasks that were made or changed at this time or later.
+          schema: { type: string, format: date-time }
       responses:
         "200":
           description: One page of tasks.
@@ -5325,6 +5329,82 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/tasks/{id}/log:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Work]
+      operationId: listTaskLog
+      summary: What happened to a task and was said about it, oldest first
+      description: "Requires `task.read.subtree`. Tasks from before the log start with their next step. Errors: `task_not_found`."
+      responses:
+        "200":
+          description: The whole log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskLogPage"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: commentTask
+      summary: Say something about a task
+      description: "Whoever may read the task may comment on it. Comments cannot be changed or removed. Errors: `task_note_invalid`, `task_not_found`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskNote"
+      responses:
+        "201":
+          description: The comment, as it stands in the log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskLogEntry"
+        "400":
+          description: "`task_note_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/tasks/{id}/units:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -5352,6 +5432,110 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           description: "`task_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/units/{unitId}/start:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: unitId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: startTaskUnit
+      summary: Begin the work at one place, or go on after it was blocked
+      description: "Requires `task.submit_test`. Moves the unit from open or blocked to in progress."
+      responses:
+        "200":
+          description: The unit as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskUnit"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `task_unit_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid` or `task_ack_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/tasks/{id}/units/{unitId}/block:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: unitId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: blockTaskUnit
+      summary: Say that the work at one place cannot go on
+      description: "Requires `task.submit_test`. Moves the unit from open or in progress to blocked; `note` says why."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskNote"
+      responses:
+        "200":
+          description: The unit as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskUnit"
+        "400":
+          description: "`task_note_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `task_unit_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid` or `task_ack_invalid`."
           content:
             application/problem+json:
               schema:
@@ -7290,9 +7474,10 @@ components:
         assignee_id: { type: [string, "null"], format: uuid }
     Task:
       type: object
-      required: [id, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, units_total, units_done, progress_percent, created_at, updated_at]
+      required: [id, number, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, units_total, units_done, units_blocked, progress_percent, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
+        number: { type: integer, format: int64, description: Counted per company from 1. }
         title: { type: string }
         description: { type: string }
         status: { type: string, enum: [open, in_progress, ready_to_test, done, cancelled] }
@@ -7319,6 +7504,7 @@ components:
         completed_at: { type: [string, "null"], format: date-time }
         units_total: { type: integer, minimum: 0 }
         units_done: { type: integer, minimum: 0 }
+        units_blocked: { type: integer, minimum: 0, description: Places where the work cannot go on. }
         progress_percent: { type: integer, minimum: 0, maximum: 100, description: STE-verified units / total under SLA. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -7703,11 +7889,12 @@ components:
         created_at: { type: string, format: date-time }
     TaskUnit:
       type: object
-      required: [id, task_id, status, scope_kind, created_at, updated_at]
+      required: [id, task_id, status, block_reason, scope_kind, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         task_id: { type: string, format: uuid }
-        status: { type: string, enum: [open, in_progress, ready_to_test, done, cancelled] }
+        status: { type: string, enum: [open, in_progress, blocked, ready_to_test, done, cancelled] }
+        block_reason: { type: string, description: Why the work cannot go on; empty while it is not blocked. }
         scope_kind: { type: string, enum: [company, sector, region, camp, tent] }
         scope_id: { type: [string, "null"], format: uuid }
         sector_id: { type: [string, "null"], format: uuid }
@@ -7720,6 +7907,33 @@ components:
         completed_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    TaskNote:
+      type: object
+      required: [note]
+      properties:
+        note: { type: string, minLength: 1, maxLength: 1000 }
+    TaskLogEntry:
+      type: object
+      required: [id, unit_id, action, actor_id, actor_name, person_id, person_name, note, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        unit_id: { type: [string, "null"], format: uuid, description: The place that it was about. }
+        action: { type: string, enum: [created, assigned, changed, started, blocked, submitted, verified, completed, cancelled, commented] }
+        actor_id: { type: string, format: uuid }
+        actor_name: { type: string }
+        person_id: { type: [string, "null"], format: uuid, description: "For `assigned`: who has the task now." }
+        person_name: { type: string }
+        note: { type: string, description: The comment, or why it is blocked. }
+        created_at: { type: string, format: date-time }
+    TaskLogPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskLogEntry"
+        next_cursor: { type: [string, "null"], format: uuid }
     TaskUnitPage:
       type: object
       required: [items, next_cursor]

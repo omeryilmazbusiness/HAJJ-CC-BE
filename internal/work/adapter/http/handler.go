@@ -54,7 +54,11 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	read("GET /api/v1/tasks/{id}/evidence", h.listEvidence)
 	write("POST /api/v1/tasks/{id}/submit-test", authz.TaskSubmitTest, h.submitTest)
 	write("POST /api/v1/tasks/{id}/verify", authz.TaskVerify, h.verifyTask)
+	read("GET /api/v1/tasks/{id}/log", h.listLog)
+	read("POST /api/v1/tasks/{id}/comments", h.addComment)
 	read("GET /api/v1/tasks/{id}/units", h.listUnits)
+	write("POST /api/v1/tasks/{id}/units/{unitId}/start", authz.TaskSubmitTest, h.startUnit)
+	write("POST /api/v1/tasks/{id}/units/{unitId}/block", authz.TaskSubmitTest, h.blockUnit)
 	write("POST /api/v1/tasks/{id}/units/{unitId}/evidence", authz.TaskSubmitTest, h.addUnitEvidence)
 	write("POST /api/v1/tasks/{id}/units/{unitId}/submit-test", authz.TaskSubmitTest, h.submitUnit)
 	write("POST /api/v1/tasks/{id}/units/{unitId}/verify", authz.TaskVerify, h.verifyUnit)
@@ -242,6 +246,7 @@ type evidenceRequest struct {
 
 type taskResponse struct {
 	ID               uuid.UUID  `json:"id"`
+	Number           int64      `json:"number"`
 	Title            string     `json:"title"`
 	Description      string     `json:"description"`
 	Status           string     `json:"status"`
@@ -268,6 +273,7 @@ type taskResponse struct {
 	CompletedAt      *time.Time `json:"completed_at"`
 	UnitsTotal       int        `json:"units_total"`
 	UnitsDone        int        `json:"units_done"`
+	UnitsBlocked     int        `json:"units_blocked"`
 	ProgressPercent  int        `json:"progress_percent"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
@@ -277,6 +283,7 @@ type unitResponse struct {
 	ID          uuid.UUID  `json:"id"`
 	TaskID      uuid.UUID  `json:"task_id"`
 	Status      string     `json:"status"`
+	BlockReason string     `json:"block_reason"`
 	ScopeKind   string     `json:"scope_kind"`
 	ScopeID     *uuid.UUID `json:"scope_id"`
 	SectorID    *uuid.UUID `json:"sector_id"`
@@ -335,7 +342,7 @@ func optTime(t time.Time) *time.Time {
 
 func toTask(t *domain.Task) taskResponse {
 	return taskResponse{
-		ID: t.ID, Title: t.Title, Description: t.Description, Status: t.Status, Priority: t.Priority,
+		ID: t.ID, Number: t.Number, Title: t.Title, Description: t.Description, Status: t.Status, Priority: t.Priority,
 		Program: t.Program, ExternalCode: t.ExternalCode, BatchID: optID(t.BatchID),
 		ScopeKind: string(t.Path.Kind()), ScopeID: optID(t.Path.NodeID()),
 		SectorID: optID(t.Path.SectorID), RegionID: optID(t.Path.RegionID),
@@ -344,14 +351,14 @@ func toTask(t *domain.Task) taskResponse {
 		DueAt: optTime(t.DueAt), WarnAt: optTime(t.WarnAt), BreachAt: optTime(t.BreachAt),
 		WarnSent: t.WarnSent, BreachedHandled: t.BreachedHandled, LastEscalationAt: optTime(t.LastEscalationAt),
 		StartedAt: optTime(t.StartedAt), CompletedAt: optTime(t.CompletedAt),
-		UnitsTotal: t.UnitsTotal, UnitsDone: t.UnitsDone, ProgressPercent: t.ProgressPercent(),
+		UnitsTotal: t.UnitsTotal, UnitsDone: t.UnitsDone, UnitsBlocked: t.UnitsBlocked, ProgressPercent: t.ProgressPercent(),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
 
 func toUnit(u *domain.TaskUnit) unitResponse {
 	return unitResponse{
-		ID: u.ID, TaskID: u.TaskID, Status: u.Status,
+		ID: u.ID, TaskID: u.TaskID, Status: u.Status, BlockReason: u.BlockReason,
 		ScopeKind: string(u.Path.Kind()), ScopeID: optID(u.Path.NodeID()),
 		SectorID: optID(u.Path.SectorID), RegionID: optID(u.Path.RegionID),
 		CampID: optID(u.Path.CampID), TentID: optID(u.Path.TentID), RecipientID: optID(u.RecipientID),
@@ -427,8 +434,9 @@ func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) error {
 			domain.StatusDone, domain.StatusCancelled),
 		Program: q.OneOf("program", domain.ProgramCahiziye, domain.ProgramImtithal, domain.ProgramQualityQuantity,
 			domain.ProgramCustom, domain.ProgramAnnouncement),
-		Assignee: q.UUID("assignee_id"),
-		BatchID:  q.UUID("batch_id"),
+		Assignee:     q.UUID("assignee_id"),
+		BatchID:      q.UUID("batch_id"),
+		ChangedSince: q.Time("changed_since"),
 	}
 	if err := q.Err(); err != nil {
 		return err
