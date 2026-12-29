@@ -40,3 +40,5 @@ When `report.available` is true, the same token unlocks anonymous QMS intake:
 - App: issue / ensure / revoke / resolve; ports for store, places, PNG, object store.
 - Adapters: Postgres, HTTP, `go-qrcode` PNG, S3 put for label image.
 - Composition root wires topology snapshots into media without media importing topology adapters.
+
+When a sector, region, camp or tent is deleted, the database revokes its label (`migrations/0025`). Things in a tent take their labels with them.
