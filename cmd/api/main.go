@@ -58,6 +58,8 @@ import (
 	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
+	supporthttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/support/adapter/http"
+	supportapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/support/app"
 	tenancyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/http"
 	tenancypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/postgres"
 	tenancyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/app"
@@ -212,6 +214,17 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		identityapp.NewDeleteRole(db, roles, auditLog, time.Now),
 		identityapp.NewRoleQueries(db, roles),
 	).Register(mux, guards)
+
+	// --- support ---
+	if !cfg.Support.Enabled() {
+		log.Warn("SUPPORT_EMAIL_TO or RESEND_API_KEY is not set: support messages are refused with support_unavailable")
+	}
+	// A few messages in a row are fine, a stream of them is not. Keyed on the
+	// user: a whole office can sit behind one address.
+	supportLimiter := httpx.NewRateLimiter(1, 5, time.Now)
+	supporthttp.NewHandler(rsp,
+		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support)),
+	).Register(mux, guards.Tenant, guards.Authenticated, httpx.RateLimit(rsp, supportLimiter, supporthttp.ByUser))
 
 	// --- topology ---
 	seasons := topologypg.NewSeasonRepository(db)

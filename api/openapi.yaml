@@ -119,6 +119,8 @@ tags:
       `qms.issue.create` upload photo(s) via Media then `POST /api/v1/qms/issues`.
       Anonymous QR intake is hardened: session + Turnstile, quarantine temp upload,
       `pending_verification` then worker promote. See `docs/m7-qms.md`.
+  - name: Support
+    description: Messages to the people who run the product.
   - name: Operations
     description: Health probes and this document.
 
@@ -468,6 +470,56 @@ paths:
           $ref: "#/components/responses/TenantNotFound"
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /api/v1/support/messages:
+    post:
+      tags: [Support]
+      operationId: sendSupportMessage
+      summary: Send a message to the support team
+      description: |
+        Mails the message to the support inbox together with the caller's name,
+        contact, company and roles, which the server adds itself. A reply to
+        the mail goes to the caller. Open to every signed-in user, at most 5
+        in a row and one a minute after that. The answer comes only after the
+        mail was accepted; repeat a failed attempt with the same `id` and it
+        is delivered once.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, topic, message]
+              properties:
+                id: { type: string, format: uuid, description: Chosen by the client for each message. }
+                topic: { type: string, enum: [problem, question, idea, account] }
+                message: { type: string, minLength: 5, maxLength: 4000 }
+                screen: { type: string, maxLength: 80, description: Where in the app the user was. }
+      responses:
+        "204":
+          description: The mail was accepted for delivery.
+        "400":
+          description: "`support_message_invalid`, `invalid_json` or `tenant_required`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: "`support_unavailable`: the mail could not be sent. Nothing was delivered."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 
   /api/v1/permissions:
     get:

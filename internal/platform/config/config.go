@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -70,6 +71,9 @@ type Config struct {
 	// PublicUploadTTL is the quarantine pre-signed PUT lifetime.
 	PublicUploadTTL time.Duration
 
+	// Support is where the messages of Settings > Support go.
+	Support Support
+
 	// CORSAllowedOrigins lists the browser origins that may call the API,
 	// exactly or as "https://*.example.com". Empty allows none.
 	CORSAllowedOrigins []string
@@ -103,6 +107,22 @@ type ObjectStore struct {
 func (o ObjectStore) Enabled() bool {
 	return o.Bucket != "" && o.AccessKeyID != "" && o.SecretAccessKey != "" && o.Endpoint != ""
 }
+
+// Support configures the mail that carries users' support messages.
+type Support struct {
+	// To is the inbox of the support team. It is configuration and never
+	// part of the code or of an answer to a client.
+	To string
+	// From is the sender; Resend accepts only verified domains, or its own
+	// test address for mail to the account's owner.
+	From         string
+	ResendAPIKey string
+	// ResendURL replaces the Resend API; tests set it.
+	ResendURL string
+}
+
+// Enabled reports whether support messages can be delivered.
+func (s Support) Enabled() bool { return s.To != "" && s.ResendAPIKey != "" }
 
 // Auth configures sign-in and sessions.
 type Auth struct {
@@ -146,6 +166,11 @@ func Load(getenv func(string) string) (Config, error) {
 			SigningKey:            getenv("AUTH_SIGNING_KEY"),
 			PreviousSigningKey:    getenv("AUTH_SIGNING_KEY_PREVIOUS"),
 			PasswordResetDelivery: strings.ToLower(strings.TrimSpace(getenv("PASSWORD_RESET_DELIVERY"))),
+		},
+		Support: Support{
+			To:           strings.TrimSpace(getenv("SUPPORT_EMAIL_TO")),
+			From:         orDefault(strings.TrimSpace(getenv("SUPPORT_EMAIL_FROM")), "HAJJ 360 <onboarding@resend.dev>"),
+			ResendAPIKey: strings.TrimSpace(getenv("RESEND_API_KEY")),
 		},
 		CORSAllowedOrigins: splitList(getenv("CORS_ALLOWED_ORIGINS")),
 	}
@@ -210,6 +235,15 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	cfg.ObjectStore = objectStoreFromEnv(getenv, cfg.Env, fail)
+
+	if to := cfg.Support.To; to != "" {
+		if _, err := mail.ParseAddress(to); err != nil {
+			fail("SUPPORT_EMAIL_TO must be an email address")
+		}
+	}
+	if _, err := mail.ParseAddress(cfg.Support.From); err != nil {
+		fail("SUPPORT_EMAIL_FROM must be an email address such as HAJJ 360 <support@example.com>")
+	}
 
 	// --- edge ---
 	for _, raw := range splitList(getenv("TRUSTED_PROXIES")) {

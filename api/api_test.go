@@ -403,7 +403,7 @@ func TestRequiredPropertiesExist(t *testing.T) {
 var (
 	// An error code is defined where its error is: apperr.Kind("code", ...)
 	// in the modules, newProblem(status, "code", ...) in the responder.
-	codeDefinition = regexp.MustCompile(`(?:apperr\.(?:Invalid|Unauthenticated|Forbidden|NotFound|Conflict|RateLimited)\(|newProblem\([^,]+, )"([a-z]+(?:_[a-z]+)+)"`)
+	codeDefinition = regexp.MustCompile(`(?:apperr\.(?:Invalid|Unauthenticated|Forbidden|NotFound|Conflict|RateLimited|Unavailable)\(|newProblem\([^,]+, )"([a-z]+(?:_[a-z]+)+)"`)
 	// In the specification codes are written as `snake_case` in backticks.
 	codeMention = regexp.MustCompile("`([a-z]+(?:_[a-z]+)+)`")
 )
