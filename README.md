@@ -58,6 +58,7 @@ lists every variable with its default. What needs a decision per deployment:
 | `APP_BASE_URL` | Address of the web app, for mailed links and company sign-in. Empty: `QR_PUBLIC_BASE_URL`. |
 | `SECRETS_KEY` | Encrypts what companies enter for company sign-in, which is off without it. See [docs/sign-in.md](docs/sign-in.md). |
 | `SUPPORT_EMAIL_TO`, `GMAIL_*` | Inbox and sending Google account of Settings > Support. Without them messages are refused. |
+| `WEATHER_CONTACT` | Website or mail address sent to the weather service, as its terms ask. Empty shows no temperature. |
 | `AWS_S3_*` / `OBJECT_STORE_*` | Private Railway bucket. Required outside development. See [docs/object-storage.md](docs/object-storage.md). |
 
 Rate limits are kept in the process: with several API instances each one

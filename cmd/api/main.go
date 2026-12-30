@@ -78,6 +78,9 @@ import (
 	topologyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/http"
 	topologypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/postgres"
 	topologyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
+	weatherhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/weather/adapter/http"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/weather/adapter/metno"
+	weatherapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/weather/app"
 	workhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/http"
 	workpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/adapter/postgres"
 	workapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/work/app"
@@ -237,6 +240,15 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	supporthttp.NewHandler(rsp,
 		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support, mailClient)),
 	).Register(mux, guards.Tenant, guards.Authenticated, httpx.RateLimit(rsp, supportLimiter, supporthttp.ByUser))
+
+	// --- weather ---
+	var weatherSource weatherapp.Source
+	if cfg.Weather.Contact != "" {
+		weatherSource = metno.New(cfg.Weather.URL, cfg.Weather.Contact)
+	} else {
+		log.Warn("WEATHER_CONTACT is not set: the temperature is answered with weather_unavailable")
+	}
+	weatherhttp.NewHandler(rsp, weatherapp.NewService(weatherSource, log, time.Now)).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- media / object storage (Railway Buckets) ---
 	var mediaStore mediaapp.Store
