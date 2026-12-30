@@ -24,6 +24,9 @@ import (
 	announcementpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/announcement/adapter/postgres"
 	announcementapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/announcement/app"
 	auditpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/audit/adapter/postgres"
+	companyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/company/adapter/http"
+	companypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/company/adapter/postgres"
+	companyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/company/app"
 	contractorhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/adapter/http"
 	contractorpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/adapter/postgres"
 	contractorapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/contractor/app"
@@ -59,11 +62,13 @@ import (
 	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/tenantctx"
 	supporthttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/support/adapter/http"
 	supportapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/support/app"
 	tenancyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/http"
 	tenancypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/adapter/postgres"
 	tenancyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/app"
+	tenancydomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/tenancy/domain"
 	topologyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/http"
 	topologypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/adapter/postgres"
 	topologyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/topology/app"
@@ -365,6 +370,13 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	})
 	contractorHandler = contractorhttp.NewHandler(rsp, contractorSvc.WithFileLinks(mediaUploads))
 	contractorHandler.Register(mux, guards.Tenant, guards.Authenticated)
+
+	// --- company profile ---
+	companyhttp.NewHandler(rsp, companyapp.NewService(db, companypg.NewRepository(db), auditLog, time.Now, func(ctx context.Context) {
+		if tenant, ok := tenantctx.From(ctx); ok {
+			cachedTenants.Invalidate(tenancydomain.Slug(tenant.Slug))
+		}
+	})).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- M10 Announcements ---
 	announcementRepo := announcementpg.NewRepository(db)

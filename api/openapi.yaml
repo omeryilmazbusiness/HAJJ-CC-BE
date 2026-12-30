@@ -212,6 +212,46 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/company:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Tenant]
+      operationId: getCompany
+      summary: What the company says about itself
+      description: "Open to everybody who has signed in. `updated_at` is null as long as nobody has saved anything."
+      responses:
+        "200":
+          description: The company.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Company" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    put:
+      tags: [Tenant]
+      operationId: updateCompany
+      summary: Replace what the company says about itself
+      description: "Requires `topology.manage` (company-wide). Errors: `company_invalid`, `out_of_scope`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompanyAttributes" }
+      responses:
+        "200":
+          description: The company.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Company" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /api/v1/auth/login:
     post:
       tags: [Authentication]
@@ -7076,6 +7116,51 @@ components:
             year:
               type: integer
         - $ref: "#/components/schemas/SeasonAttributes"
+    CompanyAttributes:
+      type: object
+      required: [name, name_ar, registration_no, vat_no, city, phone_country, phone, logo, issue_hours, warn_percent]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120, description: The name that also stands on the sign-in screen. }
+        name_ar: { type: string, maxLength: 120 }
+        registration_no: { type: string, description: 10 digits or empty. }
+        vat_no: { type: string, description: "15 digits that start and end with 3, or empty." }
+        city: { type: string, maxLength: 120 }
+        phone_country: { type: string, description: Two-letter code of the country whose dialling code stands before the number. }
+        phone: { type: string, maxLength: 20 }
+        logo: { type: string, maxLength: 400000, description: "A small PNG, JPEG, WebP or SVG as a data URL, or empty." }
+        issue_hours:
+          type: object
+          description: Hours in which an issue has to be solved.
+          required: [critical, high, medium, low]
+          properties:
+            critical: { type: integer, minimum: 1, maximum: 720 }
+            high: { type: integer, minimum: 1, maximum: 720 }
+            medium: { type: integer, minimum: 1, maximum: 720 }
+            low: { type: integer, minimum: 1, maximum: 720 }
+        warn_percent: { type: integer, minimum: 1, maximum: 99, description: Share of that time after which a warning is due. }
+    Company:
+      type: object
+      required: [name, name_ar, registration_no, vat_no, city, phone_country, phone, logo, issue_hours, warn_percent, updated_at]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120, description: The name that also stands on the sign-in screen. }
+        name_ar: { type: string, maxLength: 120 }
+        registration_no: { type: string, description: 10 digits or empty. }
+        vat_no: { type: string, description: "15 digits that start and end with 3, or empty." }
+        city: { type: string, maxLength: 120 }
+        phone_country: { type: string, description: Two-letter code of the country whose dialling code stands before the number. }
+        phone: { type: string, maxLength: 20 }
+        logo: { type: string, maxLength: 400000, description: "A small PNG, JPEG, WebP or SVG as a data URL, or empty." }
+        issue_hours:
+          type: object
+          description: Hours in which an issue has to be solved.
+          required: [critical, high, medium, low]
+          properties:
+            critical: { type: integer, minimum: 1, maximum: 720 }
+            high: { type: integer, minimum: 1, maximum: 720 }
+            medium: { type: integer, minimum: 1, maximum: 720 }
+            low: { type: integer, minimum: 1, maximum: 720 }
+        warn_percent: { type: integer, minimum: 1, maximum: 99, description: Share of that time after which a warning is due. }
+        updated_at: { type: [string, "null"], format: date-time }
     Season:
       type: object
       required: [id, year, name, starts_on, ends_on, phase, status, closed_at, created_at, updated_at]
