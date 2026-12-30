@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +16,8 @@ import (
 type Contractors struct {
 	base
 	contractors contractorStore
+	logos       LogoFiles
+	warn        *slog.Logger
 }
 
 func NewContractors(tx Transactor, contractors contractorStore, log audit.Recorder, now func() time.Time) *Contractors {
@@ -97,9 +100,9 @@ func (s *Contractors) Delete(ctx context.Context, id uuid.UUID) error {
 	if err := ensureManageable(actor, scope.Path{}, scope.ErrOutOfScope); err != nil {
 		return err
 	}
-	return s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
-		contractor, err := s.contractors.LockByID(ctx, id)
-		if err != nil {
+	var contractor *domain.Contractor
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		if contractor, err = s.contractors.LockByID(ctx, id); err != nil {
 			return err
 		}
 		if err := s.contractors.Delete(ctx, id); err != nil {
@@ -107,6 +110,13 @@ func (s *Contractors) Delete(ctx context.Context, id uuid.UUID) error {
 		}
 		return s.record(ctx, actor, entityContractor, didDelete, id, contractorRecord(contractor), nil, nil)
 	})
+	if err != nil {
+		return err
+	}
+	if contractor.LogoKey != "" {
+		s.discardLogo(ctx, actor.TenantID, contractor.LogoKey)
+	}
+	return nil
 }
 
 func (s *Contractors) Get(ctx context.Context, id uuid.UUID) (*domain.Contractor, error) {

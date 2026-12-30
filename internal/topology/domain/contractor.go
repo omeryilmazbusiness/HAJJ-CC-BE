@@ -23,6 +23,7 @@ type Contractor struct {
 	TenantID  uuid.UUID
 	Name      string
 	Status    ContractorStatus
+	LogoKey   string // where the logo stands in the storage, "" without one
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -55,6 +56,13 @@ func (c *Contractor) Update(name, status string, now time.Time) error {
 	}
 	c.Name, c.Status, c.UpdatedAt = clean, st, storable(now)
 	return nil
+}
+
+// ReplaceLogo keeps where the logo stands, "" for none, and returns where the
+// one before it stood.
+func (c *Contractor) ReplaceLogo(key string, now time.Time) (previous string) {
+	previous, c.LogoKey, c.UpdatedAt = c.LogoKey, key, storable(now)
+	return previous
 }
 
 func parseContractorStatus(raw string) (ContractorStatus, bool) {

@@ -26,18 +26,23 @@ type Handler struct {
 	tents       *app.Tents
 	contractors *app.Contractors
 	newProfile  ProfileWriter
+	logos       LogoLinks
+	limitLogos  httpx.Middleware
 }
 
 // ProfileWriter stores the extended profile sent along with a new contractor,
 // inside the transaction of ctx. The profile belongs to another module.
 type ProfileWriter func(ctx context.Context, contractorID uuid.UUID, profile json.RawMessage) error
 
+// NewHandler wires the routes. limitLogos throttles a user who sends one
+// picture after the other.
 func NewHandler(rsp *httpx.Responder, seasons *app.Seasons, sectors *app.Sectors, regions *app.Regions,
-	camps *app.Camps, tents *app.Tents, contractors *app.Contractors, newProfile ProfileWriter) *Handler {
+	camps *app.Camps, tents *app.Tents, contractors *app.Contractors, newProfile ProfileWriter,
+	logos LogoLinks, limitLogos httpx.Middleware) *Handler {
 	return &Handler{
 		rsp: rsp, seasons: seasons, sectors: sectors, regions: regions,
 		camps: camps, tents: tents, contractors: contractors,
-		newProfile: newProfile,
+		newProfile: newProfile, logos: logos, limitLogos: limitLogos,
 	}
 }
 
@@ -52,8 +57,9 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	read := func(pattern string, fn httpx.HandlerFunc) {
 		mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), authenticated...))
 	}
-	write := func(pattern string, permission authz.Permission, fn httpx.HandlerFunc) {
+	write := func(pattern string, permission authz.Permission, fn httpx.HandlerFunc, more ...httpx.Middleware) {
 		guards := append(append([]httpx.Middleware{}, authenticated...), httpx.RequirePermission(h.rsp, permission))
+		guards = append(guards, more...)
 		mux.Handle(pattern, httpx.Chain(h.rsp.Handle(fn), guards...))
 	}
 
@@ -100,6 +106,8 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("POST /api/v1/contractors", authz.TopologyManage, h.createContractor)
 	write("PUT /api/v1/contractors/{id}", authz.TopologyManage, h.updateContractor)
 	write("DELETE /api/v1/contractors/{id}", authz.TopologyManage, h.deleteContractor)
+	write("PUT /api/v1/contractors/{id}/logo", authz.TopologyManage, h.setLogo, h.limitLogos)
+	write("DELETE /api/v1/contractors/{id}/logo", authz.TopologyManage, h.removeLogo)
 }
 
 // pathID reads the {id} path segment. A malformed id cannot name anything,

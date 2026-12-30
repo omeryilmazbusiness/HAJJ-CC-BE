@@ -235,29 +235,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support)),
 	).Register(mux, guards.Tenant, guards.Authenticated, httpx.RateLimit(rsp, supportLimiter, supporthttp.ByUser))
 
-	// --- topology ---
-	seasons := topologypg.NewSeasonRepository(db)
-	sectors := topologypg.NewSectorRepository(db)
-	regions := topologypg.NewRegionRepository(db)
-	camps := topologypg.NewCampRepository(db)
-	tents := topologypg.NewTentRepository(db)
-	contractors := topologypg.NewContractorRepository(db)
-	locator := topologyapp.NewLocator(sectors, regions, camps, tents)
-	var contractorHandler *contractorhttp.Handler
-	topologyhttp.NewHandler(rsp,
-		topologyapp.NewSeasons(db, seasons, auditLog, time.Now),
-		topologyapp.NewSectors(db, sectors, tents, auditLog, time.Now),
-		topologyapp.NewRegions(db, sectors, regions, tents, auditLog, time.Now),
-		topologyapp.NewCamps(db, regions, seasons, camps, auditLog, time.Now),
-		topologyapp.NewTents(db, camps, sectors, regions, contractors, seasons, tents, auditLog, time.Now),
-		topologyapp.NewContractors(db, contractors, auditLog, time.Now),
-		// The contractor module is built further down, once the storage exists.
-		func(ctx context.Context, id uuid.UUID, profile json.RawMessage) error {
-			return contractorHandler.NewContractorProfile(ctx, id, profile)
-		},
-	).Register(mux, guards.Tenant, guards.Authenticated)
-
-	// --- media / object storage (Railway Buckets) + QR ---
+	// --- media / object storage (Railway Buckets) ---
 	var mediaStore mediaapp.Store
 	if cfg.ObjectStore.Enabled() {
 		s3, err := objectstore.NewS3(objectstore.Config{
@@ -290,7 +268,34 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	}
 	mediaUploads := mediaapp.NewUploads(mediaStore, cfg.ObjectStore.UploadTTL, cfg.ObjectStore.DownloadTTL, time.Now)
 	mediahttp.NewHandler(rsp, mediaUploads).Register(mux, guards.Tenant, guards.Authenticated)
+	// Work on pictures is heavy: going through a list of people one after the
+	// other is fine, a stream of pictures is not.
+	limitPictures := httpx.RateLimit(rsp, httpx.NewRateLimiter(30, 30, time.Now), supporthttp.ByUser)
 
+	// --- topology ---
+	seasons := topologypg.NewSeasonRepository(db)
+	sectors := topologypg.NewSectorRepository(db)
+	regions := topologypg.NewRegionRepository(db)
+	camps := topologypg.NewCampRepository(db)
+	tents := topologypg.NewTentRepository(db)
+	contractors := topologypg.NewContractorRepository(db)
+	locator := topologyapp.NewLocator(sectors, regions, camps, tents)
+	var contractorHandler *contractorhttp.Handler
+	topologyhttp.NewHandler(rsp,
+		topologyapp.NewSeasons(db, seasons, auditLog, time.Now),
+		topologyapp.NewSectors(db, sectors, tents, auditLog, time.Now),
+		topologyapp.NewRegions(db, sectors, regions, tents, auditLog, time.Now),
+		topologyapp.NewCamps(db, regions, seasons, camps, auditLog, time.Now),
+		topologyapp.NewTents(db, camps, sectors, regions, contractors, seasons, tents, auditLog, time.Now),
+		topologyapp.NewContractors(db, contractors, auditLog, time.Now).WithLogos(mediaUploads, log),
+		// The contractor module is built further down.
+		func(ctx context.Context, id uuid.UUID, profile json.RawMessage) error {
+			return contractorHandler.NewContractorProfile(ctx, id, profile)
+		},
+		mediaUploads, limitPictures,
+	).Register(mux, guards.Tenant, guards.Authenticated)
+
+	// --- QR ---
 	qrLabels := mediapg.NewLabelRepository(db)
 	qrAssets := mediapg.NewAssetRepository(db)
 	qrPlaces := placedir.New(tents, camps, regions, sectors)
@@ -459,10 +464,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	}
 	identityhttp.NewProfileHandler(rsp, identityapp.NewGetProfile(db, users), mediaUploads).Register(mux, guards)
 	identityhttp.NewUserHandler(rsp, staff, mediaUploads).Register(mux, guards)
-	// Work on pictures is heavy: a few changes of mind in a row are fine, a
-	// stream of them is not.
-	photoLimiter := httpx.NewRateLimiter(10, 10, time.Now)
-	identityhttp.NewPhotoHandler(rsp, photos, mediaUploads).Register(mux, guards, httpx.RateLimit(rsp, photoLimiter, supporthttp.ByUser))
+	identityhttp.NewPhotoHandler(rsp, photos, mediaUploads).Register(mux, guards, limitPictures)
 
 	switch cfg.Auth.PasswordResetDelivery {
 	case config.ResetDeliveryLog:

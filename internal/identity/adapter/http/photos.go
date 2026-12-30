@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"io"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -12,10 +11,6 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/authz"
 )
-
-// maxPhotoBytes caps the picture that a photo is made of. A phone takes
-// photos of 2 to 5 MB.
-const maxPhotoBytes = 8 << 20
 
 // PhotoLinks hands out short-lived addresses of profile photos; "" when there
 // is no storage.
@@ -78,9 +73,9 @@ func (h *PhotoHandler) handleSet(whose func(*http.Request) (uuid.UUID, error)) h
 		if err != nil {
 			return err
 		}
-		picture, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPhotoBytes))
+		picture, err := httpx.ReadBody(w, r, httpx.MaxPictureBytes)
 		if err != nil {
-			return httpx.BodyError(err)
+			return err
 		}
 		user, err := h.photos.Set(r.Context(), id, picture)
 		if err != nil {
