@@ -41,7 +41,7 @@ func newOrg(t *testing.T) *org {
 	t.Helper()
 	w := newWorld(t)
 	staff, err := app.NewStaff(app.StaffDeps{
-		Tx: w.store, Users: w.store.Users(), Roles: w.store.Roles(), Sessions: w.store.Sessions(), Resets: w.store.Resets(),
+		Tx: w.store, Users: w.store.Users(), Roles: w.store.Roles(), Sessions: w.store.Sessions(), Resets: w.store.Resets(), Links: w.store.Links(),
 		Directory: w.store.Directory(), Hasher: w.hasher, Log: w.store.Audit(), Now: w.clock.Now,
 	})
 	if err != nil {
@@ -416,7 +416,7 @@ func TestCreateUserWhenTheNodeVanishes(t *testing.T) {
 	// key no longer finds it.
 	directory := &staleDirectory{known: gone}
 	staff, err := app.NewStaff(app.StaffDeps{
-		Tx: o.store, Users: o.store.Users(), Roles: o.store.Roles(), Sessions: o.store.Sessions(), Resets: o.store.Resets(),
+		Tx: o.store, Users: o.store.Users(), Roles: o.store.Roles(), Sessions: o.store.Sessions(), Resets: o.store.Resets(), Links: o.store.Links(),
 		Directory: directory, Hasher: o.hasher, Log: o.store.Audit(), Now: o.clock.Now,
 	})
 	if err != nil {
@@ -930,7 +930,7 @@ func TestAdminResetsAPassword(t *testing.T) {
 	asManagerA := o.ctx(o.managerA)
 	tokens := o.signIn(o.acme, o.amirA1)
 	// The amir asked for a reset link earlier and never used it.
-	if err := o.requestReset.Execute(in(o.acme), o.amirA1.identifier); err != nil {
+	if err := o.requestReset.Execute(in(o.acme), app.RequestResetCommand{Identifier: o.amirA1.identifier}); err != nil {
 		t.Fatal(err)
 	}
 	notices := o.sender.Notices()

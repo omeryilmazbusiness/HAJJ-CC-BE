@@ -54,7 +54,9 @@ lists every variable with its default. What needs a decision per deployment:
 | `PLATFORM_API_KEY` | Empty leaves the control plane unmounted. |
 | `CORS_ALLOWED_ORIGINS` | Empty allows no browser origin. |
 | `TRUSTED_PROXIES` | Behind a load balancer, list it: rate limits and the audit log use the client address. |
-| `PASSWORD_RESET_DELIVERY` | Empty turns self-service reset off. `log` is for development only and refused elsewhere. |
+| `PASSWORD_RESET_DELIVERY` | Empty turns self-service reset off. `email` mails a link with the `GMAIL_*` account. `log` is for development only and refused elsewhere. |
+| `APP_BASE_URL` | Address of the web app, for mailed links and company sign-in. Empty: `QR_PUBLIC_BASE_URL`. |
+| `SECRETS_KEY` | Encrypts what companies enter for company sign-in, which is off without it. See [docs/sign-in.md](docs/sign-in.md). |
 | `SUPPORT_EMAIL_TO`, `GMAIL_*` | Inbox and sending Google account of Settings > Support. Without them messages are refused. |
 | `AWS_S3_*` / `OBJECT_STORE_*` | Private Railway bucket. Required outside development. See [docs/object-storage.md](docs/object-storage.md). |
 

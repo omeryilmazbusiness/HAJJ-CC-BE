@@ -17,7 +17,7 @@ func TestPhotos(t *testing.T) {
 	o := newOrg(t)
 	files := identitytest.NewPhotos()
 	photos, err := app.NewPhotos(app.StaffDeps{
-		Tx: o.store, Users: o.store.Users(), Roles: o.store.Roles(), Sessions: o.store.Sessions(), Resets: o.store.Resets(),
+		Tx: o.store, Users: o.store.Users(), Roles: o.store.Roles(), Sessions: o.store.Sessions(), Resets: o.store.Resets(), Links: o.store.Links(),
 		Directory: o.store.Directory(), Hasher: o.hasher, Log: o.store.Audit(), Now: o.clock.Now,
 	}, files, slog.New(slog.DiscardHandler))
 	if err != nil {

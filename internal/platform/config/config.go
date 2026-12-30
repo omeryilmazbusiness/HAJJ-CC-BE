@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/mail"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,12 +19,17 @@ const (
 	// MinAuthSigningKeyLength is the shortest accepted access-token signing
 	// key: 256 bits, the size of the HMAC-SHA256 output.
 	MinAuthSigningKeyLength = 32
+	// MinSecretsKeyLength is the shortest accepted key for stored secrets.
+	MinSecretsKeyLength = 32
 
 	EnvDevelopment = "development"
 
 	// ResetDeliveryLog writes password reset tokens to the log. It is for
 	// development only.
 	ResetDeliveryLog = "log"
+	// ResetDeliveryEmail mails a link from the Google account that sends the
+	// support messages.
+	ResetDeliveryEmail = "email"
 )
 
 type Config struct {
@@ -70,6 +76,17 @@ type Config struct {
 
 	// Support is where the messages of Settings > Support go.
 	Support Support
+
+	// AppBaseURL is where people open the web app, without a trailing slash.
+	// "{tenant}" stands for the slug of the company. Mailed links and the way
+	// back from an identity provider lead there.
+	AppBaseURL string
+	// SecretsKey encrypts the secrets that companies enter. Empty turns
+	// company sign-in off.
+	SecretsKey string
+	// SSOAllowInsecure admits identity providers without TLS and on private
+	// addresses. For tests on one machine only.
+	SSOAllowInsecure bool
 
 	// CORSAllowedOrigins lists the browser origins that may call the API,
 	// exactly or as "https://*.example.com". Empty allows none.
@@ -119,8 +136,11 @@ type Support struct {
 }
 
 // Enabled reports whether support messages can be delivered.
-func (s Support) Enabled() bool {
-	return s.To != "" && s.GmailClientID != "" && s.GmailClientSecret != "" && s.GmailRefreshToken != ""
+func (s Support) Enabled() bool { return s.To != "" && s.CanSend() }
+
+// CanSend reports whether there is an account to send mail with.
+func (s Support) CanSend() bool {
+	return s.GmailClientID != "" && s.GmailClientSecret != "" && s.GmailRefreshToken != ""
 }
 
 // Auth configures sign-in and sessions.
@@ -170,8 +190,23 @@ func Load(getenv func(string) string) (Config, error) {
 			GmailClientID:     strings.TrimSpace(getenv("GMAIL_CLIENT_ID")),
 			GmailClientSecret: strings.TrimSpace(getenv("GMAIL_CLIENT_SECRET")),
 			GmailRefreshToken: strings.TrimSpace(getenv("GMAIL_REFRESH_TOKEN")),
+			GmailURL:          strings.TrimSpace(getenv("GMAIL_URL")),
 		},
+		SecretsKey:         getenv("SECRETS_KEY"),
+		SSOAllowInsecure:   strings.TrimSpace(getenv("SSO_ALLOW_INSECURE")) == "true",
 		CORSAllowedOrigins: splitList(getenv("CORS_ALLOWED_ORIGINS")),
+	}
+
+	// The QR stickers lead to the same web app.
+	cfg.AppBaseURL = orDefault(strings.TrimRight(strings.TrimSpace(getenv("APP_BASE_URL")), "/"), cfg.QRPublicBaseURL)
+	if cfg.AppBaseURL != "" && !webAddress(cfg.AppBaseURL) {
+		fail("APP_BASE_URL (or QR_PUBLIC_BASE_URL) must be the http(s) address of the web app")
+	}
+	if k := cfg.SecretsKey; k != "" && len(k) < MinSecretsKeyLength {
+		fail("SECRETS_KEY must be at least %d characters", MinSecretsKeyLength)
+	}
+	if cfg.Env != EnvDevelopment && (cfg.SSOAllowInsecure || cfg.Support.GmailURL != "") {
+		fail("SSO_ALLOW_INSECURE and GMAIL_URL are only allowed when APP_ENV=%s", EnvDevelopment)
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -229,8 +264,12 @@ func Load(getenv func(string) string) (Config, error) {
 		if cfg.Env != EnvDevelopment {
 			fail("PASSWORD_RESET_DELIVERY=%s is only allowed when APP_ENV=%s", ResetDeliveryLog, EnvDevelopment)
 		}
+	case ResetDeliveryEmail:
+		if !cfg.Support.CanSend() || cfg.AppBaseURL == "" {
+			fail("PASSWORD_RESET_DELIVERY=%s needs GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN and APP_BASE_URL", ResetDeliveryEmail)
+		}
 	default:
-		fail("PASSWORD_RESET_DELIVERY must be empty or %q", ResetDeliveryLog)
+		fail("PASSWORD_RESET_DELIVERY must be empty, %q or %q", ResetDeliveryEmail, ResetDeliveryLog)
 	}
 
 	cfg.ObjectStore = objectStoreFromEnv(getenv, cfg.Env, fail)
@@ -346,6 +385,11 @@ func objectStoreFromEnv(getenv func(string) string, env string, fail func(string
 		fail("object store is partially configured: set endpoint, bucket, access key and secret together")
 	}
 	return store
+}
+
+func webAddress(raw string) bool {
+	u, err := url.Parse(strings.ReplaceAll(raw, "{tenant}", "x"))
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.RawQuery == "" && u.Fragment == ""
 }
 
 func orDefault(v, def string) string {
