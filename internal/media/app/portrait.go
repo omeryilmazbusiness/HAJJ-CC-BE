@@ -22,17 +22,31 @@ const (
 	minPortraitSide = 64
 )
 
-// portraitSlots bounds how many photos are decoded at once: one of 40
-// megapixels takes some 160 MB for a moment.
-var portraitSlots = make(chan struct{}, 2)
+// pictureSlots bounds how many photos and logos are decoded at once: one of
+// 40 megapixels takes some 160 MB for a moment.
+var pictureSlots = make(chan struct{}, 2)
 
 // SaveUserPhoto makes the profile photo of a user out of the picture that was
 // sent and stores it. It returns the key it stands under.
 func (s *Uploads) SaveUserPhoto(ctx context.Context, tenantID, userID uuid.UUID, raw []byte) (string, error) {
+	return s.savePicture(ctx, raw, portrait, "image/jpeg", func(id uuid.UUID) string {
+		return domain.UserPhotoKey(tenantID, userID, id)
+	})
+}
+
+// DeleteUserPhoto takes a profile photo out of the storage. One that is gone
+// already is no error.
+func (s *Uploads) DeleteUserPhoto(ctx context.Context, tenantID uuid.UUID, objectKey string) error {
+	return s.deletePicture(ctx, objectKey, domain.CheckUserPhotoKey(tenantID, objectKey))
+}
+
+// savePicture stores what remake makes of the picture that was sent.
+func (s *Uploads) savePicture(ctx context.Context, raw []byte, remake func([]byte) ([]byte, error), contentType string,
+	keyFor func(id uuid.UUID) string) (string, error) {
 	if s.store == nil {
 		return "", domain.ErrStoreDisabled
 	}
-	photo, err := portraitInTurn(ctx, raw)
+	picture, err := inTurn(ctx, func() ([]byte, error) { return remake(raw) })
 	if err != nil {
 		return "", err
 	}
@@ -40,31 +54,29 @@ func (s *Uploads) SaveUserPhoto(ctx context.Context, tenantID, userID uuid.UUID,
 	if err != nil {
 		return "", err
 	}
-	key := domain.UserPhotoKey(tenantID, userID, id)
-	err = s.store.Put(ctx, PutRequest{Key: key, ContentType: "image/jpeg", Body: bytes.NewReader(photo), Size: int64(len(photo))})
+	key := keyFor(id)
+	err = s.store.Put(ctx, PutRequest{Key: key, ContentType: contentType, Body: bytes.NewReader(picture), Size: int64(len(picture))})
 	return key, err
 }
 
-func portraitInTurn(ctx context.Context, raw []byte) ([]byte, error) {
-	select {
-	case portraitSlots <- struct{}{}:
-		defer func() { <-portraitSlots }()
-		return portrait(raw)
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-// DeleteUserPhoto takes a profile photo out of the storage. One that is gone
-// already is no error.
-func (s *Uploads) DeleteUserPhoto(ctx context.Context, tenantID uuid.UUID, objectKey string) error {
+func (s *Uploads) deletePicture(ctx context.Context, objectKey string, wrongKey error) error {
 	if s.store == nil {
 		return domain.ErrStoreDisabled
 	}
-	if err := domain.CheckUserPhotoKey(tenantID, objectKey); err != nil {
-		return err
+	if wrongKey != nil {
+		return wrongKey
 	}
 	return s.store.Delete(ctx, objectKey)
+}
+
+func inTurn(ctx context.Context, work func() ([]byte, error)) ([]byte, error) {
+	select {
+	case pictureSlots <- struct{}{}:
+		defer func() { <-pictureSlots }()
+		return work()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // portrait turns the picture upright, cuts the middle square and writes it
@@ -98,26 +110,30 @@ func upright(src *image.RGBA, orientation int) *image.RGBA {
 	if orientation < 2 || orientation > 8 {
 		return src
 	}
-	last := src.Bounds().Dx() - 1
-	out := image.NewRGBA(src.Bounds())
-	for y := 0; y <= last; y++ {
-		for x := 0; x <= last; x++ {
+	size := src.Bounds().Size()
+	right, bottom := size.X-1, size.Y-1
+	if orientation >= 5 {
+		size.X, size.Y = size.Y, size.X
+	}
+	out := image.NewRGBA(image.Rectangle{Max: size})
+	for y := range size.Y {
+		for x := range size.X {
 			fx, fy := x, y
 			switch orientation {
 			case 2:
-				fx = last - x
+				fx = right - x
 			case 3:
-				fx, fy = last-x, last-y
+				fx, fy = right-x, bottom-y
 			case 4:
-				fy = last - y
+				fy = bottom - y
 			case 5:
 				fx, fy = y, x
 			case 6:
-				fx, fy = y, last-x
+				fx, fy = y, bottom-x
 			case 7:
-				fx, fy = last-y, last-x
+				fx, fy = right-y, bottom-x
 			case 8:
-				fx, fy = last-y, x
+				fx, fy = right-y, x
 			}
 			out.SetRGBA(x, y, src.RGBAAt(fx, fy))
 		}

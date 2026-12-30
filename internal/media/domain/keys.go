@@ -180,6 +180,7 @@ Key layout (one bucket, tenant isolation by prefix):
     media/photos/{yyyy}/{mm}/{object_id}.{ext}              # general photos
     media/documents/{yyyy}/{mm}/{object_id}.{ext}           # PDFs / docs
     users/{user_id}/photo/{object_id}.jpg                   # profile photos
+    contractors/{contractor_id}/logo/{object_id}.png        # contractor logos
     qr/labels/{label_id}.png                                # QR labels
     exports/{yyyy}/{mm}/{job_id}/{filename}                 # generated exports
 
@@ -208,9 +209,27 @@ func UserPhotoKey(tenantID, userID, objectID uuid.UUID) string {
 
 // CheckUserPhotoKey ensures objectKey is a profile photo of this tenant.
 func CheckUserPhotoKey(tenantID uuid.UUID, objectKey string) error {
-	rest, ok := strings.CutPrefix(objectKey, TenantRoot(tenantID)+"/users/")
-	if parts := strings.Split(rest, "/"); !ok || len(parts) != 3 || parts[1] != "photo" {
-		return ErrObjectInvalid.WithFields(map[string]string{"object_key": "must be a profile photo of this company"})
+	return checkOwned(tenantID, objectKey, "users", "photo")
+}
+
+// ContractorLogoKey stores the logo of a contractor, each under a key of its
+// own like a profile photo.
+//
+//	tenants/{tenant}/contractors/{contractor}/logo/{id}.png
+func ContractorLogoKey(tenantID, contractorID, objectID uuid.UUID) string {
+	return path.Join(TenantRoot(tenantID), "contractors", contractorID.String(), "logo", objectID.String()+".png")
+}
+
+// CheckContractorLogoKey ensures objectKey is a logo of this tenant.
+func CheckContractorLogoKey(tenantID uuid.UUID, objectKey string) error {
+	return checkOwned(tenantID, objectKey, "contractors", "logo")
+}
+
+// checkOwned recognises {root}/{folder}/{owner}/{what}/{file}.
+func checkOwned(tenantID uuid.UUID, objectKey, folder, what string) error {
+	rest, ok := strings.CutPrefix(objectKey, TenantRoot(tenantID)+"/"+folder+"/")
+	if parts := strings.Split(rest, "/"); !ok || len(parts) != 3 || parts[1] != what {
+		return ErrObjectInvalid.WithFields(map[string]string{"object_key": "must be a " + what + " of this company"})
 	}
 	return nil
 }

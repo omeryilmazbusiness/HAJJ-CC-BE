@@ -79,6 +79,7 @@ func TestLoadOverrides(t *testing.T) {
 		"AWS_DEFAULT_REGION":    "auto",
 		"REDIS_URL":             "redis://127.0.0.1:6379/0",
 		"TURNSTILE_SECRET":      "test-turnstile-secret",
+		"TURNSTILE_SITE_KEY":    "test-turnstile-site-key",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -250,6 +251,15 @@ func TestLoadWorkerReportsProblems(t *testing.T) {
 	for _, want := range []string{"DATABASE_URL", "DB_MAX_CONNS", "object store", "WORKER_INTERVAL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q:\n%v", want, err)
+		}
+	}
+}
+
+func TestTurnstileKeysGoTogether(t *testing.T) {
+	for _, only := range []string{"TURNSTILE_SECRET", "TURNSTILE_SITE_KEY"} {
+		_, err := config.Load(required(map[string]string{only: "x"}))
+		if err == nil || !strings.Contains(err.Error(), "TURNSTILE_SECRET and TURNSTILE_SITE_KEY must be set together") {
+			t.Errorf("only %s: %v", only, err)
 		}
 	}
 }
