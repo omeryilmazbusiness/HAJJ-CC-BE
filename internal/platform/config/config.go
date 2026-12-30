@@ -69,14 +69,6 @@ type Config struct {
 	// RedisURL backs one-time QR sessions and shared public rate limits.
 	// Empty uses an in-process store (single node / tests only).
 	RedisURL string
-	// TurnstileSecret verifies Cloudflare Turnstile. Empty enables a
-	// development bypass when APP_ENV=development.
-	TurnstileSecret string
-	// TurnstileSiteKey is the public half of the same widget. The scan page
-	// gets it with the label, so the check goes on and off in one place.
-	TurnstileSiteKey string
-	// TurnstileVerifyURL replaces Cloudflare's address in automated checks.
-	TurnstileVerifyURL string
 	// PublicSessionTTL is the one-time QR report session lifetime.
 	PublicSessionTTL time.Duration
 	// PublicUploadTTL is the quarantine pre-signed PUT lifetime.
@@ -180,17 +172,14 @@ func Load(getenv func(string) string) (Config, error) {
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	cfg := Config{
-		Env:                orDefault(getenv("APP_ENV"), EnvDevelopment),
-		APIDocsEnabled:     docsEnabled(getenv("API_DOCS_ENABLED"), orDefault(getenv("APP_ENV"), EnvDevelopment)),
-		HTTPAddr:           orDefault(getenv("HTTP_ADDR"), listenAddr(getenv("PORT"), ":8090")),
-		DatabaseURL:        getenv("DATABASE_URL"),
-		PlatformAPIKey:     getenv("PLATFORM_API_KEY"),
-		TenantBaseDomain:   strings.ToLower(strings.Trim(strings.TrimSpace(getenv("TENANT_BASE_DOMAIN")), ".")),
-		QRPublicBaseURL:    strings.TrimRight(strings.TrimSpace(getenv("QR_PUBLIC_BASE_URL")), "/"),
-		RedisURL:           strings.TrimSpace(getenv("REDIS_URL")),
-		TurnstileSecret:    strings.TrimSpace(getenv("TURNSTILE_SECRET")),
-		TurnstileSiteKey:   strings.TrimSpace(getenv("TURNSTILE_SITE_KEY")),
-		TurnstileVerifyURL: strings.TrimSpace(getenv("TURNSTILE_VERIFY_URL")),
+		Env:              orDefault(getenv("APP_ENV"), EnvDevelopment),
+		APIDocsEnabled:   docsEnabled(getenv("API_DOCS_ENABLED"), orDefault(getenv("APP_ENV"), EnvDevelopment)),
+		HTTPAddr:         orDefault(getenv("HTTP_ADDR"), listenAddr(getenv("PORT"), ":8090")),
+		DatabaseURL:      getenv("DATABASE_URL"),
+		PlatformAPIKey:   getenv("PLATFORM_API_KEY"),
+		TenantBaseDomain: strings.ToLower(strings.Trim(strings.TrimSpace(getenv("TENANT_BASE_DOMAIN")), ".")),
+		QRPublicBaseURL:  strings.TrimRight(strings.TrimSpace(getenv("QR_PUBLIC_BASE_URL")), "/"),
+		RedisURL:         strings.TrimSpace(getenv("REDIS_URL")),
 		Auth: Auth{
 			SigningKey:            getenv("AUTH_SIGNING_KEY"),
 			PreviousSigningKey:    getenv("AUTH_SIGNING_KEY_PREVIOUS"),
@@ -320,13 +309,6 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.PublicUploadTTL, err = parseDuration(getenv("PUBLIC_QR_UPLOAD_TTL"), 90*time.Second); err != nil || cfg.PublicUploadTTL <= 0 {
 		fail("PUBLIC_QR_UPLOAD_TTL must be a positive duration such as 90s")
-	}
-	if cfg.Env != EnvDevelopment && cfg.TurnstileSecret == "" {
-		fail("TURNSTILE_SECRET is required when APP_ENV is not %s", EnvDevelopment)
-	}
-	// With one half only, every report would be refused or none checked.
-	if (cfg.TurnstileSecret == "") != (cfg.TurnstileSiteKey == "") {
-		fail("TURNSTILE_SECRET and TURNSTILE_SITE_KEY must be set together")
 	}
 	if cfg.Env != EnvDevelopment && cfg.RedisURL == "" {
 		fail("REDIS_URL is required when APP_ENV is not %s (shared sessions / rate limits)", EnvDevelopment)

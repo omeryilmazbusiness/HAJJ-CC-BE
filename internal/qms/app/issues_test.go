@@ -281,7 +281,8 @@ func (f *fixedScan) Peek(context.Context, string) (*app.ScannedSite, error) { re
 
 type bypassBot struct{}
 
-func (bypassBot) Verify(context.Context, string, string) error { return nil }
+func (bypassBot) Challenge(string, int) (string, error) { return "", nil }
+func (bypassBot) Check(string, string) (string, error)  { return uuid.NewString(), nil }
 
 type memTempUploads struct {
 	key       string

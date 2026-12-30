@@ -119,7 +119,7 @@ tags:
     description: |
       Shared quality module: a QMS report **is** an Issue. Staff with
       `qms.issue.create` upload photo(s) via Media then `POST /api/v1/qms/issues`.
-      Anonymous QR intake is hardened: session + Turnstile, quarantine temp upload,
+      Anonymous QR intake is hardened: proof of work + session, quarantine temp upload,
       `pending_verification` then worker promote. See `docs/m7-qms.md`.
   - name: Support
     description: Messages to the people who run the product.
@@ -4467,6 +4467,38 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /q/{token}/challenge:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string, minLength: 20 }
+    get:
+      tags: [QMS]
+      operationId: getPublicQRChallenge
+      summary: Get the proof of work for one report session
+      description: |
+        Public capability. Slows programs down without any outside service. The
+        challenge is a body, a dot and a signature; the last byte of the body (base64url) says how
+        many zero bits are asked for. For each part `i` from 0 to 7 find a nonce of
+        eight lowercase hex digits so that SHA-256 of the body, a dot, i and the nonce starts
+        with that many zero bits. The more challenges a label or an address asks
+        for, the harder they get. One counts once, for ten minutes, for this label.
+      security: []
+      responses:
+        "200":
+          description: The challenge.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicQRChallenge" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /q/{token}/session:
     parameters:
       - name: token
@@ -4478,10 +4510,10 @@ paths:
       operationId: openPublicQRSession
       summary: Open a one-time anonymous QR report session
       description: |
-        Public capability. Verifies Cloudflare Turnstile, enforces ACTIVE/STRICT/REVOKED,
+        Public capability. Checks the proof of work, enforces ACTIVE/STRICT/REVOKED,
         and issues a short-lived one-time `session_token` (also `qr_session` HttpOnly cookie).
         STRICT requires `strict_code`. Errors: `qr_label_not_found`, `qms_qr_revoked`,
-        `qms_qr_not_reportable`, `qms_turnstile_failed`, `qms_strict_challenge_failed`,
+        `qms_qr_not_reportable`, `qms_proof_failed`, `qms_strict_challenge_failed`,
         `qms_public_rate_limited`.
       security: []
       requestBody:
@@ -4490,9 +4522,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [turnstile_token]
+              required: [proof]
               properties:
-                turnstile_token: { type: string }
+                proof: { type: string, description: "The challenge, a dot, and the eight nonces one after the other. Counts once." }
                 strict_code: { type: string, description: Required when access_status is strict. }
       responses:
         "200":
@@ -4501,7 +4533,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PublicQRSession" }
         "400":
-          description: "`qms_turnstile_failed`, `qms_strict_challenge_failed`, or `qms_qr_not_reportable`."
+          description: "`qms_proof_failed`, `qms_strict_challenge_failed`, or `qms_qr_not_reportable`."
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -8994,7 +9026,11 @@ components:
         session_path: { type: string, example: "/q/TOKEN/session" }
         upload_path: { type: string, example: "/q/TOKEN/upload-intent" }
         submit_path: { type: string, example: "/q/TOKEN/issues" }
-        turnstile_site_key: { type: string, description: "Present while the bot check is on: solve this Cloudflare Turnstile widget and send its token when opening the session." }
+    PublicQRChallenge:
+      type: object
+      required: [challenge]
+      properties:
+        challenge: { type: string }
     PublicQRSession:
       type: object
       required: [session_token, expires_at, access_mode]

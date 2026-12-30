@@ -155,7 +155,7 @@ PDF §17'deki açık kararlar geçerliliğini koruyor. Kiracılık nedeniyle ekl
 | M4 Work Management | ilk dilim tamamlandı (görev, atama, SLA, outbox, worker) |
 | M5 Operational Programs | ilk dilim tamamlandı (3 program, batch, RTT, kanıt, STE) |
 | M6 Media & QR | tamamlandı: bucket/presign + place/asset QR + resolve (`docs/m6-qr.md`) |
-| M7 QMS Issues | tamamlandı: hardened public QR (session/Turnstile/quarantine) (`docs/m7-qms.md`) |
+| M7 QMS Issues | tamamlandı: hardened public QR (proof of work/session/quarantine) (`docs/m7-qms.md`) |
 | M8 Issue Classification | tamamlandı (manuel): kategori/önem, geçmiş, kuyruk yok; AI en sonda (`migrations/0017`) |
 | M9 Contractor Profiles | tamamlandı: profil, sözleşme, belge, portföy, KPI, portal (`docs/m9-contractors.md`) |
 | M10 | tamamlandı — duyuru taslak/yayın/arşiv, kapsam/kişi hedefleme, okudum onayı, RLS + testler (`docs/m10-announcements.md`) |

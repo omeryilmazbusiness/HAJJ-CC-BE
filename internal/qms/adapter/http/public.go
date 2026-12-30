@@ -24,14 +24,15 @@ func (h *Handler) RegisterPublic(mux *http.ServeMux, middleware ...httpx.Middlew
 	}
 	mux.Handle("GET /q/{token}/ready-issues", h.rsp.Handle(h.publicReady))
 	mount("DELETE /q/{token}/issues/{id}", h.publicWithdraw)
+	mount("GET /q/{token}/challenge", h.publicChallenge)
 	mount("POST /q/{token}/session", h.publicSession)
 	mount("POST /q/{token}/upload-intent", h.publicUploadIntent)
 	mount("POST /q/{token}/issues", h.publicCreate)
 }
 
 type publicSessionRequest struct {
-	TurnstileToken string `json:"turnstile_token"`
-	StrictCode     string `json:"strict_code"`
+	Proof      string `json:"proof"`
+	StrictCode string `json:"strict_code"`
 }
 
 type publicUploadRequest struct {
@@ -48,6 +49,15 @@ type publicCreateRequest struct {
 	Photos       []photoBody `json:"photos"`
 }
 
+func (h *Handler) publicChallenge(w http.ResponseWriter, r *http.Request) error {
+	challenge, err := h.issues.ReportChallenge(r.Context(), r.PathValue("token"), reqinfo.From(r.Context()).ClientIP)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]any{"challenge": challenge})
+}
+
 func (h *Handler) publicSession(w http.ResponseWriter, r *http.Request) error {
 	token := r.PathValue("token")
 	var req publicSessionRequest
@@ -55,7 +65,7 @@ func (h *Handler) publicSession(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ip := reqinfo.From(r.Context()).ClientIP
-	sess, err := h.issues.OpenReportSession(r.Context(), token, req.TurnstileToken, req.StrictCode, ip)
+	sess, err := h.issues.OpenReportSession(r.Context(), token, req.Proof, req.StrictCode, ip)
 	if err != nil {
 		return err
 	}
