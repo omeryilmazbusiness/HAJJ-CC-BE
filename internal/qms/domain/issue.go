@@ -191,7 +191,7 @@ func (i *Issue) EffectiveSeverity() string {
 // CreateIssue validates a new staff-opened issue.
 func CreateIssue(
 	id, tenantID, reporter uuid.UUID,
-	title, description, severity string,
+	title, description, severity, item string,
 	path scope.Path, placeCode string, assetID uuid.UUID,
 	photos []Attachment, recipients []Recipient,
 	now time.Time,
@@ -202,8 +202,24 @@ func CreateIssue(
 	if len(photos) < 1 {
 		return nil, ErrPhotoRequired
 	}
-	return buildIssue(id, tenantID, reporter, uuid.Nil, SourceStaff,
+	item = strings.TrimSpace(item)
+	if err := checkItem(item); err != nil {
+		return nil, err
+	}
+	issue, err := buildIssue(id, tenantID, reporter, uuid.Nil, SourceStaff,
 		title, description, severity, path, placeCode, assetID, photos, recipients, now)
+	if err != nil {
+		return nil, err
+	}
+	issue.Item = item
+	return issue, nil
+}
+
+func checkItem(item string) error {
+	if item != "" && !slices.Contains(ReadyItems, item) {
+		return ErrIssueInvalid.WithFields(map[string]string{"item": "is not a known thing"})
+	}
+	return nil
 }
 
 // PublicReport is what a person who scanned a sticker sends in.
@@ -239,8 +255,8 @@ func CreatePublicIssue(
 	if r := report.Ready; r != nil {
 		item, title, titleAR, severity = r.Item, r.Name, r.NameAR, r.Severity
 	}
-	if item != "" && !slices.Contains(ReadyItems, item) {
-		return nil, ErrIssueInvalid.WithFields(map[string]string{"item": "is not a known thing"})
+	if err := checkItem(item); err != nil {
+		return nil, err
 	}
 	videos := 0
 	for _, a := range report.Media {

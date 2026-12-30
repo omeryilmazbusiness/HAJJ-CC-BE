@@ -698,6 +698,42 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/me/superiors:
+    get:
+      tags: [Profile]
+      operationId: listMySuperiors
+      summary: The people above you
+      description: |
+        Open to every signed-in user: whom to call when something cannot be
+        solved. These are the active people who hold a more senior role with
+        `qms.issue.manage` on a place around one of the caller's own, the
+        nearest first and the GPM last. The administrator is not among them.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The people above the caller; empty for the GPM.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Superior"
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/me/photo:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -7881,6 +7917,17 @@ components:
           description: Everything the user may do, the union of their roles' permissions.
           items:
             $ref: "#/components/schemas/Permission"
+    Superior:
+      type: object
+      required: [id, full_name, phone, photo_url, role_name, level, scope_type]
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        phone: { type: [string, "null"], description: E.164. }
+        photo_url: { type: [string, "null"], description: A short-lived address of the profile photo; null without one. }
+        role_name: { type: string }
+        level: { type: integer, description: The seniority of the role; lower is more senior. }
+        scope_type: { type: string, enum: [company, sector, region, camp, tent] }
     UserStatus:
       type: string
       enum: [invited, active, disabled]
@@ -9350,6 +9397,7 @@ components:
         title: { type: string, minLength: 1, maxLength: 200 }
         description: { type: string, maxLength: 4000 }
         severity: { type: string, enum: [low, normal, high, critical], default: normal }
+        item: { type: string, description: "The reported thing, one of the ready issue items. In a tent it tells which contractor is responsible. Empty when it is about the place." }
         scope_kind: { type: string, enum: [sector, region, camp, tent] }
         scope_id: { type: string, format: uuid }
         asset_id: { type: string, format: uuid }
@@ -9530,7 +9578,7 @@ components:
         content_type: { type: string, maxLength: 120 }
     TaskEvidence:
       type: object
-      required: [id, task_id, unit_id, kind, object_key, uploaded_by, created_at]
+      required: [id, task_id, unit_id, kind, object_key, url, uploaded_by, created_at]
       properties:
         id: { type: string, format: uuid }
         task_id: { type: string, format: uuid }
@@ -9538,6 +9586,7 @@ components:
         kind: { type: string, enum: [photo, document] }
         object_key: { type: string }
         content_type: { type: string }
+        url: { type: string, description: A short-lived address to look at it; empty right after it was added. }
         uploaded_by: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
     TaskUnit:

@@ -22,7 +22,7 @@ var (
 func openIssue(t *testing.T) *domain.Issue {
 	t.Helper()
 	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New(), TentID: uuid.New()}
-	issue, err := domain.CreateIssue(uuid.New(), uuid.New(), uuid.New(), "Broken AC", "", domain.SeverityHigh,
+	issue, err := domain.CreateIssue(uuid.New(), uuid.New(), uuid.New(), "Broken AC", "", domain.SeverityHigh, "",
 		path, "ARF-IRQ-C1-T001", uuid.Nil, []domain.Attachment{photo}, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)

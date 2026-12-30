@@ -342,6 +342,39 @@ func (r *Users) ListGrants(ctx context.Context, userIDs ...uuid.UUID) ([]app.Rol
 	return grants, nil
 }
 
+// ListSuperiors follows the rules of the real repository.
+func (r *Users) ListSuperiors(ctx context.Context, userID uuid.UUID) ([]app.Superior, error) {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	above := func(up, own uuid.UUID) bool { return up == uuid.Nil || up == own }
+	var found []app.Superior
+	for _, a := range r.s.assignments {
+		role, user := r.s.roles[a.RoleID], r.s.users[a.UserID]
+		if a.TenantID != tenantID || a.UserID == userID || role.FullAccess || user.Status == domain.UserDisabled ||
+			!slices.Contains(role.Permissions, authz.QMSIssueManage) {
+			continue
+		}
+		for _, m := range r.s.assignments {
+			own := r.s.roles[m.RoleID]
+			if m.UserID != userID || own.FullAccess || role.Level >= own.Level || !above(a.Path.SectorID, m.Path.SectorID) ||
+				!above(a.Path.RegionID, m.Path.RegionID) || !above(a.Path.CampID, m.Path.CampID) || !above(a.Path.TentID, m.Path.TentID) {
+				continue
+			}
+			found = append(found, app.Superior{User: user, Role: app.RoleGrant{
+				AssignmentID: a.ID, UserID: a.UserID, RoleID: role.ID, RoleName: role.Name, Level: role.Level,
+				ScopeType: role.ScopeType, ScopeID: a.ScopeID, Path: a.Path, CreatedAt: a.CreatedAt,
+			}})
+			break
+		}
+	}
+	slices.SortStableFunc(found, func(a, b app.Superior) int { return cmp.Compare(b.Role.Level, a.Role.Level) })
+	return found, nil
+}
+
 func (r *Users) LoadPrincipal(ctx context.Context, userID, sessionID uuid.UUID, now time.Time) (app.PrincipalState, error) {
 	tenantID, err := scope(ctx)
 	if err != nil {

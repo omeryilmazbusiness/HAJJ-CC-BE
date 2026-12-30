@@ -142,10 +142,12 @@ type CreateCommand struct {
 	Title       string
 	Description string
 	Severity    string
-	ScopeKind   scope.Kind
-	ScopeID     uuid.UUID
-	AssetID     uuid.UUID
-	Photos      []PhotoInput
+	// Item is the reported thing, one of domain.ReadyItems, or empty.
+	Item      string
+	ScopeKind scope.Kind
+	ScopeID   uuid.UUID
+	AssetID   uuid.UUID
+	Photos    []PhotoInput
 }
 
 type PhotoInput struct {
@@ -203,7 +205,7 @@ func (s *Issues) Create(ctx context.Context, cmd CreateCommand) (*domain.Issue, 
 			return err
 		}
 		issue, err = domain.CreateIssue(id, actor.TenantID, actor.UserID,
-			cmd.Title, cmd.Description, cmd.Severity, path, placeCode, cmd.AssetID,
+			cmd.Title, cmd.Description, cmd.Severity, cmd.Item, path, placeCode, cmd.AssetID,
 			photos, recipients, s.now())
 		if err != nil {
 			return err

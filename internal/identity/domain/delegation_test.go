@@ -316,6 +316,19 @@ func TestDefaultRolesFitTheTree(t *testing.T) {
 			t.Errorf("%s is held on a %q, want a %q", name, kinds[name], kind)
 		}
 	}
+	// An amir sees and finishes the tasks of their tents, their manager checks them.
+	// migrations/0040 gives the same to companies that already exist.
+	needs := map[string][]authz.Permission{
+		"Amir":         {authz.TaskReadSubtree, authz.TaskSubmitTest},
+		"Camp Manager": {authz.TaskReadSubtree, authz.TaskSubmitTest, authz.TaskVerify},
+	}
+	for _, role := range domain.DefaultRoles() {
+		for _, p := range needs[role.Name] {
+			if !containsPermission(role.Permissions, p) {
+				t.Errorf("the %s lacks %s", role.Name, p)
+			}
+		}
+	}
 	// The tree and the seasons are set up by whoever owns the operation.
 	for _, role := range domain.DefaultRoles() {
 		if role.Name != "GPM" {

@@ -330,7 +330,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	taskLog := workpg.NewLogRepository(db)
 	tasksUC := workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now).WithLog(taskLog)
 	if mediaStore != nil {
-		tasksUC.WithObjectStore(mediaUploads, mediadomain.CheckEvidenceKey)
+		tasksUC.WithObjectStore(mediaUploads, mediadomain.CheckEvidenceKey).WithMediaLinks(mediaUploads)
 	}
 	workhttp.NewHandler(rsp,
 		workapp.NewSLAProfiles(db, slaProfiles, auditLog, time.Now),
@@ -471,7 +471,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	if err != nil {
 		return nil, err
 	}
-	identityhttp.NewProfileHandler(rsp, identityapp.NewGetProfile(db, users), mediaUploads).Register(mux, guards)
+	identityhttp.NewProfileHandler(rsp, identityapp.NewGetProfile(db, users), identityapp.NewGetSuperiors(db, users), mediaUploads).Register(mux, guards)
 	identityhttp.NewUserHandler(rsp, staff, mediaUploads).Register(mux, guards)
 	identityhttp.NewPhotoHandler(rsp, photos, mediaUploads).Register(mux, guards, limitPictures)
 

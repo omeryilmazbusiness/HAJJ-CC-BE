@@ -1266,7 +1266,7 @@ func TestRolesAreConfinedToTheTenant(t *testing.T) {
 	wantErr(t, err, domain.ErrRoleNotFound)
 	wantErr(t, w.deleteRole.Execute(ctx, foreign.ID()), domain.ErrRoleNotFound)
 
-	if got := w.roleNamed(w.globex, "Amir").Snapshot(); got.Name != "Amir" || len(got.Permissions) != 3 {
+	if got := w.roleNamed(w.globex, "Amir").Snapshot(); got.Name != "Amir" || len(got.Permissions) != 5 {
 		t.Errorf("another tenant's role was changed: %+v", got)
 	}
 	roles, _ := w.roles.List(ctx)

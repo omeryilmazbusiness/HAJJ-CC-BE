@@ -861,7 +861,7 @@ func TestCORS(t *testing.T) {
 }
 
 func TestOperationalEndpoints(t *testing.T) {
-	s := newServer(t, nil)
+	s := newServer(t, func(c *config.Config) { c.APIDocsEnabled = true })
 
 	res := s.do("GET", "/openapi.yaml", request{}).want(http.StatusOK, "")
 	if !bytes.HasPrefix(res.body, []byte("openapi: 3.1")) {

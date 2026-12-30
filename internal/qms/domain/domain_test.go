@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -14,12 +15,12 @@ func TestIssueLifecycle(t *testing.T) {
 	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New(), TentID: uuid.New()}
 	photo := []domain.Attachment{{ObjectKey: "tenants/x/media/photos/a.jpg", ContentType: "image/jpeg"}}
 	issue, err := domain.CreateIssue(uuid.New(), uuid.New(), uuid.New(),
-		"Broken AC", "not cooling", domain.SeverityHigh, path, "ARF-IRQ-C01-T001", uuid.Nil,
+		"Broken AC", "not cooling", domain.SeverityHigh, "ac_unit", path, "ARF-IRQ-C01-T001", uuid.Nil,
 		photo, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if issue.Status != domain.StatusOpen {
+	if issue.Status != domain.StatusOpen || issue.Item != "ac_unit" {
 		t.Fatal(issue.Status)
 	}
 	if err := issue.Acknowledge(time.Now()); err != nil {
@@ -43,9 +44,18 @@ func TestIssueLifecycle(t *testing.T) {
 func TestPhotoRequired(t *testing.T) {
 	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}
 	_, err := domain.CreateIssue(uuid.New(), uuid.New(), uuid.New(),
-		"x", "", domain.SeverityNormal, path, "", uuid.Nil, nil, nil, time.Now())
+		"x", "", domain.SeverityNormal, "", path, "", uuid.Nil, nil, nil, time.Now())
 	if err == nil {
 		t.Fatal("expected photo required")
+	}
+}
+
+func TestStaffIssueNamesAKnownThing(t *testing.T) {
+	path := scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}
+	_, err := domain.CreateIssue(uuid.New(), uuid.New(), uuid.New(),
+		"x", "", domain.SeverityNormal, "spaceship", path, "", uuid.Nil, []domain.Attachment{{ObjectKey: "a.jpg"}}, nil, time.Now())
+	if !errors.Is(err, domain.ErrIssueInvalid) {
+		t.Fatalf("an unknown thing gave %v", err)
 	}
 }
 
