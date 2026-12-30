@@ -13,6 +13,7 @@ tenants/{tenant_uuid}/
   work/evidence/{task_id}/{unit_id}/{evidence_id}.{ext}   # RTT photos / field docs
   media/photos/{yyyy}/{mm}/{object_id}.{ext}              # general photos
   media/documents/{yyyy}/{mm}/{object_id}.{ext}           # PDFs, scans, plans
+  users/{user_id}/photo/{object_id}.jpg                   # profile photos, made by the API
     qr/labels/{label_id}.png                                # QR label PNGs
   exports/{yyyy}/{mm}/{job_id}/{filename}                 # generated reports
 
@@ -26,6 +27,13 @@ Clients never invent `object_key`. Flow:
 2. Client `PUT` bytes to `upload_url` (send `headers`, especially `Content-Type`)
 3. Domain attach (e.g. `POST /api/v1/tasks/{id}/units/{unitId}/evidence` with that `object_key`)
 4. View later via `POST /api/v1/media/downloads`
+
+Profile photos are the exception: the client sends the picture itself to
+`PUT /api/v1/me/photo` or `/api/v1/users/{id}/photo` (8 MB at most). The API
+turns it upright, cuts the middle square, scales it to 512 px and writes a new
+JPEG, so the place, the camera and anything hidden in the file are gone. The
+photo before it is deleted. Links are in `photo_url` and last as long as the
+other download links.
 
 When the bucket is configured, evidence attach also `HeadObject`s the key and
 refuses keys outside `tenants/{caller.tenant}/work/evidence/{task}/{unit}/…`.

@@ -189,7 +189,7 @@ func (r *Users) LockByIdentifier(ctx context.Context, id domain.Identifier) (*do
 }
 
 // Update persists what the real repository's Update persists: everything
-// except the identifiers, the name and the scope version.
+// except the identifiers, the name, the photo and the scope version.
 func (r *Users) Update(ctx context.Context, u *domain.User) error {
 	tenantID, err := scope(ctx)
 	if err != nil {
@@ -202,8 +202,26 @@ func (r *Users) Update(ctx context.Context, u *domain.User) error {
 	if !ok || stored.TenantID != tenantID {
 		return domain.ErrUserNotFound
 	}
-	snap.Email, snap.Phone, snap.FullName, snap.ScopeVersion = stored.Email, stored.Phone, stored.FullName, stored.ScopeVersion
+	snap.Email, snap.Phone, snap.FullName, snap.PhotoKey, snap.ScopeVersion = stored.Email, stored.Phone, stored.FullName, stored.PhotoKey, stored.ScopeVersion
 	r.s.users[snap.ID] = snap
+	return nil
+}
+
+// UpdatePhoto persists where the photo stands.
+func (r *Users) UpdatePhoto(ctx context.Context, u *domain.User) error {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	snap := u.Snapshot()
+	stored, ok := r.s.users[snap.ID]
+	if !ok || stored.TenantID != tenantID {
+		return domain.ErrUserNotFound
+	}
+	stored.PhotoKey, stored.UpdatedAt = snap.PhotoKey, snap.UpdatedAt
+	r.s.users[snap.ID] = stored
 	return nil
 }
 
@@ -879,6 +897,48 @@ func (s *ResetSender) Notices() []app.ResetNotice {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.notices)
+}
+
+// Photos keeps profile photos in memory. It takes any picture as it is.
+type Photos struct {
+	mu    sync.Mutex
+	files map[string][]byte
+	// Err, when set, is returned instead of saving or deleting.
+	Err error
+}
+
+func NewPhotos() *Photos { return &Photos{files: map[string][]byte{}} }
+
+func (p *Photos) SaveUserPhoto(_ context.Context, tenantID, userID uuid.UUID, picture []byte) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Err != nil {
+		return "", p.Err
+	}
+	key := "tenants/" + tenantID.String() + "/users/" + userID.String() + "/photo/" + uuid.NewString() + ".jpg"
+	p.files[key] = picture
+	return key, nil
+}
+
+func (p *Photos) DeleteUserPhoto(_ context.Context, _ uuid.UUID, key string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Err != nil {
+		return p.Err
+	}
+	delete(p.files, key)
+	return nil
+}
+
+func (p *Photos) Link(_ context.Context, _ uuid.UUID, key string) (string, error) {
+	return "https://files.test/" + key, nil
+}
+
+// Files returns every photo that is kept.
+func (p *Photos) Files() map[string][]byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.files)
 }
 
 // Clock is a manually advanced time source.

@@ -605,6 +605,12 @@ func TestUpdateProfile(t *testing.T) {
 		return nil
 	})
 
+	photo := *user
+	if before := photo.ReplacePhoto("tenants/x/users/y/photo/z.jpg", later); before != "" {
+		t.Errorf("a new user had the photo %q", before)
+	}
+	f.in(tenantID, func(ctx context.Context) error { return f.users.UpdatePhoto(ctx, &photo) })
+
 	// The profile and the account state are stored apart: saving one does
 	// not write back a stale copy of the other.
 	stale, _ := domain.NewUser(domain.NewUserParams{ID: user.ID(), TenantID: tenantID, Email: "stale@example.com", FullName: "Stale Copy", PasswordHash: "hash", Now: time.Now()})
@@ -612,7 +618,7 @@ func TestUpdateProfile(t *testing.T) {
 	f.in(tenantID, func(ctx context.Context) error { return f.users.Update(ctx, stale) })
 	f.in(tenantID, func(ctx context.Context) error {
 		got, _ := f.users.FindByID(ctx, user.ID())
-		if s := got.Snapshot(); s.Email != "omar.amir@example.com" || s.FullName != "Omar Al-Amir" || s.Status != domain.UserDisabled {
+		if s := got.Snapshot(); s.Email != "omar.amir@example.com" || s.FullName != "Omar Al-Amir" || s.PhotoKey != photo.Snapshot().PhotoKey || s.Status != domain.UserDisabled {
 			t.Errorf("saving the account state touched the profile: %+v", s)
 		}
 		return nil
@@ -637,6 +643,10 @@ func TestUpdateProfile(t *testing.T) {
 	err := f.db.WithinTenantTx(ctx, other, func(ctx context.Context) error { return f.users.UpdateProfile(ctx, user) })
 	if !errors.Is(err, domain.ErrUserNotFound) {
 		t.Errorf("another tenant updated the user: %v", err)
+	}
+	err = f.db.WithinTenantTx(ctx, other, func(ctx context.Context) error { return f.users.UpdatePhoto(ctx, user) })
+	if !errors.Is(err, domain.ErrUserNotFound) {
+		t.Errorf("another tenant changed the photo: %v", err)
 	}
 }
 

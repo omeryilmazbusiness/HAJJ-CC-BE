@@ -85,6 +85,8 @@ const (
 	actionPasswordReset     = "auth.password_reset"
 	actionUserCreated       = "user.created"
 	actionUserUpdated       = "user.updated"
+	actionUserPhotoChanged  = "user.photo_changed"
+	actionUserPhotoRemoved  = "user.photo_removed"
 	actionUserDisabled      = "user.disabled"
 	actionUserEnabled       = "user.enabled"
 	actionUserPasswordReset = "user.password_reset"

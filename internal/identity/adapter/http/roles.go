@@ -22,10 +22,11 @@ type profileReader interface {
 type ProfileHandler struct {
 	rsp     *httpx.Responder
 	profile profileReader
+	links   PhotoLinks
 }
 
-func NewProfileHandler(rsp *httpx.Responder, profile profileReader) *ProfileHandler {
-	return &ProfileHandler{rsp: rsp, profile: profile}
+func NewProfileHandler(rsp *httpx.Responder, profile profileReader, links PhotoLinks) *ProfileHandler {
+	return &ProfileHandler{rsp: rsp, profile: profile, links: links}
 }
 
 // Register mounts /me behind Session: a client needs the profile to find out
@@ -39,6 +40,7 @@ type profileResponse struct {
 	Email                  *string         `json:"email"`
 	Phone                  *string         `json:"phone"`
 	FullName               string          `json:"full_name"`
+	PhotoURL               *string         `json:"photo_url"`
 	Status                 string          `json:"status"`
 	PasswordChangeRequired bool            `json:"password_change_required"`
 	ScopeVersion           int64           `json:"scope_version"`
@@ -59,11 +61,16 @@ func (h *ProfileHandler) handleMe(w http.ResponseWriter, r *http.Request) error 
 	}
 	tenant, _ := tenantctx.From(r.Context())
 	u := profile.User
+	photo, err := photoURL(r.Context(), h.links, u)
+	if err != nil {
+		return err
+	}
 	resp := profileResponse{
 		ID:                     u.ID,
 		Email:                  optional(u.Email),
 		Phone:                  optional(u.Phone),
 		FullName:               u.FullName,
+		PhotoURL:               photo,
 		Status:                 string(u.Status),
 		PasswordChangeRequired: u.MustChangePassword,
 		ScopeVersion:           u.ScopeVersion,

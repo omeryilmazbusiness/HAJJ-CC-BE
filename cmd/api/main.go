@@ -212,7 +212,6 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		identityapp.NewLogoutAll(db, sessions, auditLog, time.Now),
 		identityapp.NewChangePassword(db, users, sessions, hasher, auditLog, policy, time.Now),
 	).Register(mux, guards)
-	identityhttp.NewProfileHandler(rsp, identityapp.NewGetProfile(db, users)).Register(mux, guards)
 	identityhttp.NewRoleHandler(rsp,
 		identityapp.NewCreateRole(db, roles, auditLog, time.Now),
 		identityapp.NewUpdateRole(db, roles, auditLog, time.Now),
@@ -435,15 +434,25 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 
 	// --- identity: user management, which needs to know the tree ---
 	resets := identitypg.NewResetRepository(db)
-	staff, err := identityapp.NewStaff(identityapp.StaffDeps{
+	staffDeps := identityapp.StaffDeps{
 		Tx: db, Users: users, Roles: roles, Sessions: sessions, Resets: resets,
 		Directory: scopeDirectory{nodes: locator},
 		Hasher:    hasher, Log: auditLog, Now: time.Now,
-	})
+	}
+	staff, err := identityapp.NewStaff(staffDeps)
 	if err != nil {
 		return nil, err
 	}
-	identityhttp.NewUserHandler(rsp, staff).Register(mux, guards)
+	photos, err := identityapp.NewPhotos(staffDeps, mediaUploads, log)
+	if err != nil {
+		return nil, err
+	}
+	identityhttp.NewProfileHandler(rsp, identityapp.NewGetProfile(db, users), mediaUploads).Register(mux, guards)
+	identityhttp.NewUserHandler(rsp, staff, mediaUploads).Register(mux, guards)
+	// Work on pictures is heavy: a few changes of mind in a row are fine, a
+	// stream of them is not.
+	photoLimiter := httpx.NewRateLimiter(10, 10, time.Now)
+	identityhttp.NewPhotoHandler(rsp, photos, mediaUploads).Register(mux, guards, httpx.RateLimit(rsp, photoLimiter, supporthttp.ByUser))
 
 	switch cfg.Auth.PasswordResetDelivery {
 	case config.ResetDeliveryLog:

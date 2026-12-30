@@ -37,6 +37,8 @@ type (
 		// UpdateProfile persists the name and the identifiers, or returns
 		// domain.ErrIdentifierTaken.
 		UpdateProfile(ctx context.Context, u *domain.User) error
+		// UpdatePhoto persists where the photo stands.
+		UpdatePhoto(ctx context.Context, u *domain.User) error
 		// BumpScopeVersion makes the user's access tokens stale, so that a
 		// change to what they may reach takes effect at their next request.
 		BumpScopeVersion(ctx context.Context, userID uuid.UUID) error
