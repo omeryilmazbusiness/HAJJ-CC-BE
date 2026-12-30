@@ -136,7 +136,7 @@ func scanSector(row pgx.Row) (*domain.Sector, error) {
 // --- regions ----------------------------------------------------------------
 
 const (
-	regionColumns        = "id, tenant_id, sector_id, code, name, country_code, created_at, updated_at"
+	regionColumns        = "id, tenant_id, sector_id, code, name, country_code, center_lat, center_lng, created_at, updated_at"
 	regionNameConstraint = "regions_name_key"
 	regionCodeConstraint = "regions_code_key"
 )
@@ -153,8 +153,9 @@ func (r *RegionRepository) Insert(ctx context.Context, region *domain.Region) er
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO regions ("+regionColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-		region.ID, region.TenantID, region.SectorID, region.Code, region.Name, region.CountryCode, region.CreatedAt, region.UpdatedAt)
+	lat, lng := degrees(region.Center)
+	_, err = q.Exec(ctx, "INSERT INTO regions ("+regionColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+		region.ID, region.TenantID, region.SectorID, region.Code, region.Name, region.CountryCode, lat, lng, region.CreatedAt, region.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, regionNameConstraint):
 		return domain.ErrRegionNameTaken
@@ -183,8 +184,9 @@ func (r *RegionRepository) Update(ctx context.Context, region *domain.Region) er
 	if err != nil {
 		return err
 	}
-	tag, err := q.Exec(ctx, "UPDATE regions SET code = $2, name = $3, country_code = $4, updated_at = $5 WHERE id = $1",
-		region.ID, region.Code, region.Name, region.CountryCode, region.UpdatedAt)
+	lat, lng := degrees(region.Center)
+	tag, err := q.Exec(ctx, "UPDATE regions SET code = $2, name = $3, country_code = $4, center_lat = $5, center_lng = $6, updated_at = $7 WHERE id = $1",
+		region.ID, region.Code, region.Name, region.CountryCode, lat, lng, region.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, regionNameConstraint):
 		return domain.ErrRegionNameTaken
@@ -238,10 +240,22 @@ func (r *RegionRepository) findOne(ctx context.Context, query string, id uuid.UU
 	return region, nil
 }
 
+// degrees are the two columns of a point that may be missing.
+func degrees(p *domain.GeoPoint) (lat, lng *float64) {
+	if p == nil {
+		return nil, nil
+	}
+	return &p.Lat, &p.Lng
+}
+
 func scanRegion(row pgx.Row) (*domain.Region, error) {
 	var r domain.Region
-	if err := row.Scan(&r.ID, &r.TenantID, &r.SectorID, &r.Code, &r.Name, &r.CountryCode, &r.CreatedAt, &r.UpdatedAt); err != nil {
+	var lat, lng *float64
+	if err := row.Scan(&r.ID, &r.TenantID, &r.SectorID, &r.Code, &r.Name, &r.CountryCode, &lat, &lng, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
+	}
+	if lat != nil && lng != nil {
+		r.Center = &domain.GeoPoint{Lat: *lat, Lng: *lng}
 	}
 	r.CreatedAt, r.UpdatedAt = r.CreatedAt.UTC(), r.UpdatedAt.UTC()
 	return &r, nil
@@ -251,7 +265,7 @@ func scanRegion(row pgx.Row) (*domain.Region, error) {
 
 const (
 	campColumns = "id, tenant_id, season_id, sector_id, region_id, number, name, " +
-		"planned_pilgrims, official_places, package_class, ground_m2, square, transport, built_by, handover_paper, created_at, updated_at"
+		"planned_pilgrims, official_places, package_class, ground_m2, square, transport, built_by, handover_paper, place, created_at, updated_at"
 	campNameConstraint   = "camps_name_key"
 	campNumberConstraint = "camps_number_key"
 )
@@ -268,10 +282,10 @@ func (r *CampRepository) Insert(ctx context.Context, c *domain.Camp) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO camps ("+campColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+	_, err = q.Exec(ctx, "INSERT INTO camps ("+campColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
 		c.ID, c.TenantID, c.SeasonID, c.SectorID, c.RegionID, c.Number, c.Name,
 		c.Plan.Pilgrims, c.Plan.OfficialPlaces, c.Plan.PackageClass, c.Plan.GroundM2, c.Plan.Square, c.Plan.Transport, c.Plan.BuiltBy, c.Plan.HandoverPaper,
-		c.CreatedAt, c.UpdatedAt)
+		c.Place, c.CreatedAt, c.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, campNameConstraint):
 		return domain.ErrCampNameTaken
@@ -302,9 +316,9 @@ func (r *CampRepository) Update(ctx context.Context, c *domain.Camp) error {
 		return err
 	}
 	tag, err := q.Exec(ctx, `UPDATE camps SET name = $2, planned_pilgrims = $3, official_places = $4, package_class = $5, ground_m2 = $6,
-			square = $7, transport = $8, built_by = $9, handover_paper = $10, updated_at = $11 WHERE id = $1`,
+			square = $7, transport = $8, built_by = $9, handover_paper = $10, place = $11, updated_at = $12 WHERE id = $1`,
 		c.ID, c.Name, c.Plan.Pilgrims, c.Plan.OfficialPlaces, c.Plan.PackageClass, c.Plan.GroundM2,
-		c.Plan.Square, c.Plan.Transport, c.Plan.BuiltBy, c.Plan.HandoverPaper, c.UpdatedAt)
+		c.Plan.Square, c.Plan.Transport, c.Plan.BuiltBy, c.Plan.HandoverPaper, c.Place, c.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, campNameConstraint):
 		return domain.ErrCampNameTaken
@@ -343,6 +357,26 @@ func (r *CampRepository) List(ctx context.Context, in app.CampFilter) ([]*domain
 	return camps, nil
 }
 
+func (r *CampRepository) LockPlaces(ctx context.Context, seasonID, sectorID uuid.UUID) ([]*domain.Camp, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A lock on the rows would not hold back a camp that is only being added.
+	if _, err := q.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('camp places ' || $1::text || $2::text, 0))", seasonID, sectorID); err != nil {
+		return nil, fmt.Errorf("lock the places of camps: %w", err)
+	}
+	rows, err := q.Query(ctx, "SELECT "+campColumns+" FROM camps WHERE season_id = $1 AND sector_id = $2 AND place IS NOT NULL ORDER BY id", seasonID, sectorID)
+	if err != nil {
+		return nil, fmt.Errorf("list the places of camps: %w", err)
+	}
+	camps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.Camp, error) { return scanCamp(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list the places of camps: %w", err)
+	}
+	return camps, nil
+}
+
 func (r *CampRepository) findOne(ctx context.Context, query string, id uuid.UUID) (*domain.Camp, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
@@ -362,7 +396,7 @@ func scanCamp(row pgx.Row) (*domain.Camp, error) {
 	var c domain.Camp
 	if err := row.Scan(&c.ID, &c.TenantID, &c.SeasonID, &c.SectorID, &c.RegionID, &c.Number, &c.Name,
 		&c.Plan.Pilgrims, &c.Plan.OfficialPlaces, &c.Plan.PackageClass, &c.Plan.GroundM2, &c.Plan.Square, &c.Plan.Transport, &c.Plan.BuiltBy, &c.Plan.HandoverPaper,
-		&c.CreatedAt, &c.UpdatedAt); err != nil {
+		&c.Place, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()

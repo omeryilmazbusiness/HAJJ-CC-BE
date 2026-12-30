@@ -20,10 +20,17 @@ type Camps struct {
 	}
 	seasons seasonGate
 	camps   campStore
+	tents   standingStore
 }
 
-func NewCamps(tx Transactor, regions regionStore, seasons seasonGate, camps campStore, log audit.Recorder, now func() time.Time) *Camps {
-	return &Camps{base: base{tx: tx, log: log, now: now}, regions: regions, seasons: seasons, camps: camps}
+// standingStore is what the place of a camp needs of its tents.
+type standingStore interface {
+	LockStanding(ctx context.Context, campID uuid.UUID) ([]domain.StandingTent, error)
+	Move(ctx context.Context, tents []domain.StandingTent, at time.Time) error
+}
+
+func NewCamps(tx Transactor, regions regionStore, seasons seasonGate, camps campStore, tents standingStore, log audit.Recorder, now func() time.Time) *Camps {
+	return &Camps{base: base{tx: tx, log: log, now: now}, regions: regions, seasons: seasons, camps: camps, tents: tents}
 }
 
 // NewCamp is the input for creating a camp.
@@ -33,6 +40,7 @@ type NewCamp struct {
 	Number   int
 	Name     string
 	Plan     domain.CampPlan
+	Place    *domain.CampPlace
 }
 
 // Create adds a camp to a region the caller manages, for a season that is
@@ -66,6 +74,11 @@ func (s *Camps) Create(ctx context.Context, in NewCamp) (Seen[*domain.Camp], err
 		if err := camp.SetPlan(in.Plan, s.now()); err != nil {
 			return err
 		}
+		if in.Place != nil {
+			if err := s.settle(ctx, camp, *in.Place); err != nil {
+				return err
+			}
+		}
 		if err := s.camps.Insert(ctx, camp); err != nil {
 			return err
 		}
@@ -84,6 +97,82 @@ func (s *Camps) Rename(ctx context.Context, id uuid.UUID, name string) (Seen[*do
 // SetPlan replaces what the documents of the season say about the camp.
 func (s *Camps) SetPlan(ctx context.Context, id uuid.UUID, plan domain.CampPlan) (Seen[*domain.Camp], error) {
 	return s.change(ctx, id, func(c *domain.Camp) error { return c.SetPlan(plan, s.now()) })
+}
+
+// settle gives the camp its place, unless it would lie over another camp.
+func (s *Camps) settle(ctx context.Context, camp *domain.Camp, place domain.CampPlace) error {
+	if err := camp.SetPlace(place, s.now()); err != nil {
+		return err
+	}
+	others, err := s.camps.LockPlaces(ctx, camp.SeasonID, camp.SectorID)
+	if err != nil {
+		return err
+	}
+	return camp.ClearOf(others)
+}
+
+// MovedTent is the new place of a tent, in degrees and on the 3D map.
+type MovedTent struct {
+	ID        uuid.UUID
+	At        domain.GeoPoint
+	Position  [3]float64
+	RotationY float64
+}
+
+// SetPlace says where the camp lies and moves tents of it, all or nothing.
+// Afterwards every tent with a place stands inside the camp.
+func (s *Camps) SetPlace(ctx context.Context, id uuid.UUID, place domain.CampPlace, moved []MovedTent) (Seen[*domain.Camp], error) {
+	var none Seen[*domain.Camp]
+	actor, err := caller(ctx)
+	if err != nil {
+		return none, err
+	}
+	var camp *domain.Camp
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		if camp, err = s.changeable(ctx, id); err != nil {
+			return err
+		}
+		before := campRecord(camp)
+		if err := s.settle(ctx, camp, place); err != nil {
+			return err
+		}
+		standing, err := s.tents.LockStanding(ctx, id)
+		if err != nil {
+			return err
+		}
+		at := make(map[uuid.UUID]int, len(standing))
+		for i, t := range standing {
+			at[t.ID] = i
+		}
+		changed := make([]domain.StandingTent, 0, len(moved))
+		for _, m := range moved {
+			i, ok := at[m.ID]
+			if !ok {
+				return domain.ErrTentNotFound
+			}
+			t := standing[i]
+			t.At, t.ScenePosition, t.OnScene, t.RotationY = m.At, m.Position, true, m.RotationY
+			t.Moved = !t.StaysAs(standing[i])
+			standing[i] = t
+			changed = append(changed, t)
+		}
+		if err := camp.CheckTents(standing); err != nil {
+			return err
+		}
+		if err := s.camps.Update(ctx, camp); err != nil {
+			return err
+		}
+		if len(changed) > 0 {
+			if err := s.tents.Move(ctx, changed, s.now()); err != nil {
+				return err
+			}
+		}
+		return s.record(ctx, actor, entityCamp, didPlace, id, before, campRecord(camp), map[string]any{"tents_moved": len(changed)})
+	})
+	if err != nil {
+		return none, err
+	}
+	return seen(actor, camp, camp.Path()), nil
 }
 
 func (s *Camps) change(ctx context.Context, id uuid.UUID, change func(*domain.Camp) error) (Seen[*domain.Camp], error) {
@@ -212,6 +301,6 @@ func (s *Camps) List(ctx context.Context, in ListCamps) (Page[Seen[*domain.Camp]
 func campRecord(c *domain.Camp) map[string]any {
 	return map[string]any{
 		"season_id": c.SeasonID, "sector_id": c.SectorID, "region_id": c.RegionID,
-		"number": c.Number, "name": c.Name, "plan": c.Plan,
+		"number": c.Number, "name": c.Name, "plan": c.Plan, "place": c.Place,
 	}
 }

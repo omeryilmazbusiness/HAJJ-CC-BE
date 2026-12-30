@@ -26,7 +26,7 @@ func NewRegions(tx Transactor, sectors sectorStore, regions regionStore, tents p
 }
 
 // Create adds a region to a sector the caller manages.
-func (s *Regions) Create(ctx context.Context, sectorID uuid.UUID, attrs domain.RegionAttributes) (Seen[*domain.Region], error) {
+func (s *Regions) Create(ctx context.Context, sectorID uuid.UUID, attrs domain.RegionAttributes, center *domain.GeoPoint) (Seen[*domain.Region], error) {
 	var none Seen[*domain.Region]
 	actor, err := caller(ctx)
 	if err != nil {
@@ -48,6 +48,11 @@ func (s *Regions) Create(ctx context.Context, sectorID uuid.UUID, attrs domain.R
 		if region, err = domain.NewRegion(id, sector, attrs, s.now()); err != nil {
 			return err
 		}
+		if center != nil {
+			if err := region.SetCenter(center, s.now()); err != nil {
+				return err
+			}
+		}
 		if err := s.regions.Insert(ctx, region); err != nil {
 			return err
 		}
@@ -60,6 +65,15 @@ func (s *Regions) Create(ctx context.Context, sectorID uuid.UUID, attrs domain.R
 }
 
 func (s *Regions) Update(ctx context.Context, id uuid.UUID, attrs domain.RegionAttributes) (Seen[*domain.Region], error) {
+	return s.change(ctx, id, didUpdate, func(r *domain.Region) error { return r.Update(attrs, s.now()) })
+}
+
+// SetCenter says where the region lies on the map.
+func (s *Regions) SetCenter(ctx context.Context, id uuid.UUID, center domain.GeoPoint) (Seen[*domain.Region], error) {
+	return s.change(ctx, id, didPlace, func(r *domain.Region) error { return r.SetCenter(&center, s.now()) })
+}
+
+func (s *Regions) change(ctx context.Context, id uuid.UUID, did string, change func(*domain.Region) error) (Seen[*domain.Region], error) {
 	var none Seen[*domain.Region]
 	actor, err := caller(ctx)
 	if err != nil {
@@ -75,7 +89,7 @@ func (s *Regions) Update(ctx context.Context, id uuid.UUID, attrs domain.RegionA
 		}
 		before := regionRecord(region)
 		beforeCode := region.Code
-		if err := region.Update(attrs, s.now()); err != nil {
+		if err := change(region); err != nil {
 			return err
 		}
 		if err := s.regions.Update(ctx, region); err != nil {
@@ -86,7 +100,7 @@ func (s *Regions) Update(ctx context.Context, id uuid.UUID, attrs domain.RegionA
 				return err
 			}
 		}
-		return s.record(ctx, actor, entityRegion, didUpdate, id, before, regionRecord(region), nil)
+		return s.record(ctx, actor, entityRegion, did, id, before, regionRecord(region), nil)
 	})
 	if err != nil {
 		return none, err
@@ -162,5 +176,5 @@ func (s *Regions) List(ctx context.Context, in ListRegions) (Page[Seen[*domain.R
 }
 
 func regionRecord(r *domain.Region) map[string]any {
-	return map[string]any{"sector_id": r.SectorID, "code": r.Code, "name": r.Name, "country_code": r.CountryCode}
+	return map[string]any{"sector_id": r.SectorID, "code": r.Code, "name": r.Name, "country_code": r.CountryCode, "center": r.Center}
 }

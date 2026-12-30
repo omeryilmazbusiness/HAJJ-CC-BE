@@ -919,6 +919,35 @@ func (r *Tents) LockNumbers(ctx context.Context, campID uuid.UUID) (map[int]uuid
 	return ids, err
 }
 
+func (r *Camps) LockPlaces(ctx context.Context, seasonID, sectorID uuid.UUID) ([]*domain.Camp, error) {
+	camps, err := r.List(ctx, app.CampFilter{Visible: scope.All(), SeasonID: seasonID, SectorID: sectorID, Limit: len(r.s.camps) + 1})
+	return slices.DeleteFunc(camps, func(c *domain.Camp) bool { return c.Place == nil }), err
+}
+
+func (r *Tents) LockStanding(ctx context.Context, campID uuid.UUID) ([]domain.StandingTent, error) {
+	tents, err := r.List(ctx, app.TentFilter{Visible: scope.All(), CampID: campID, Limit: len(r.s.tents) + 1})
+	out := make([]domain.StandingTent, len(tents))
+	for i, t := range tents {
+		out[i], _ = t.Standing()
+	}
+	return out, err
+}
+
+func (r *Tents) Move(ctx context.Context, tents []domain.StandingTent, at time.Time) error {
+	_, done, err := r.s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	for _, m := range tents {
+		t := r.s.tents[m.ID]
+		t.Coordinates.Lat, t.Coordinates.Lng = m.At.Lat, m.At.Lng
+		t.Scene.Position, t.Scene.HasPosition, t.Scene.RotationY, t.UpdatedAt = m.ScenePosition, true, m.RotationY, at
+		r.s.tents[m.ID] = t
+	}
+	return nil
+}
+
 // --- contractors ------------------------------------------------------------
 
 // Contractors stands in for the contractors table.

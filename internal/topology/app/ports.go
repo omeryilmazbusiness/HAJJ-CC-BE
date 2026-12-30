@@ -183,6 +183,10 @@ type (
 		Update(ctx context.Context, c *domain.Camp) error
 		Delete(ctx context.Context, id uuid.UUID) error
 		List(ctx context.Context, f CampFilter) ([]*domain.Camp, error)
+		// LockPlaces returns the camps of the season in the sector that have
+		// a place. No other place can be stored there until the transaction
+		// ends.
+		LockPlaces(ctx context.Context, seasonID, sectorID uuid.UUID) ([]*domain.Camp, error)
 	}
 	tentStore interface {
 		Insert(ctx context.Context, t *domain.Tent) error
@@ -205,6 +209,10 @@ type (
 		ReplaceItems(ctx context.Context, tents map[uuid.UUID]domain.Items) error
 		// LockNumbers locks the tents of a camp and returns them by number.
 		LockNumbers(ctx context.Context, campID uuid.UUID) (map[int]uuid.UUID, error)
+		// LockStanding locks the tents of a camp and returns where they stand.
+		LockStanding(ctx context.Context, campID uuid.UUID) ([]domain.StandingTent, error)
+		// Move stores where the tents stand, and nothing else of them.
+		Move(ctx context.Context, tents []domain.StandingTent, at time.Time) error
 	}
 	// placeCodeRewriter keeps resolvable tent codes in step when a sector or
 	// region place code changes. Codes are denormalized onto each tent.
@@ -242,6 +250,7 @@ const (
 	didClose    = ".closed"
 	didSetLogo  = ".logo_changed"
 	didDropLogo = ".logo_removed"
+	didPlace    = ".placed"
 	didImport   = ".tents_imported"
 )
 
