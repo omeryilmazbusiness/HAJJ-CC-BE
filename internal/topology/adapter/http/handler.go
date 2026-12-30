@@ -83,13 +83,16 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("PUT /api/v1/camps/{id}", authz.TopologyManage, h.updateCamp)
 	write("DELETE /api/v1/camps/{id}", authz.TopologyManage, h.deleteCamp)
 	write("POST /api/v1/camps/{id}/tents/import", authz.TopologyManage, h.importTents)
+	write("PUT /api/v1/camps/{id}/tents/items", authz.TopologyManage, h.setCampItems)
 
 	read("GET /api/v1/tents", h.listTents)
 	read("GET /api/v1/tents/brief", h.listTentsBrief)
+	read("GET /api/v1/tents/site", h.listTentsOnSite)
 	read("GET /api/v1/tents/{id}", h.getTent)
 	write("POST /api/v1/tents", authz.TopologyManage, h.createTent)
 	write("PUT /api/v1/tents/{id}", authz.TopologyManage, h.updateTent)
 	write("DELETE /api/v1/tents/{id}", authz.TopologyManage, h.deleteTent)
+	write("PUT /api/v1/tents/{id}/items", authz.TopologyManage, h.setTentItems)
 
 	read("GET /api/v1/contractors", h.listContractors)
 	read("GET /api/v1/contractors/{id}", h.getContractor)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -938,6 +939,84 @@ func TestInsertAll(t *testing.T) {
 	if err := f.try(tr.tenant, func(ctx context.Context) error { return f.tents.InsertAll(ctx, gone) }); !errors.Is(err, domain.ErrCampNotFound) {
 		t.Errorf("an import into a camp that is gone: %v", err)
 	}
+}
+
+func TestThingsInTents(t *testing.T) {
+	f := setup(t)
+	tr := f.tree()
+	rows := []domain.TentAttributes{privateTent(1, "C-1"), privateTent(2, "C-2"), privateTent(3, "C-3")}
+	rows[0].Scene3D = &domain.Scene3D{ModelRef: "A1", Position: [3]float64{12.5, 0, -3}, HasPosition: true, RotationY: 90}
+	tents, err := domain.NewTents(tr.campC, placeOf(tr.mina, tr.indonesia, tr.campC), rows, func() (uuid.UUID, error) { return uuid.NewV7() }, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := domain.Items{"sofa_beds": 20, "carpet_m2": 64, "cooling_btu": 412500}
+	var ids map[int]uuid.UUID
+	f.in(tr.tenant, func(ctx context.Context) error {
+		if err := f.tents.InsertAll(ctx, tents); err != nil {
+			return err
+		}
+		if ids, err = f.tents.LockNumbers(ctx, tr.campC.ID); err != nil {
+			return err
+		}
+		return f.tents.ReplaceItems(ctx, map[uuid.UUID]domain.Items{ids[1]: {"door": 9}, ids[2]: same})
+	})
+	f.in(tr.tenant, func(ctx context.Context) error {
+		return f.tents.ReplaceItems(ctx, map[uuid.UUID]domain.Items{ids[1]: same})
+	})
+	f.in(tr.tenant, func(ctx context.Context) error {
+		site, err := f.tents.Site(ctx, scope.All())
+		if err != nil {
+			return err
+		}
+		if len(site.Sets) != 2 {
+			t.Errorf("%d different lists, want the shared one and the empty one: %v", len(site.Sets), site.Sets)
+		}
+		seen := 0
+		for _, tent := range site.Tents {
+			if tent.CampID != tr.campC.ID {
+				continue
+			}
+			seen++
+			want := same
+			if tent.Number == 3 {
+				want = domain.Items{}
+			}
+			if !maps.Equal(site.Sets[tent.Set], want) {
+				t.Errorf("tent %d holds %v", tent.Number, site.Sets[tent.Set])
+			}
+			if tent.Number == 1 && (!slices.Equal(tent.Position, []float64{12.5, 0, -3}) || tent.RotationY != 90) || tent.Number == 2 && tent.Position != nil {
+				t.Errorf("tent %d stands at %v, turned by %v", tent.Number, tent.Position, tent.RotationY)
+			}
+		}
+		if seen != 3 {
+			t.Errorf("%d tents of camp C", seen)
+		}
+		held, err := f.tents.Items(ctx, ids[1])
+		if err != nil || !maps.Equal(held, same) {
+			t.Errorf("held %v, %v", held, err)
+		}
+		return nil
+	})
+	// A removed tent takes the list with it, and another company reaches none.
+	f.in(uuid.New(), func(ctx context.Context) error {
+		if held, err := f.tents.Items(ctx, ids[1]); err != nil || len(held) != 0 {
+			t.Errorf("another company sees %v, %v", held, err)
+		}
+		return f.tents.ReplaceItems(ctx, map[uuid.UUID]domain.Items{ids[1]: {"door": 1}})
+	})
+	f.in(tr.tenant, func(ctx context.Context) error {
+		if held, _ := f.tents.Items(ctx, ids[1]); !maps.Equal(held, same) {
+			t.Errorf("another company changed the list to %v", held)
+		}
+		if err := f.tents.Delete(ctx, ids[1]); err != nil {
+			return err
+		}
+		if held, err := f.tents.Items(ctx, ids[1]); err != nil || len(held) != 0 {
+			t.Errorf("a removed tent still holds %v, %v", held, err)
+		}
+		return nil
+	})
 }
 
 func TestInsertAllOfAWholeCamp(t *testing.T) {

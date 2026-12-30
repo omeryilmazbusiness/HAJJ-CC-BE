@@ -48,6 +48,8 @@ type AssetStore interface {
 	Update(ctx context.Context, a *domain.SiteAsset) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.SiteAsset, error)
 	ListByTent(ctx context.Context, tentID uuid.UUID) ([]*domain.SiteAsset, error)
+	// Remove deletes the things with these codes and their labels, and says how many there were.
+	Remove(ctx context.Context, tentID uuid.UUID, localCodes []string) (int, error)
 }
 
 // PlaceDirectory loads coded place snapshots for QR issuance (ported from topology).
@@ -274,6 +276,35 @@ func (s *QRService) ImportAssets(ctx context.Context, tentID uuid.UUID, rows []d
 		return nil, err
 	}
 	return out, nil
+}
+
+// MaxRemoved bounds how many things leave a tent at once.
+const MaxRemoved = 1000
+
+// RemoveAssets takes things out of a tent. Their stickers stop working. A
+// code nothing in the tent carries is passed over, so that a removal can be
+// repeated.
+func (s *QRService) RemoveAssets(ctx context.Context, tentID uuid.UUID, localCodes []string) (int, error) {
+	actor, err := requireQRManager(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(localCodes) == 0 || len(localCodes) > MaxRemoved {
+		return 0, domain.ErrAssetInvalid.WithFields(map[string]string{"local_codes": fmt.Sprintf("must hold between 1 and %d codes", MaxRemoved)})
+	}
+	removed := 0
+	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
+		_, path, err := s.places.TentPlace(ctx, tentID)
+		if err != nil {
+			return err
+		}
+		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
+			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
+		}
+		removed, err = s.assets.Remove(ctx, tentID, localCodes)
+		return err
+	})
+	return removed, err
 }
 
 // ListAssets returns equipment in a tent the caller can see.

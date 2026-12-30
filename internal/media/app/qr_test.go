@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -66,6 +67,17 @@ func TestEnsureTentLabelsIdempotentAndAssetLocation(t *testing.T) {
 	if label.Purpose != domain.PurposeAsset || label.PlaceCode != asset.PlaceCode {
 		t.Fatalf("label %+v", label)
 	}
+	defer func() {
+		if _, err := svc.RemoveAssets(ctx, tentID, nil); err == nil {
+			t.Error("removing nothing must be refused")
+		}
+		if n, err := svc.RemoveAssets(ctx, tentID, []string{"AC-01", "AC-02"}); err != nil || n != 1 {
+			t.Errorf("removed %d, %v", n, err)
+		}
+		if left, err := svc.ListAssets(ctx, tentID); err != nil || len(left) != 0 {
+			t.Errorf("left %v, %v", left, err)
+		}
+	}()
 	resolved, err := svc.Resolve(ctx, label.Token)
 	if err != nil || resolved.Revoked || resolved.Asset == nil {
 		t.Fatalf("resolve: %+v %v", resolved, err)
@@ -222,6 +234,11 @@ func (m *memAssets) FindByID(_ context.Context, id uuid.UUID) (*domain.SiteAsset
 }
 func (m *memAssets) ListByTent(_ context.Context, tentID uuid.UUID) ([]*domain.SiteAsset, error) {
 	return m.byTent[tentID], nil
+}
+func (m *memAssets) Remove(_ context.Context, tentID uuid.UUID, codes []string) (int, error) {
+	before := len(m.byTent[tentID])
+	m.byTent[tentID] = slices.DeleteFunc(m.byTent[tentID], func(a *domain.SiteAsset) bool { return slices.Contains(codes, a.LocalCode) })
+	return before - len(m.byTent[tentID]), nil
 }
 
 type memStore struct{ puts atomic.Int64 }
