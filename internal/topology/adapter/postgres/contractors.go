@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	contractorColumns        = "id, tenant_id, name, status, created_at, updated_at"
+	contractorColumns        = "id, tenant_id, name, status, created_at, updated_at, logo_key"
 	contractorNameConstraint = "contractors_name_key"
 )
 
@@ -32,8 +32,8 @@ func (r *ContractorRepository) Insert(ctx context.Context, c *domain.Contractor)
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO contractors ("+contractorColumns+") VALUES ($1, $2, $3, $4, $5, $6)",
-		c.ID, c.TenantID, c.Name, string(c.Status), c.CreatedAt, c.UpdatedAt)
+	_, err = q.Exec(ctx, "INSERT INTO contractors ("+contractorColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7)",
+		c.ID, c.TenantID, c.Name, string(c.Status), c.CreatedAt, c.UpdatedAt, c.LogoKey)
 	switch {
 	case pg.IsUniqueViolation(err, contractorNameConstraint):
 		return domain.ErrContractorNameTaken
@@ -64,6 +64,22 @@ func (r *ContractorRepository) Update(ctx context.Context, c *domain.Contractor)
 	case err != nil:
 		return fmt.Errorf("update contractor: %w", err)
 	case tag.RowsAffected() == 0:
+		return domain.ErrContractorNotFound
+	}
+	return nil
+}
+
+// UpdateLogo persists where the logo stands.
+func (r *ContractorRepository) UpdateLogo(ctx context.Context, c *domain.Contractor) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := q.Exec(ctx, "UPDATE contractors SET logo_key = $2, updated_at = $3 WHERE id = $1", c.ID, c.LogoKey, c.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("update contractor logo: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
 		return domain.ErrContractorNotFound
 	}
 	return nil
@@ -112,7 +128,7 @@ func (r *ContractorRepository) findOne(ctx context.Context, query string, id uui
 func scanContractor(row pgx.Row) (*domain.Contractor, error) {
 	var c domain.Contractor
 	var status string
-	if err := row.Scan(&c.ID, &c.TenantID, &c.Name, &status, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.TenantID, &c.Name, &status, &c.CreatedAt, &c.UpdatedAt, &c.LogoKey); err != nil {
 		return nil, err
 	}
 	c.Status = domain.ContractorStatus(status)

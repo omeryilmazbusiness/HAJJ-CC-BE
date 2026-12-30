@@ -80,6 +80,7 @@ func TestLoadOverrides(t *testing.T) {
 		"AWS_DEFAULT_REGION":    "auto",
 		"REDIS_URL":             "redis://127.0.0.1:6379/0",
 		"TURNSTILE_SECRET":      "test-turnstile-secret",
+		"TURNSTILE_SITE_KEY":    "test-turnstile-site-key",
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -279,6 +280,15 @@ func TestPasswordMailNeedsAnAccountAndAnAddress(t *testing.T) {
 	for _, name := range []string{"SSO_ALLOW_INSECURE", "GMAIL_URL"} {
 		if _, err := config.Load(required(map[string]string{"APP_ENV": "production", name: "true"})); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s in production: %v", name, err)
+		}
+	}
+}
+
+func TestTurnstileKeysGoTogether(t *testing.T) {
+	for _, only := range []string{"TURNSTILE_SECRET", "TURNSTILE_SITE_KEY"} {
+		_, err := config.Load(required(map[string]string{only: "x"}))
+		if err == nil || !strings.Contains(err.Error(), "TURNSTILE_SECRET and TURNSTILE_SITE_KEY must be set together") {
+			t.Errorf("only %s: %v", only, err)
 		}
 	}
 }

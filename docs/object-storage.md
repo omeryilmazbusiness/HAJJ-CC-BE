@@ -14,6 +14,7 @@ tenants/{tenant_uuid}/
   media/photos/{yyyy}/{mm}/{object_id}.{ext}              # general photos
   media/documents/{yyyy}/{mm}/{object_id}.{ext}           # PDFs, scans, plans
   users/{user_id}/photo/{object_id}.jpg                   # profile photos, made by the API
+  contractors/{contractor_id}/logo/{object_id}.png        # contractor logos, made by the API
     qr/labels/{label_id}.png                                # QR label PNGs
   exports/{yyyy}/{mm}/{job_id}/{filename}                 # generated reports
 
@@ -34,6 +35,11 @@ turns it upright, cuts the middle square, scales it to 512 px and writes a new
 JPEG, so the place, the camera and anything hidden in the file are gone. The
 photo before it is deleted. Links are in `photo_url` and last as long as the
 other download links.
+
+Logos of contractors go the same way through `PUT /api/v1/contractors/{id}/logo`.
+The API cuts the empty border off and centres the mark on a square PNG of
+512 px: on its own ground, or on white (a light mark on dark) when it has none.
+The address is in `logo_url`.
 
 When the bucket is configured, evidence attach also `HeadObject`s the key and
 refuses keys outside `tenants/{caller.tenant}/work/evidence/{task}/{unit}/…`.

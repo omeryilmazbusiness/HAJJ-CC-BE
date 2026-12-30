@@ -216,7 +216,10 @@ type (
 		Insert(ctx context.Context, c *domain.Contractor) error
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error)
 		LockByID(ctx context.Context, id uuid.UUID) (*domain.Contractor, error)
+		// Update persists the name and the status.
 		Update(ctx context.Context, c *domain.Contractor) error
+		// UpdateLogo persists where the logo stands.
+		UpdateLogo(ctx context.Context, c *domain.Contractor) error
 		Delete(ctx context.Context, id uuid.UUID) error
 		List(ctx context.Context, f ContractorFilter) ([]*domain.Contractor, error)
 	}
@@ -237,6 +240,8 @@ const (
 	didDelete   = ".deleted"
 	didActivate = ".activated"
 	didClose    = ".closed"
+	didSetLogo  = ".logo_changed"
+	didDropLogo = ".logo_removed"
 	didImport   = ".tents_imported"
 )
 
