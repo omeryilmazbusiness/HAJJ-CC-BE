@@ -81,7 +81,7 @@ type (
 		Execute(ctx context.Context, cmd app.ChangePasswordCommand) error
 	}
 	resetRequester interface {
-		Execute(ctx context.Context, identifier string) error
+		Execute(ctx context.Context, cmd app.RequestResetCommand) error
 	}
 	passwordResetter interface {
 		Execute(ctx context.Context, cmd app.ResetPasswordCommand) error
@@ -239,11 +239,13 @@ func (h *PasswordResetHandler) Register(mux *http.ServeMux, g Guards) {
 
 type forgotPasswordRequest struct {
 	Identifier string `json:"identifier"`
+	Locale     string `json:"locale"`
 }
 
 type resetPasswordRequest struct {
 	Token       string `json:"token"`
 	NewPassword string `json:"new_password"`
+	Locale      string `json:"locale"`
 }
 
 // handleForgot always answers 202, whether or not the identifier is known.
@@ -252,7 +254,7 @@ func (h *PasswordResetHandler) handleForgot(w http.ResponseWriter, r *http.Reque
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if err := h.request.Execute(r.Context(), req.Identifier); err != nil {
+	if err := h.request.Execute(r.Context(), app.RequestResetCommand(req)); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -264,7 +266,7 @@ func (h *PasswordResetHandler) handleReset(w http.ResponseWriter, r *http.Reques
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	err := h.reset.Execute(r.Context(), app.ResetPasswordCommand{Token: req.Token, NewPassword: req.NewPassword})
+	err := h.reset.Execute(r.Context(), app.ResetPasswordCommand(req))
 	if err != nil {
 		return err
 	}

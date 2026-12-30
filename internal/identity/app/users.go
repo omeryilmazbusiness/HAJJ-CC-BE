@@ -70,6 +70,10 @@ type (
 	resetCanceller interface {
 		DeleteForUser(ctx context.Context, userID uuid.UUID) error
 	}
+	accountUnlinker interface {
+		// Unlink forgets which company account the user signs in with.
+		Unlink(ctx context.Context, userID uuid.UUID) error
+	}
 )
 
 // UserFilter narrows the list of users. Visible is set by the use case from
@@ -121,6 +125,7 @@ type StaffDeps struct {
 	Roles     assignmentStore
 	Sessions  sessionEnder
 	Resets    resetCanceller
+	Links     accountUnlinker
 	Directory ScopeDirectory
 	Hasher    PasswordHasher
 	Log       audit.Recorder
@@ -130,7 +135,7 @@ type StaffDeps struct {
 type staff struct{ StaffDeps }
 
 func newStaff(deps StaffDeps) (staff, error) {
-	if deps.Tx == nil || deps.Users == nil || deps.Roles == nil || deps.Sessions == nil || deps.Resets == nil ||
+	if deps.Tx == nil || deps.Users == nil || deps.Roles == nil || deps.Sessions == nil || deps.Resets == nil || deps.Links == nil ||
 		deps.Directory == nil || deps.Hasher == nil || deps.Log == nil || deps.Now == nil {
 		return staff{}, errors.New("identity: user management needs every one of its ports")
 	}
@@ -421,12 +426,22 @@ func (uc *UpdateUser) Execute(ctx context.Context, userID uuid.UUID, profile dom
 			return err
 		}
 		now := uc.Now()
-		before := userRecord(user)
+		before, oldEmail := userRecord(user), user.Email()
 		if err := user.UpdateProfile(profile, now); err != nil {
 			return err
 		}
 		if err := uc.Users.UpdateProfile(ctx, user); err != nil {
 			return err
+		}
+		if user.Email() != oldEmail {
+			// Whoever holds the old address must not get in any more, with a
+			// link sent there or with the company account behind it.
+			if err := uc.Resets.DeleteForUser(ctx, userID); err != nil {
+				return err
+			}
+			if err := uc.Links.Unlink(ctx, userID); err != nil {
+				return err
+			}
 		}
 		out = details(actor, user, held)
 		return uc.Log.Record(ctx, audit.Entry{
@@ -537,6 +552,11 @@ func (uc *ResetUserPassword) Execute(ctx context.Context, userID uuid.UUID) (str
 		}
 		// A reset link requested earlier must not outlive this reset.
 		if err := uc.Resets.DeleteForUser(ctx, userID); err != nil {
+			return err
+		}
+		// It is also the way back in for somebody whose company account was
+		// made anew: the next sign-in links it.
+		if err := uc.Links.Unlink(ctx, userID); err != nil {
 			return err
 		}
 		return uc.Log.Record(ctx, audit.Entry{

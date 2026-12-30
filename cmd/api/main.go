@@ -33,6 +33,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/argon2id"
 	identityhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/http"
 	identityjwt "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/jwt"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/oidc"
 	identitypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/postgres"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/resetlog"
 	identityapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/app"
@@ -52,6 +53,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/secretbox"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/turnstile"
 	qmshttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/http"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/mediaupload"
@@ -225,6 +227,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	).Register(mux, guards)
 
 	// --- support ---
+	mailClient := newGmail(cfg.Support)
 	if !cfg.Support.Enabled() {
 		log.Warn("SUPPORT_EMAIL_TO or a GMAIL_* value is not set: support messages are refused with support_unavailable")
 	}
@@ -232,7 +235,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	// user: a whole office can sit behind one address.
 	supportLimiter := httpx.NewRateLimiter(1, 5, time.Now)
 	supporthttp.NewHandler(rsp,
-		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support)),
+		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support, mailClient)),
 	).Register(mux, guards.Tenant, guards.Authenticated, httpx.RateLimit(rsp, supportLimiter, supporthttp.ByUser))
 
 	// --- media / object storage (Railway Buckets) ---
@@ -449,8 +452,9 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 
 	// --- identity: user management, which needs to know the tree ---
 	resets := identitypg.NewResetRepository(db)
+	ssoStore := identitypg.NewSSORepository(db)
 	staffDeps := identityapp.StaffDeps{
-		Tx: db, Users: users, Roles: roles, Sessions: sessions, Resets: resets,
+		Tx: db, Users: users, Roles: roles, Sessions: sessions, Resets: resets, Links: ssoStore,
 		Directory: scopeDirectory{nodes: locator},
 		Hasher:    hasher, Log: auditLog, Now: time.Now,
 	}
@@ -466,16 +470,44 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	identityhttp.NewUserHandler(rsp, staff, mediaUploads).Register(mux, guards)
 	identityhttp.NewPhotoHandler(rsp, photos, mediaUploads).Register(mux, guards, limitPictures)
 
+	var resetSender identityapp.PasswordResetSender
 	switch cfg.Auth.PasswordResetDelivery {
 	case config.ResetDeliveryLog:
 		log.Warn("password reset tokens are written to the log: development only")
-		identityhttp.NewPasswordResetHandler(rsp,
-			identityapp.NewRequestPasswordReset(db, users, resets, resetlog.New(log), auditLog, policy, time.Now),
-			identityapp.NewResetPassword(db, users, resets, sessions, hasher, auditLog, time.Now),
-		).Register(mux, guards)
+		resetSender = resetlog.New(log)
+	case config.ResetDeliveryEmail:
+		resetSender = passwordMailer{client: mailClient, webApp: cfg.AppBaseURL, log: log, pause: 2 * time.Second}
 	default:
 		log.Info("PASSWORD_RESET_DELIVERY is not set: self-service password reset is disabled")
 	}
+	if resetSender != nil {
+		identityhttp.NewPasswordResetHandler(rsp,
+			identityapp.NewRequestPasswordReset(db, users, resets, resetSender, auditLog, policy, time.Now),
+			identityapp.NewResetPassword(db, users, resets, sessions, hasher, resetSender, auditLog, time.Now),
+		).Register(mux, guards)
+	}
+
+	// --- identity: sign-in with the account of the company ---
+	ssoDeps := identityapp.SSODeps{
+		Tx: db, Store: ssoStore, Users: users, Login: login, Gateway: oidc.New(cfg.SSOAllowInsecure, time.Now),
+		AllowInsecure: cfg.SSOAllowInsecure, Audit: auditLog, Log: log, Now: time.Now,
+		RedirectURI: func(slug string) string {
+			if cfg.AppBaseURL == "" {
+				return ""
+			}
+			return webAppURL(cfg.AppBaseURL, slug) + "/sso/callback"
+		},
+	}
+	if cfg.SecretsKey != "" {
+		box, err := secretbox.New(cfg.SecretsKey)
+		if err != nil {
+			return nil, err
+		}
+		ssoDeps.Box = box
+	} else {
+		log.Info("SECRETS_KEY is not set: company sign-in is disabled")
+	}
+	identityhttp.NewSSOHandler(rsp, identityapp.NewSSO(ssoDeps), resetSender != nil).Register(mux, guards)
 
 	// --- control plane ---
 	if cfg.PlatformAPIKey == "" {
