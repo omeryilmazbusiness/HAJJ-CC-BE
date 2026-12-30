@@ -306,6 +306,7 @@ type evidenceResponse struct {
 	Kind        string    `json:"kind"`
 	ObjectKey   string    `json:"object_key"`
 	ContentType string    `json:"content_type"`
+	URL         string    `json:"url"`
 	UploadedBy  uuid.UUID `json:"uploaded_by"`
 	CreatedAt   time.Time `json:"created_at"`
 }
@@ -371,7 +372,7 @@ func toUnit(u *domain.TaskUnit) unitResponse {
 func toEvidence(e *domain.TaskEvidence) evidenceResponse {
 	return evidenceResponse{
 		ID: e.ID, TaskID: e.TaskID, UnitID: e.UnitID, Kind: e.Kind, ObjectKey: e.ObjectKey,
-		ContentType: e.ContentType, UploadedBy: e.UploadedBy, CreatedAt: e.CreatedAt,
+		ContentType: e.ContentType, URL: e.URL, UploadedBy: e.UploadedBy, CreatedAt: e.CreatedAt,
 	}
 }
 

@@ -12,12 +12,13 @@ type Progress struct {
 	Limits  []SectorLimits
 }
 
-// PlaceProgress adds up one programme in one camp. Work for a whole region or
+// PlaceProgress adds up one programme in one camp, or in one tent when asked
+// for. Work for a whole region or
 // sector stands without the levels below it.
 type PlaceProgress struct {
-	SectorID, RegionID, CampID uuid.UUID
-	Program                    string
-	Total, Done                int
+	SectorID, RegionID, CampID, TentID uuid.UUID
+	Program                            string
+	Total, Done                        int
 }
 
 // SectorHistory is how one programme stood on each of the last days, the

@@ -170,14 +170,6 @@ func TestProgress(t *testing.T) {
 	add(tenant, gpm, domain.ProgramCustom, 9, 1, 1, false)        // no programme
 	add(elsewhere, other, domain.ProgramCahiziye, 9, 1, 1, false) // another company
 
-	var got *domain.Progress
-	if err := db.WithinTenantTx(ctx, tenant, func(ctx context.Context) error {
-		var err error
-		got, err = tasks.Progress(ctx, scope.All(), now)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	want := &domain.Progress{
 		Places: []domain.PlaceProgress{{Program: domain.ProgramCahiziye, Total: 4, Done: 2}, {Program: domain.ProgramImtithal, Total: 1}},
 		History: []domain.SectorHistory{
@@ -186,7 +178,17 @@ func TestProgress(t *testing.T) {
 		},
 		Limits: []domain.SectorLimits{{Due: 3, InTime: 1}},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("progress\n got %+v\nwant %+v", got, want)
+	for _, byTent := range []bool{false, true} {
+		var got *domain.Progress
+		if err := db.WithinTenantTx(ctx, tenant, func(ctx context.Context) error {
+			var err error
+			got, err = tasks.Progress(ctx, scope.All(), now, byTent)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("progress, by tent %v\n got %+v\nwant %+v", byTent, got, want)
+		}
 	}
 }

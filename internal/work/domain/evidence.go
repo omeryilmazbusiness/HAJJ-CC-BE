@@ -30,6 +30,8 @@ type TaskEvidence struct {
 	ContentType string
 	UploadedBy  uuid.UUID
 	CreatedAt   time.Time
+	// URL is a signed link to look at it, filled in when evidence is listed.
+	URL string
 }
 
 // NewTaskEvidence validates and builds an evidence row for a unit.

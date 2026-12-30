@@ -91,6 +91,7 @@ Staff: `open` → `acknowledged` → `in_progress` → `resolved` → `closed`
 also `blocked` and `rejected` (including failed verification).
 
 - `submit` (camp manager): work is done, with 1 to 3 photos and at most one video → `resolved`, which people see as "In review".
+- Staff report with `POST /api/v1/qms/issues` and may name the thing in `item` (`ac_unit`, `water_point`, …), as a QR report does.
 - `approve` (GPM): → `closed`. `return` (GPM, with an explanation): → `in_progress`.
 - `block` (with a reason): cannot be solved here → `blocked`, waits for the next level in `held_by`:
   region supervisor, sector GM, GPM. A level that nobody holds at the place is left out.
@@ -99,3 +100,5 @@ also `blocked` and `rejected` (including failed verification).
 
 Every step is a row in `qms_issue_log` (append only) and in the audit log. Pictures carry the number of the
 submission they belong to; 0 is the report itself. Issues have a `number` per company for people to say.
+
+A person sees who is above them (name, phone, photo) with `GET /api/v1/me/superiors`, nearest first.

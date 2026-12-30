@@ -334,7 +334,7 @@ func DefaultRoles() []RoleTemplate {
 			Level: 35, ScopeType: ScopeRegion,
 			Permissions: []authz.Permission{authz.TaskReadSubtree, authz.TaskVerify, authz.ChecklistSubmit}},
 		{Name: "Camp Manager", Description: "Manages one camp, its tents and its amirs.",
-			Level: 40, ScopeType: ScopeCamp, Permissions: append(slices.Clone(ops), authz.QRManage, authz.QMSIssueManage)},
+			Level: 40, ScopeType: ScopeCamp, Permissions: append(slices.Clone(ops), authz.TaskVerify, authz.QRManage, authz.QMSIssueManage)},
 		{Name: "QMS Inspector", Description: "Inspects quality and reports issues.",
 			Level: 45, ScopeType: ScopeCamp,
 			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.QMSIssueReadSubtree, authz.ChecklistSubmit, authz.MediaUpload}},
@@ -342,7 +342,7 @@ func DefaultRoles() []RoleTemplate {
 		// sees the camp around those tents, nothing else of it.
 		{Name: "Amir", Description: "Field lead of the tents assigned to them.",
 			Level: 50, ScopeType: ScopeTent,
-			Permissions: []authz.Permission{authz.QMSIssueCreate, authz.ChecklistSubmit, authz.MediaUpload}},
+			Permissions: []authz.Permission{authz.TaskReadSubtree, authz.TaskSubmitTest, authz.QMSIssueCreate, authz.ChecklistSubmit, authz.MediaUpload}},
 		{Name: "Contractor Admin", Description: "Follows the components and issues of one contractor.",
 			Level: 60, ScopeType: ScopeContractor,
 			Permissions: []authz.Permission{authz.ContractorSelfRead}},

@@ -104,7 +104,7 @@ func newAPI(t *testing.T, opts options) *api {
 		app.NewLogoutAll(store, sessions, log, clock.Now),
 		app.NewChangePassword(store, users, sessions, hasher, log, policy, clock.Now),
 	).Register(mux, guards)
-	identityhttp.NewProfileHandler(rsp, app.NewGetProfile(store, users), a.photos).Register(mux, guards)
+	identityhttp.NewProfileHandler(rsp, app.NewGetProfile(store, users), app.NewGetSuperiors(store, users), a.photos).Register(mux, guards)
 	staffDeps := app.StaffDeps{
 		Tx: store, Users: users, Roles: roles, Sessions: sessions, Resets: resets, Links: store.Links(), Directory: store.Directory(),
 		Hasher: hasher, Log: log, Now: clock.Now,

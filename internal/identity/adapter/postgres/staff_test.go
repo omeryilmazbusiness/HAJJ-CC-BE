@@ -801,3 +801,59 @@ func TestTentRolesCanBeStored(t *testing.T) {
 		return nil
 	})
 }
+
+// --- superiors --------------------------------------------------------------------
+
+func TestListSuperiors(t *testing.T) {
+	f := setup(t)
+	s := staffed{tree: f.tree()}
+	const manage = "qms.issue.manage"
+	gpm, gm := f.scopedRole(s.tenant, "GPM", 10, scope.Company, manage), f.scopedRole(s.tenant, "Sector GM", 20, scope.Sector, manage)
+	supervisor := f.scopedRole(s.tenant, "Region Supervisor", 30, scope.Region, manage)
+	engineer := f.scopedRole(s.tenant, "Field Test Engineer", 35, scope.Region, "task.verify")
+	manager, amir := f.scopedRole(s.tenant, "Camp Manager", 40, scope.Camp, manage), f.scopedRole(s.tenant, "Amir", 50, scope.Tent)
+	admin := domain.NewAdminRole(uuid.Must(uuid.NewV7()), s.tenant, "Company Admin", "", time.Now())
+	f.in(s.tenant, func(ctx context.Context) error { return f.roles.Insert(ctx, admin) })
+
+	person := func(name string, role *domain.Role, path scope.Path) *domain.User {
+		u := f.user(s.tenant, name+"@example.com")
+		f.on(s.tenant, u, role, path)
+		return u
+	}
+	person("admin", admin, scope.Path{})
+	person("engineer", engineer, s.turkey)
+	person("gm-arafat", gm, s.arafat)
+	person("camp-b", manager, s.campB)
+	person("gpm", gpm, scope.Path{})
+	person("gm-mina", gm, s.mina)
+	person("supervisor", supervisor, s.turkey)
+	campA := person("camp-a", manager, s.campA)
+	lead := person("amir-a1", amir, s.a1)
+	f.on(s.tenant, lead, amir, s.a2)
+
+	for _, v := range []struct {
+		user *domain.User
+		want []string
+	}{
+		{lead, []string{"camp-a@example.com", "supervisor@example.com", "gm-mina@example.com", "gpm@example.com"}},
+		{campA, []string{"supervisor@example.com", "gm-mina@example.com", "gpm@example.com"}},
+	} {
+		f.in(s.tenant, func(ctx context.Context) error {
+			found, err := f.users.ListSuperiors(ctx, v.user.ID())
+			got := []string{}
+			for _, x := range found {
+				got = append(got, x.User.Email)
+			}
+			if err != nil || !slices.Equal(got, v.want) {
+				t.Errorf("above %s: %v, %v\nwant %v", v.user.Snapshot().Email, got, err, v.want)
+			}
+			return nil
+		})
+	}
+	f.in(pgtest.NewTenant(t), func(ctx context.Context) error {
+		if found, err := f.users.ListSuperiors(ctx, lead.ID()); err != nil || len(found) != 0 {
+			t.Errorf("another tenant sees %d superiors, %v", len(found), err)
+		}
+		return nil
+	})
+}

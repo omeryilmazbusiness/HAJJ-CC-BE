@@ -18,21 +18,57 @@ type profileReader interface {
 	Execute(ctx context.Context) (app.Profile, error)
 }
 
-// ProfileHandler serves GET /api/v1/me.
-type ProfileHandler struct {
-	rsp     *httpx.Responder
-	profile profileReader
-	links   PhotoLinks
+type superiorReader interface {
+	Execute(ctx context.Context) ([]app.Superior, error)
 }
 
-func NewProfileHandler(rsp *httpx.Responder, profile profileReader, links PhotoLinks) *ProfileHandler {
-	return &ProfileHandler{rsp: rsp, profile: profile, links: links}
+// ProfileHandler serves GET /api/v1/me and GET /api/v1/me/superiors.
+type ProfileHandler struct {
+	rsp       *httpx.Responder
+	profile   profileReader
+	superiors superiorReader
+	links     PhotoLinks
+}
+
+func NewProfileHandler(rsp *httpx.Responder, profile profileReader, superiors superiorReader, links PhotoLinks) *ProfileHandler {
+	return &ProfileHandler{rsp: rsp, profile: profile, superiors: superiors, links: links}
 }
 
 // Register mounts /me behind Session: a client needs the profile to find out
 // that the user has to change their password.
 func (h *ProfileHandler) Register(mux *http.ServeMux, g Guards) {
 	mux.Handle("GET /api/v1/me", httpx.Chain(h.rsp.Handle(h.handleMe), g.Tenant, g.Session))
+	mux.Handle("GET /api/v1/me/superiors", httpx.Chain(h.rsp.Handle(h.handleSuperiors), g.Tenant, g.Authenticated))
+}
+
+// superiorResponse is what is needed to call somebody, nothing else of the account.
+type superiorResponse struct {
+	ID        uuid.UUID `json:"id"`
+	FullName  string    `json:"full_name"`
+	Phone     *string   `json:"phone"`
+	PhotoURL  *string   `json:"photo_url"`
+	RoleName  string    `json:"role_name"`
+	Level     int       `json:"level"`
+	ScopeType string    `json:"scope_type"`
+}
+
+func (h *ProfileHandler) handleSuperiors(w http.ResponseWriter, r *http.Request) error {
+	found, err := h.superiors.Execute(r.Context())
+	if err != nil {
+		return err
+	}
+	items := make([]superiorResponse, 0, len(found))
+	for _, s := range found {
+		photo, err := photoURL(r.Context(), h.links, s.User)
+		if err != nil {
+			return err
+		}
+		items = append(items, superiorResponse{
+			ID: s.User.ID, FullName: s.User.FullName, Phone: optional(s.User.Phone), PhotoURL: photo,
+			RoleName: s.Role.RoleName, Level: s.Role.Level, ScopeType: string(s.Role.ScopeType),
+		})
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 type profileResponse struct {

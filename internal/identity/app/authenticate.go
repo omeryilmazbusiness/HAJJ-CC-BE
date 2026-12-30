@@ -130,3 +130,40 @@ func (uc *GetProfile) Execute(ctx context.Context) (Profile, error) {
 	}
 	return profile, nil
 }
+
+// Superior is somebody above a user in the line that the issues of the field go
+// up, with the role and the place that make them so.
+type Superior struct {
+	User domain.UserSnapshot
+	Role RoleGrant
+}
+
+type superiorStore interface {
+	// ListSuperiors returns the active users who manage the issues of a place
+	// around one of the user's own and are more senior there, the nearest first.
+	ListSuperiors(ctx context.Context, userID uuid.UUID) ([]Superior, error)
+}
+
+// GetSuperiors serves GET /me/superiors: whom to call. The people below are
+// listed by the user management; the ones above are not visible there.
+type GetSuperiors struct {
+	tx    Transactor
+	users superiorStore
+}
+
+func NewGetSuperiors(tx Transactor, users superiorStore) *GetSuperiors {
+	return &GetSuperiors{tx: tx, users: users}
+}
+
+func (uc *GetSuperiors) Execute(ctx context.Context) ([]Superior, error) {
+	principal, err := currentPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var found []Superior
+	err = uc.tx.WithinTenantTx(ctx, principal.TenantID, func(ctx context.Context) error {
+		found, err = uc.users.ListSuperiors(ctx, principal.UserID)
+		return err
+	})
+	return found, err
+}

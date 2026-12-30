@@ -27,7 +27,7 @@ func TestBlockSkipsLevelsNobodyHolds(t *testing.T) {
 	// The company may call and rank the role that manages everything as it likes.
 	boss := as(uuid.New(), 25, scope.Company, scope.Path{})
 
-	issue, err := domain.CreateIssue(uuid.New(), tenant, uuid.New(), "Broken AC", "", "", path, "ARF-IRQ-C1", uuid.Nil,
+	issue, err := domain.CreateIssue(uuid.New(), tenant, uuid.New(), "Broken AC", "", "", "", path, "ARF-IRQ-C1", uuid.Nil,
 		[]domain.Attachment{{ObjectKey: "a.jpg", ContentType: "image/jpeg"}}, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)

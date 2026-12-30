@@ -19,6 +19,11 @@ type ObjectGuard interface {
 	EnsureUploaded(ctx context.Context, tenantID uuid.UUID, objectKey string) error
 }
 
+// MediaLinks signs links to look at a photo.
+type MediaLinks interface {
+	Link(ctx context.Context, tenantID uuid.UUID, objectKey string) (string, error)
+}
+
 // EvidenceKeyCheck validates a work-evidence object_key layout for one unit.
 type EvidenceKeyCheck func(tenantID, taskID, unitID uuid.UUID, objectKey string) error
 
@@ -34,6 +39,7 @@ type Tasks struct {
 	places   PlaceEnumerator
 	objects  ObjectGuard
 	keyCheck EvidenceKeyCheck
+	links    MediaLinks
 	history  logStore
 }
 
@@ -52,6 +58,12 @@ func NewTasks(
 func (s *Tasks) WithObjectStore(objects ObjectGuard, keyCheck EvidenceKeyCheck) *Tasks {
 	s.objects = objects
 	s.keyCheck = keyCheck
+	return s
+}
+
+// WithMediaLinks adds a link to look at it to the evidence that is listed.
+func (s *Tasks) WithMediaLinks(links MediaLinks) *Tasks {
+	s.links = links
 	return s
 }
 
@@ -314,7 +326,15 @@ func (s *Tasks) ListEvidence(ctx context.Context, taskID uuid.UUID) ([]*domain.T
 		rows, err = s.evidence.ListByTask(ctx, taskID)
 		return err
 	})
-	return rows, err
+	if err != nil || s.links == nil {
+		return rows, err
+	}
+	for _, e := range rows {
+		if e.URL, err = s.links.Link(ctx, actor.TenantID, e.ObjectKey); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
 }
 
 func (s *Tasks) ListUnits(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskUnit, error) {

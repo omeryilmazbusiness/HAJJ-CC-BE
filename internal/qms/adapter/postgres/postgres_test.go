@@ -67,7 +67,7 @@ func makeIssue(t *testing.T, tenantID, reporterID uuid.UUID, path scope.Path, ti
 	t.Helper()
 	now := time.Now().UTC()
 	iss, err := domain.CreateIssue(
-		uuid.New(), tenantID, reporterID, title, "details", severity,
+		uuid.New(), tenantID, reporterID, title, "details", severity, "",
 		path, "ARF-IRQ-C01-T001", uuid.Nil,
 		[]domain.Attachment{{
 			ID: uuid.New(), TenantID: tenantID,

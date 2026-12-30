@@ -56,6 +56,7 @@ type createRequest struct {
 	Title       string      `json:"title"`
 	Description string      `json:"description"`
 	Severity    string      `json:"severity"`
+	Item        string      `json:"item"`
 	ScopeKind   string      `json:"scope_kind"`
 	ScopeID     uuid.UUID   `json:"scope_id"`
 	AssetID     *uuid.UUID  `json:"asset_id"`
@@ -73,7 +74,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	cmd := app.CreateCommand{
-		Title: req.Title, Description: req.Description, Severity: req.Severity,
+		Title: req.Title, Description: req.Description, Severity: req.Severity, Item: req.Item,
 		ScopeKind: scope.Kind(req.ScopeKind), ScopeID: req.ScopeID,
 	}
 	if req.AssetID != nil {

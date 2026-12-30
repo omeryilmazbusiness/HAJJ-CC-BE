@@ -222,28 +222,72 @@ func (r *UserRepository) ListGrants(ctx context.Context, userIDs ...uuid.UUID) (
 	if err != nil {
 		return nil, fmt.Errorf("list role grants: %w", err)
 	}
-	grants, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (app.RoleGrant, error) {
-		var (
-			g                           app.RoleGrant
-			kind                        string
-			scopeID                     *uuid.UUID
-			sector, region, camp, tent_ *uuid.UUID
-		)
-		err := row.Scan(&g.AssignmentID, &g.UserID, &g.RoleID, &g.RoleName, &g.Level, &g.FullAccess, &kind, &scopeID,
-			&sector, &region, &camp, &tent_, &g.CreatedAt)
-		if err != nil {
-			return g, err
-		}
-		g.ScopeType = domain.ScopeType(kind)
-		g.ScopeID = uuidOrNil(scopeID)
-		g.Path = scope.Path{SectorID: uuidOrNil(sector), RegionID: uuidOrNil(region), CampID: uuidOrNil(camp), TentID: uuidOrNil(tent_)}
-		g.CreatedAt = g.CreatedAt.UTC()
-		return g, nil
-	})
+	grants, err := pgx.CollectRows(rows, scanGrant)
 	if err != nil {
 		return nil, fmt.Errorf("list role grants: %w", err)
 	}
 	return grants, nil
+}
+
+func scanGrant(row pgx.CollectableRow) (app.RoleGrant, error) {
+	var (
+		g                           app.RoleGrant
+		kind                        string
+		scopeID                     *uuid.UUID
+		sector, region, camp, tent_ *uuid.UUID
+	)
+	err := row.Scan(&g.AssignmentID, &g.UserID, &g.RoleID, &g.RoleName, &g.Level, &g.FullAccess, &kind, &scopeID,
+		&sector, &region, &camp, &tent_, &g.CreatedAt)
+	if err != nil {
+		return g, err
+	}
+	g.ScopeType = domain.ScopeType(kind)
+	g.ScopeID = uuidOrNil(scopeID)
+	g.Path = scope.Path{SectorID: uuidOrNil(sector), RegionID: uuidOrNil(region), CampID: uuidOrNil(camp), TentID: uuidOrNil(tent_)}
+	g.CreatedAt = g.CreatedAt.UTC()
+	return g, nil
+}
+
+// ListSuperiors walks up from the places the user holds. The administrator is
+// left out: that is an account, not somebody of the operation.
+func (r *UserRepository) ListSuperiors(ctx context.Context, userID uuid.UUID) ([]app.Superior, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, grantSelect+`
+		JOIN users u ON u.id = a.user_id AND u.status <> 'disabled'
+		WHERE a.user_id <> $1 AND NOT r.full_access AND r.scope_type <> 'contractor'
+		  AND EXISTS (SELECT 1 FROM role_permissions p WHERE p.role_id = r.id AND p.permission = $2)
+		  AND EXISTS (
+		      SELECT 1 FROM role_assignments m JOIN roles mr ON mr.id = m.role_id
+		      WHERE m.user_id = $1 AND NOT mr.full_access AND mr.scope_type <> 'contractor' AND r.level < mr.level
+		        AND (a.sector_id IS NULL OR a.sector_id = m.sector_id)
+		        AND (a.region_id IS NULL OR a.region_id = m.region_id)
+		        AND (a.camp_id IS NULL OR a.camp_id = m.camp_id)
+		        AND (a.tent_id IS NULL OR a.tent_id = m.tent_id))
+		ORDER BY r.level DESC, a.id`, userID, string(authz.QMSIssueManage))
+	if err != nil {
+		return nil, fmt.Errorf("list superiors: %w", err)
+	}
+	grants, err := pgx.CollectRows(rows, scanGrant)
+	if err != nil {
+		return nil, fmt.Errorf("list superiors: %w", err)
+	}
+	found := make([]app.Superior, 0, len(grants))
+	seen := map[uuid.UUID]bool{}
+	for _, g := range grants {
+		if seen[g.UserID] {
+			continue
+		}
+		seen[g.UserID] = true
+		user, err := r.FindByID(ctx, g.UserID)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, app.Superior{User: user.Snapshot(), Role: g})
+	}
+	return found, nil
 }
 
 // LoadPrincipal answers everything authentication needs to know about a
