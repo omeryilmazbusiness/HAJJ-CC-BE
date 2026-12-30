@@ -181,6 +181,32 @@ func (r *ResetRepository) Update(ctx context.Context, reset *domain.PasswordRese
 	return nil
 }
 
+func (r *ResetRepository) CountSince(ctx context.Context, userID uuid.UUID, since time.Time) (int, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if err := q.QueryRow(ctx, "SELECT count(*) FROM password_resets WHERE user_id = $1 AND created_at > $2", userID, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count password resets: %w", err)
+	}
+	return n, nil
+}
+
+func (r *ResetRepository) Supersede(ctx context.Context, userID uuid.UUID, now, keepSince time.Time) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, "DELETE FROM password_resets WHERE user_id = $1 AND created_at < $2", userID, keepSince); err != nil {
+		return fmt.Errorf("delete old password resets: %w", err)
+	}
+	if _, err := q.Exec(ctx, "UPDATE password_resets SET used_at = $2 WHERE user_id = $1 AND used_at IS NULL", userID, now); err != nil {
+		return fmt.Errorf("supersede password resets: %w", err)
+	}
+	return nil
+}
+
 func (r *ResetRepository) DeleteForUser(ctx context.Context, userID uuid.UUID) error {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {

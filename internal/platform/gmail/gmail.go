@@ -61,12 +61,14 @@ func New(credentials Credentials, baseURL string, now func() time.Time) *Client 
 	return c
 }
 
-// Email is a plain-text mail. Gmail sets the sender: the account itself.
+// Email is a mail in plain text, with an HTML form if there is one. Gmail
+// sets the sender: the account itself.
 type Email struct {
 	To      string
 	ReplyTo string
 	Subject string
 	Text    string
+	HTML    string
 }
 
 // Send returns nil once Gmail accepted the mail. A key that was delivered
@@ -179,12 +181,28 @@ func message(e Email) ([]byte, error) {
 		fmt.Fprintf(&b, "%s: %s\r\n", h.name, address)
 	}
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.BEncoding.Encode("utf-8", strings.NewReplacer("\r", " ", "\n", " ").Replace(e.Subject)))
-	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
-	text := base64.StdEncoding.EncodeToString([]byte(e.Text))
+	b.WriteString("MIME-Version: 1.0\r\n")
+	if e.HTML == "" {
+		part(&b, "text/plain", e.Text)
+		return b.Bytes(), nil
+	}
+	// Every part is base64, which cannot contain the boundary.
+	const boundary = "=_hajj360_part"
+	b.WriteString("Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n\r\n")
+	b.WriteString("--" + boundary + "\r\n")
+	part(&b, "text/plain", e.Text)
+	b.WriteString("--" + boundary + "\r\n")
+	part(&b, "text/html", e.HTML)
+	b.WriteString("--" + boundary + "--\r\n")
+	return b.Bytes(), nil
+}
+
+func part(b *bytes.Buffer, kind, text string) {
+	b.WriteString("Content-Type: " + kind + "; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+	text = base64.StdEncoding.EncodeToString([]byte(text))
 	for len(text) > 76 {
 		b.WriteString(text[:76] + "\r\n")
 		text = text[76:]
 	}
 	b.WriteString(text + "\r\n")
-	return b.Bytes(), nil
 }

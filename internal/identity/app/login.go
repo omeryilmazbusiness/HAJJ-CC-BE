@@ -123,7 +123,7 @@ func (uc *Login) Execute(ctx context.Context, cmd LoginCommand) (Tokens, error) 
 		if err := uc.sessions.DeleteStale(ctx, user.ID(), now.Add(-staleSessionRetention)); err != nil {
 			return err
 		}
-		tokens, err = uc.openSession(ctx, user, cmd, now)
+		tokens, err = uc.openSession(ctx, user, cmd, "password", now)
 		return err
 	})
 	if err != nil {
@@ -135,7 +135,8 @@ func (uc *Login) Execute(ctx context.Context, cmd LoginCommand) (Tokens, error) 
 	return tokens, nil
 }
 
-func (uc *Login) openSession(ctx context.Context, user *domain.User, cmd LoginCommand, now time.Time) (Tokens, error) {
+// openSession signs in a user whose identity was proved by method.
+func (uc *Login) openSession(ctx context.Context, user *domain.User, cmd LoginCommand, method string, now time.Time) (Tokens, error) {
 	sessionID, err := newID()
 	if err != nil {
 		return Tokens{}, err
@@ -162,7 +163,7 @@ func (uc *Login) openSession(ctx context.Context, user *domain.User, cmd LoginCo
 	err = uc.log.Record(ctx, audit.Entry{
 		At: now, Actor: audit.User(user.ID()), Action: actionLoginSucceeded,
 		EntityType: entitySession, EntityID: sessionID,
-		Details: map[string]any{"remember_device": cmd.RememberDevice},
+		Details: map[string]any{"remember_device": cmd.RememberDevice, "method": method},
 	})
 	if err != nil {
 		return Tokens{}, err

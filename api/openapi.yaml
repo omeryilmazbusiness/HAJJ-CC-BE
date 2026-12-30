@@ -113,11 +113,13 @@ tags:
     description: Operational announcements targeted by scope or direct recipients, with read-acknowledgement tracking.
   - name: Pilgrim
     description: Passwordless QR-bound pilgrim sessions, multilingual guides, and pilgrim service requests.
+  - name: Satisfaction
+    description: Anonymous ratings of the stay by pilgrims, from the page behind a QR sticker, and what they add up to.
   - name: QMS
     description: |
       Shared quality module: a QMS report **is** an Issue. Staff with
       `qms.issue.create` upload photo(s) via Media then `POST /api/v1/qms/issues`.
-      Anonymous QR intake is hardened: session + Turnstile, quarantine temp upload,
+      Anonymous QR intake is hardened: proof of work + session, quarantine temp upload,
       `pending_verification` then worker promote. See `docs/m7-qms.md`.
   - name: Support
     description: Messages to the people who run the product.
@@ -253,6 +255,73 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/company/sso:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Tenant]
+      operationId: getCompanySignIn
+      summary: How the company signs in with its own accounts
+      description: "Requires `user.provision.child` (company-wide). Errors: `out_of_scope`."
+      responses:
+        "200":
+          description: The settings. `provider` is null as long as nobody has saved any.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanySignIn" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    put:
+      tags: [Tenant]
+      operationId: updateCompanySignIn
+      summary: Set up the identity provider of the company
+      description: |
+        Requires `user.provision.child` (company-wide). With `enabled` the
+        provider is asked first, so that a wrong address or secret is found
+        now and not by the first person who signs in.
+
+        Errors: `sso_invalid` (see `errors`), `sso_provider_unreachable`,
+        `sso_client_refused`, `sso_unavailable`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, client_id, domains, enabled]
+              properties:
+                provider: { type: string, enum: [microsoft, google, oidc] }
+                directory_id: { type: string, description: "Microsoft only: the directory (tenant) ID." }
+                issuer: { type: string, description: "Other providers only: their issuer, letter by letter." }
+                client_id: { type: string }
+                client_secret:
+                  type: string
+                  description: Stored encrypted and never returned. Empty keeps the stored one, which takes the same provider and client ID.
+                domains:
+                  type: array
+                  items: { type: string }
+                  description: Only addresses of these domains may sign in this way.
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanySignIn" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: "`sso_unavailable`: this server has no key for secrets or does not know its own address."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 
   /api/v1/auth/login:
     post:
@@ -414,6 +483,122 @@ paths:
           $ref: "#/components/responses/TenantNotFound"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/options:
+    get:
+      tags: [Authentication]
+      operationId: getSignInOptions
+      summary: What the sign-in page can offer
+      description: Read before anybody has signed in.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The options.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [password_reset, sso_provider]
+                properties:
+                  password_reset:
+                    type: boolean
+                    description: Whether people can replace a forgotten password themselves.
+                  sso_provider:
+                    type: [string, "null"]
+                    enum: [microsoft, google, oidc, null]
+                    description: Whose accounts the company signs in with; null when it does not.
+        "403": { $ref: "#/components/responses/TenantSuspended" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/sso/start:
+    post:
+      tags: [Authentication]
+      operationId: startCompanySignIn
+      summary: Go to the identity provider of the company
+      description: |
+        Send the browser to `authorization_url`. Keep `token` and `state` in
+        the browser: the provider sends the person back to the web app at
+        `/sso/callback` with `code` and `state`. Refuse a `state` this browser
+        did not start, then finish with all three within 10 minutes.
+
+        Errors: `sso_disabled` (the company does not use it), `sso_failed`
+        (the provider does not answer).
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remember_device: { type: boolean }
+      responses:
+        "200":
+          description: Where to send the browser.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorization_url, state, token]
+                properties:
+                  authorization_url: { type: string, format: uri }
+                  state: { type: string }
+                  token: { type: string, description: A secret. Never put it into an address. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/TenantSuspended" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/sso/finish:
+    post:
+      tags: [Authentication]
+      operationId: finishCompanySignIn
+      summary: Sign in with what the identity provider sent back
+      description: |
+        Works once per start. Nobody gets an account this way: the first
+        sign-in finds the user by the e-mail address at the provider, which
+        must belong to a domain of the company, and ties the two accounts
+        together.
+
+        Errors: `sso_failed` (expired, repeated, refused), `sso_disabled`,
+        `sso_account_unknown` (no account for this person, or it is closed),
+        `sso_admin_refused` (administrators use their password).
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, state, code]
+              properties:
+                token: { type: string }
+                state: { type: string }
+                code: { type: string }
+                device_name: { type: string }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tokens"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/v1/auth/password/forgot:
     post:
       tags: [Authentication]
@@ -4321,6 +4506,38 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /q/{token}/challenge:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string, minLength: 20 }
+    get:
+      tags: [QMS]
+      operationId: getPublicQRChallenge
+      summary: Get the proof of work for one report session
+      description: |
+        Public capability. Slows programs down without any outside service. The
+        challenge is a body, a dot and a signature; the last byte of the body (base64url) says how
+        many zero bits are asked for. For each part `i` from 0 to 7 find a nonce of
+        eight lowercase hex digits so that SHA-256 of the body, a dot, i and the nonce starts
+        with that many zero bits. The more challenges a label or an address asks
+        for, the harder they get. One counts once, for ten minutes, for this label.
+      security: []
+      responses:
+        "200":
+          description: The challenge.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicQRChallenge" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /q/{token}/session:
     parameters:
       - name: token
@@ -4332,10 +4549,10 @@ paths:
       operationId: openPublicQRSession
       summary: Open a one-time anonymous QR report session
       description: |
-        Public capability. Verifies Cloudflare Turnstile, enforces ACTIVE/STRICT/REVOKED,
+        Public capability. Checks the proof of work, enforces ACTIVE/STRICT/REVOKED,
         and issues a short-lived one-time `session_token` (also `qr_session` HttpOnly cookie).
         STRICT requires `strict_code`. Errors: `qr_label_not_found`, `qms_qr_revoked`,
-        `qms_qr_not_reportable`, `qms_turnstile_failed`, `qms_strict_challenge_failed`,
+        `qms_qr_not_reportable`, `qms_proof_failed`, `qms_strict_challenge_failed`,
         `qms_public_rate_limited`.
       security: []
       requestBody:
@@ -4344,9 +4561,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [turnstile_token]
+              required: [proof]
               properties:
-                turnstile_token: { type: string }
+                proof: { type: string, description: "The challenge, a dot, and the eight nonces one after the other. Counts once." }
                 strict_code: { type: string, description: Required when access_status is strict. }
       responses:
         "200":
@@ -4355,7 +4572,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PublicQRSession" }
         "400":
-          description: "`qms_turnstile_failed`, `qms_strict_challenge_failed`, or `qms_qr_not_reportable`."
+          description: "`qms_proof_failed`, `qms_strict_challenge_failed`, or `qms_qr_not_reportable`."
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -4465,6 +4682,111 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+
+  /q/{token}/rating:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string, minLength: 20 }
+    get:
+      tags: [Satisfaction]
+      operationId: getPublicRating
+      summary: Whether the stay can be rated with a scanned QR
+      description: |
+        Public capability, no sign-in. Open for the sticker of a camp, or of anything in
+        it, on the days of its season, both included, on the clock of the company.
+      security: []
+      responses:
+        "200":
+          description: Whether to ask.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicRatingState" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`qms_qr_revoked`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      tags: [Satisfaction]
+      operationId: putPublicRating
+      summary: Rate the stay
+      description: |
+        Needs a session of `POST /q/{token}/session` in `X-QR-Session`, and leaves it open:
+        a session holds one rating, which can be changed until the session ends. Nothing
+        about the person is kept.
+      security: []
+      parameters:
+        - name: X-QR-Session
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublicRating" }
+      responses:
+        "200":
+          description: The rating as it is kept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicRating" }
+        "400":
+          description: "`rating_invalid` or `rating_no_place`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "`qms_session_required` or `qms_session_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`rating_closed` or `qms_qr_revoked`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/satisfaction:
+    get:
+      tags: [Satisfaction]
+      operationId: getSatisfaction
+      summary: How satisfied the pilgrims are
+      description: |
+        The ratings of the active season, before that of the first planned one, after the
+        last one of that. In the caller's scope. Requires `qms.issue.read.subtree`.
+        Satisfied is a score of 4 or 5. Camps and days without a rating are left out.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The ratings, added up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Satisfaction"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /q/{token}/issues/{id}:
     parameters:
@@ -7385,6 +7707,9 @@ components:
         identifier:
           type: string
           description: The e-mail address or phone number the user signs in with.
+        locale:
+          type: string
+          description: Language of the message, such as `ar`. Empty stands for that of the company.
     ResetPasswordRequest:
       type: object
       required: [token, new_password]
@@ -7393,6 +7718,9 @@ components:
           type: string
         new_password:
           $ref: "#/components/schemas/NewPassword"
+        locale:
+          type: string
+          description: Language of the message, such as `ar`. Empty stands for that of the company.
     NewPassword:
       type: string
       format: password
@@ -7720,6 +8048,20 @@ components:
             year:
               type: integer
         - $ref: "#/components/schemas/SeasonAttributes"
+    CompanySignIn:
+      type: object
+      required: [available, redirect_uri, provider, directory_id, issuer, client_id, has_secret, domains, enabled, updated_at]
+      properties:
+        available: { type: boolean, description: Whether this server can offer company sign-in. }
+        redirect_uri: { type: string, description: The address to register at the provider. }
+        provider: { type: [string, "null"], enum: [microsoft, google, oidc, null] }
+        directory_id: { type: string }
+        issuer: { type: string }
+        client_id: { type: string }
+        has_secret: { type: boolean }
+        domains: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        updated_at: { type: [string, "null"], format: date-time }
     CompanyAttributes:
       type: object
       required: [name, name_ar, registration_no, vat_no, city, phone_country, phone, logo, issue_hours, warn_percent]
@@ -8731,7 +9073,11 @@ components:
         session_path: { type: string, example: "/q/TOKEN/session" }
         upload_path: { type: string, example: "/q/TOKEN/upload-intent" }
         submit_path: { type: string, example: "/q/TOKEN/issues" }
-        turnstile_site_key: { type: string, description: "Present while the bot check is on: solve this Cloudflare Turnstile widget and send its token when opening the session." }
+    PublicQRChallenge:
+      type: object
+      required: [challenge]
+      properties:
+        challenge: { type: string }
     PublicQRSession:
       type: object
       required: [session_token, expires_at, access_mode]
@@ -8786,6 +9132,58 @@ components:
               name_ar: { type: string }
               icon: { type: string }
               severity: { type: string, enum: [low, normal, high, critical] }
+    PublicRatingState:
+      type: object
+      required: [open]
+      properties:
+        open: { type: boolean }
+    PublicRating:
+      type: object
+      required: [score, reasons]
+      properties:
+        score: { type: integer, minimum: 1, maximum: 5, description: 5 is the best. }
+        reasons:
+          type: array
+          description: What should be better. Empty for a score of 4 or 5.
+          maxItems: 6
+          items: { type: string, enum: [cooling, cleanliness, water, food, space, staff] }
+    Satisfaction:
+      type: object
+      required: [season, camps, days]
+      properties:
+        season:
+          description: Null as long as the company has no season.
+          oneOf:
+            - type: object
+              required: [year, starts_on, ends_on, open]
+              properties:
+                year: { type: integer }
+                starts_on: { type: string, format: date }
+                ends_on: { type: string, format: date }
+                open: { type: boolean, description: Pilgrims can rate today. }
+            - type: "null"
+        camps:
+          type: array
+          items:
+            type: object
+            required: [sector_id, region_id, camp_id, scores, reasons]
+            properties:
+              sector_id: { type: string, format: uuid }
+              region_id: { type: string, format: uuid }
+              camp_id: { type: string, format: uuid }
+              scores: { type: array, description: "How often each score was given, from 1 to 5.", items: { type: integer }, minItems: 5, maxItems: 5 }
+              reasons: { type: object, description: How often each reason was named., additionalProperties: { type: integer } }
+        days:
+          type: array
+          description: The oldest first.
+          items:
+            type: object
+            required: [on, sector_id, ratings, satisfied]
+            properties:
+              on: { type: string, format: date }
+              sector_id: { type: string, format: uuid }
+              ratings: { type: integer }
+              satisfied: { type: integer }
     PublicQRIssueReceipt:
       type: object
       required: [id, status, place_code, source, created_at]

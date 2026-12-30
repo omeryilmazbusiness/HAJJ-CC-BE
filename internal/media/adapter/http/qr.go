@@ -16,20 +16,11 @@ import (
 type QRHandler struct {
 	rsp *httpx.Responder
 	qr  *app.QRService
-	// botCheckKey is the public key of the bot check; empty when it is off.
-	botCheckKey string
 }
 
 // NewQRHandler wires QR HTTP adapters.
 func NewQRHandler(rsp *httpx.Responder, qr *app.QRService) *QRHandler {
 	return &QRHandler{rsp: rsp, qr: qr}
-}
-
-// WithBotCheck tells whoever scans a label which Turnstile widget to pass
-// before reporting. Empty means that reports are not checked.
-func (h *QRHandler) WithBotCheck(siteKey string) *QRHandler {
-	h.botCheckKey = siteKey
-	return h
 }
 
 // Register mounts authenticated QR routes. Resolve is registered separately
@@ -266,9 +257,6 @@ func (h *QRHandler) resolve(w http.ResponseWriter, r *http.Request) error {
 		report["session_path"] = "/q/" + token + "/session"
 		report["upload_path"] = "/q/" + token + "/upload-intent"
 		report["submit_path"] = "/q/" + token + "/issues"
-		if h.botCheckKey != "" {
-			report["turnstile_site_key"] = h.botCheckKey
-		}
 		if access == domain.AccessStrict {
 			report["requires_strict_code"] = true
 		}

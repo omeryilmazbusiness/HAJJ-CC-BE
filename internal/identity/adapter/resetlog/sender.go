@@ -28,3 +28,8 @@ func (s *Sender) SendPasswordReset(ctx context.Context, notice app.ResetNotice) 
 		slog.Time("expires_at", notice.ExpiresAt))
 	return nil
 }
+
+func (s *Sender) SendPasswordChanged(ctx context.Context, notice app.ResetNotice) error {
+	s.log.InfoContext(ctx, "password was reset", slog.String("tenant", notice.TenantSlug), slog.String("user_id", notice.UserID.String()))
+	return nil
+}

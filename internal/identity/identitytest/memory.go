@@ -49,6 +49,7 @@ type state struct {
 	assignments []domain.RoleAssignment
 	audit       []AuditRecord
 	nodes       map[scopes.Path]bool
+	unlinked    []uuid.UUID
 }
 
 func (s state) clone() state {
@@ -60,6 +61,7 @@ func (s state) clone() state {
 		assignments: slices.Clone(s.assignments),
 		audit:       slices.Clone(s.audit),
 		nodes:       maps.Clone(s.nodes),
+		unlinked:    slices.Clone(s.unlinked),
 	}
 }
 
@@ -120,6 +122,7 @@ func scope(ctx context.Context) (uuid.UUID, error) {
 func (s *Store) Users() *Users         { return &Users{s} }
 func (s *Store) Sessions() *Sessions   { return &Sessions{s} }
 func (s *Store) Resets() *Resets       { return &Resets{s} }
+func (s *Store) Links() *Links         { return &Links{s} }
 func (s *Store) Roles() *Roles         { return &Roles{s} }
 func (s *Store) Audit() *Audit         { return &Audit{s} }
 func (s *Store) Directory() *Directory { return &Directory{s} }
@@ -491,6 +494,62 @@ func (r *Resets) Update(ctx context.Context, reset *domain.PasswordReset) error 
 	snap := reset.Snapshot()
 	r.s.resets[snap.ID] = snap
 	return nil
+}
+
+func (r *Resets) CountSince(ctx context.Context, userID uuid.UUID, since time.Time) (int, error) {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return 0, err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	n := 0
+	for _, snap := range r.s.resets {
+		if snap.TenantID == tenantID && snap.UserID == userID && snap.CreatedAt.After(since) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (r *Resets) Supersede(ctx context.Context, userID uuid.UUID, now, keepSince time.Time) error {
+	tenantID, err := scope(ctx)
+	if err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for id, snap := range r.s.resets {
+		switch {
+		case snap.TenantID != tenantID || snap.UserID != userID:
+		case snap.CreatedAt.Before(keepSince):
+			delete(r.s.resets, id)
+		case snap.UsedAt.IsZero():
+			snap.UsedAt = now
+			r.s.resets[id] = snap
+		}
+	}
+	return nil
+}
+
+// Links notes whose company account was forgotten.
+type Links struct{ s *Store }
+
+func (r *Links) Unlink(ctx context.Context, userID uuid.UUID) error {
+	if _, err := scope(ctx); err != nil {
+		return err
+	}
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.unlinked = append(r.s.unlinked, userID)
+	return nil
+}
+
+// Unlinked returns the users whose company account was forgotten.
+func (s *Store) Unlinked() []uuid.UUID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.unlinked)
 }
 
 func (r *Resets) DeleteForUser(ctx context.Context, userID uuid.UUID) error {
@@ -878,6 +937,7 @@ func (h *Hasher) Verifications() int {
 type ResetSender struct {
 	mu      sync.Mutex
 	notices []app.ResetNotice
+	changed []app.ResetNotice
 	// Err, when set, is returned instead of delivering.
 	Err error
 }
@@ -890,6 +950,23 @@ func (s *ResetSender) SendPasswordReset(_ context.Context, notice app.ResetNotic
 	defer s.mu.Unlock()
 	s.notices = append(s.notices, notice)
 	return nil
+}
+
+func (s *ResetSender) SendPasswordChanged(_ context.Context, notice app.ResetNotice) error {
+	if s.Err != nil {
+		return s.Err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.changed = append(s.changed, notice)
+	return nil
+}
+
+// Changed returns who was told that their password was replaced.
+func (s *ResetSender) Changed() []app.ResetNotice {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.changed)
 }
 
 // Notices returns everything sent so far.

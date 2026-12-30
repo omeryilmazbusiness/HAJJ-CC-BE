@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math/bits"
 	"strings"
 	"time"
 
@@ -18,7 +19,16 @@ const (
 	sessionKeyPrefix = "qms:sess:"
 	rlIPQRPrefix     = "qms:rl:ipqr:"
 	rlQRPrefix       = "qms:rl:qr:"
+	proofUsedPrefix  = "qms:pow:used:"
+	proofQRPrefix    = "qms:pow:qr:"
+	proofIPPrefix    = "qms:pow:ip:"
 	defaultSessTTL   = 8 * time.Minute
+	// proofTTL outlives every challenge.
+	proofTTL = 15 * time.Minute
+	// So many challenges a minute are normal: for one sticker, and for one
+	// address, which a whole camp may share. Above that the work doubles with
+	// each doubling.
+	calmQR, calmIP = 10, 60
 )
 
 // ErrKVMiss is returned by OneTimeStore when a key is absent or expired.
@@ -80,9 +90,13 @@ type PublicTempUploader interface {
 	CheckTempKey(tenantID uuid.UUID, objectKey string) error
 }
 
-// BotGuard verifies Turnstile (or a test bypass).
+// BotGuard makes sending by the thousand expensive: each session costs a proof
+// of work for the scanned label.
 type BotGuard interface {
-	Verify(ctx context.Context, responseToken, remoteIP string) error
+	// Challenge returns the task, harder by extra doublings.
+	Challenge(subject string, extra int) (string, error)
+	// Check returns an id that is the same for all proofs of one challenge.
+	Check(subject, proof string) (id string, err error)
 }
 
 // EnableHardenedPublic wires one-time sessions, bot checks and quarantine uploads.
@@ -103,8 +117,53 @@ func (s *Issues) EnableHardenedPublic(
 	return s
 }
 
-// OpenReportSession validates QR + Turnstile (+ STRICT code) and returns a one-time session.
-func (s *Issues) OpenReportSession(ctx context.Context, qrToken, turnstileToken, strictCode, clientIP string) (*ReportSession, error) {
+// ReportChallenge returns the task to solve before OpenReportSession. The more
+// of them are asked for, the harder they get.
+func (s *Issues) ReportChallenge(ctx context.Context, qrToken, clientIP string) (string, error) {
+	if s.kv == nil || s.bots == nil {
+		return "", domain.ErrSessionRequired
+	}
+	if _, err := s.requireReportSite(ctx, qrToken); err != nil {
+		return "", err
+	}
+	qrToken = strings.TrimSpace(qrToken)
+	n, err := s.kv.Incr(ctx, proofQRPrefix+qrToken, time.Minute)
+	if err != nil {
+		return "", err
+	}
+	extra := doublings(n, calmQR)
+	if ip := strings.TrimSpace(clientIP); ip != "" {
+		if n, err = s.kv.Incr(ctx, proofIPPrefix+ip, time.Minute); err != nil {
+			return "", err
+		}
+		extra = max(extra, doublings(n, calmIP))
+	}
+	return s.bots.Challenge(qrToken, extra)
+}
+
+// doublings is how many times n is twice as much as calm, rounded up.
+func doublings(n, calm int64) int {
+	return bits.Len64(uint64(max(n-1, 0) / calm))
+}
+
+// useProof accepts each challenge once.
+func (s *Issues) useProof(ctx context.Context, qrToken, proof string) error {
+	id, err := s.bots.Check(strings.TrimSpace(qrToken), proof)
+	if err != nil {
+		return domain.ErrProofFailed
+	}
+	first, err := s.kv.SetNX(ctx, proofUsedPrefix+id, "1", proofTTL)
+	if err != nil {
+		return err
+	}
+	if !first {
+		return domain.ErrProofFailed
+	}
+	return nil
+}
+
+// OpenReportSession validates QR + proof of work (+ STRICT code) and returns a one-time session.
+func (s *Issues) OpenReportSession(ctx context.Context, qrToken, proof, strictCode, clientIP string) (*ReportSession, error) {
 	if s.kv == nil {
 		return nil, domain.ErrSessionRequired
 	}
@@ -116,8 +175,8 @@ func (s *Issues) OpenReportSession(ctx context.Context, qrToken, turnstileToken,
 		return nil, err
 	}
 	if s.bots != nil {
-		if err := s.bots.Verify(ctx, turnstileToken, clientIP); err != nil {
-			return nil, domain.ErrTurnstileFailed
+		if err := s.useProof(ctx, qrToken, proof); err != nil {
+			return nil, err
 		}
 	}
 	if site.AccessMode == "strict" {

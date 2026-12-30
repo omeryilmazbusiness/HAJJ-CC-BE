@@ -33,6 +33,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/argon2id"
 	identityhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/http"
 	identityjwt "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/jwt"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/oidc"
 	identitypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/postgres"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/resetlog"
 	identityapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/app"
@@ -52,7 +53,8 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/turnstile"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pow"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/secretbox"
 	qmshttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/http"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/mediaupload"
 	qmsplaces "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/places"
@@ -60,6 +62,10 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/scansite"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/sessionkv"
 	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
+	satisfactionhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/adapter/http"
+	satisfactionpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/adapter/postgres"
+	satisfactionscan "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/adapter/scan"
+	satisfactionapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/tenantctx"
@@ -224,6 +230,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	).Register(mux, guards)
 
 	// --- support ---
+	mailClient := newGmail(cfg.Support)
 	if !cfg.Support.Enabled() {
 		log.Warn("SUPPORT_EMAIL_TO or a GMAIL_* value is not set: support messages are refused with support_unavailable")
 	}
@@ -231,7 +238,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	// user: a whole office can sit behind one address.
 	supportLimiter := httpx.NewRateLimiter(1, 5, time.Now)
 	supporthttp.NewHandler(rsp,
-		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support)),
+		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support, mailClient)),
 	).Register(mux, guards.Tenant, guards.Authenticated, httpx.RateLimit(rsp, supportLimiter, supporthttp.ByUser))
 
 	// --- weather ---
@@ -308,7 +315,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	qrAssets := mediapg.NewAssetRepository(db)
 	qrPlaces := placedir.New(tents, camps, regions, sectors)
 	qrSvc := mediaapp.NewQRService(db, qrLabels, qrAssets, qrPlaces, mediaStore, qrpng.Renderer{}, cfg.QRPublicBaseURL, cfg.ObjectStore.DownloadTTL, time.Now)
-	qrHTTP := mediahttp.NewQRHandler(rsp, qrSvc).WithBotCheck(cfg.TurnstileSiteKey)
+	qrHTTP := mediahttp.NewQRHandler(rsp, qrSvc)
 	qrHTTP.Register(mux, guards.Tenant, guards.Authenticated)
 	qrHTTP.RegisterResolve(mux) // public scan: token is the capability
 
@@ -344,13 +351,6 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	} else {
 		log.Warn("REDIS_URL unset: using in-process KV for QR sessions (single-node only)")
 	}
-	var bots qmsapp.BotGuard = turnstile.Bypass{}
-	if cfg.TurnstileSecret != "" {
-		bots = turnstile.Cloudflare{Secret: cfg.TurnstileSecret, URL: cfg.TurnstileVerifyURL, Log: log}
-		log.Info("turnstile bot protection enabled for public QR reports")
-	} else {
-		log.Warn("TURNSTILE_SECRET unset: public QR sessions use development bypass")
-	}
 	qmsIssues := qmsapp.NewIssues(
 		db, qmspg.NewIssueRepository(db),
 		qmsplaces.New(locator, tents, camps, regions, sectors),
@@ -359,7 +359,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	).EnableHardenedPublic(
 		scansite.Bridge{Labels: qrLabels},
 		sessionkv.Bridge{Store: kvStore},
-		bots,
+		pow.New(cfg.Auth.SigningKey, time.Now),
 		mediaUploadBridge,
 		qmspg.NewReadyIssueRepository(db),
 		qmsapp.SessionConfig{
@@ -443,16 +443,23 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		)
 		publicReportLimit = httpx.RateLimit(rsp, publicReportLimiter, httpx.ByClientIP)
 	}
+	// --- how pilgrims rate their stay, on the same page and behind the same bot check ---
+	satisfaction := satisfactionhttp.NewHandler(rsp, satisfactionapp.NewService(db, satisfactionpg.NewRepository(db),
+		satisfactionscan.Bridge{Sites: scansite.Bridge{Labels: qrLabels}, Sessions: qmsIssues}, time.Now))
+	satisfaction.Register(mux, guards.Tenant, guards.Authenticated)
 	if publicReportLimit != nil {
 		qmsHandler.RegisterPublic(mux, publicReportLimit)
+		satisfaction.RegisterPublic(mux, publicReportLimit)
 	} else {
 		qmsHandler.RegisterPublic(mux)
+		satisfaction.RegisterPublic(mux)
 	}
 
 	// --- identity: user management, which needs to know the tree ---
 	resets := identitypg.NewResetRepository(db)
+	ssoStore := identitypg.NewSSORepository(db)
 	staffDeps := identityapp.StaffDeps{
-		Tx: db, Users: users, Roles: roles, Sessions: sessions, Resets: resets,
+		Tx: db, Users: users, Roles: roles, Sessions: sessions, Resets: resets, Links: ssoStore,
 		Directory: scopeDirectory{nodes: locator},
 		Hasher:    hasher, Log: auditLog, Now: time.Now,
 	}
@@ -468,16 +475,44 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	identityhttp.NewUserHandler(rsp, staff, mediaUploads).Register(mux, guards)
 	identityhttp.NewPhotoHandler(rsp, photos, mediaUploads).Register(mux, guards, limitPictures)
 
+	var resetSender identityapp.PasswordResetSender
 	switch cfg.Auth.PasswordResetDelivery {
 	case config.ResetDeliveryLog:
 		log.Warn("password reset tokens are written to the log: development only")
-		identityhttp.NewPasswordResetHandler(rsp,
-			identityapp.NewRequestPasswordReset(db, users, resets, resetlog.New(log), auditLog, policy, time.Now),
-			identityapp.NewResetPassword(db, users, resets, sessions, hasher, auditLog, time.Now),
-		).Register(mux, guards)
+		resetSender = resetlog.New(log)
+	case config.ResetDeliveryEmail:
+		resetSender = passwordMailer{client: mailClient, webApp: cfg.AppBaseURL, log: log, pause: 2 * time.Second}
 	default:
 		log.Info("PASSWORD_RESET_DELIVERY is not set: self-service password reset is disabled")
 	}
+	if resetSender != nil {
+		identityhttp.NewPasswordResetHandler(rsp,
+			identityapp.NewRequestPasswordReset(db, users, resets, resetSender, auditLog, policy, time.Now),
+			identityapp.NewResetPassword(db, users, resets, sessions, hasher, resetSender, auditLog, time.Now),
+		).Register(mux, guards)
+	}
+
+	// --- identity: sign-in with the account of the company ---
+	ssoDeps := identityapp.SSODeps{
+		Tx: db, Store: ssoStore, Users: users, Login: login, Gateway: oidc.New(cfg.SSOAllowInsecure, time.Now),
+		AllowInsecure: cfg.SSOAllowInsecure, Audit: auditLog, Log: log, Now: time.Now,
+		RedirectURI: func(slug string) string {
+			if cfg.AppBaseURL == "" {
+				return ""
+			}
+			return webAppURL(cfg.AppBaseURL, slug) + "/sso/callback"
+		},
+	}
+	if cfg.SecretsKey != "" {
+		box, err := secretbox.New(cfg.SecretsKey)
+		if err != nil {
+			return nil, err
+		}
+		ssoDeps.Box = box
+	} else {
+		log.Info("SECRETS_KEY is not set: company sign-in is disabled")
+	}
+	identityhttp.NewSSOHandler(rsp, identityapp.NewSSO(ssoDeps), resetSender != nil).Register(mux, guards)
 
 	// --- control plane ---
 	if cfg.PlatformAPIKey == "" {

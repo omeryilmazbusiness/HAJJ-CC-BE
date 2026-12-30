@@ -90,6 +90,8 @@ const (
 	actionUserDisabled      = "user.disabled"
 	actionUserEnabled       = "user.enabled"
 	actionUserPasswordReset = "user.password_reset"
+	actionSSOChanged        = "company.sso_changed"
+	actionSSOLinked         = "auth.sso_linked"
 	actionRoleUnassigned    = "role.unassigned"
 	actionRoleCreated       = "role.created"
 	actionRoleUpdated       = "role.updated"
