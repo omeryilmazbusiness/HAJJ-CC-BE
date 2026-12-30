@@ -60,6 +60,10 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/scansite"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/sessionkv"
 	qmsapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
+	satisfactionhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/adapter/http"
+	satisfactionpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/adapter/postgres"
+	satisfactionscan "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/adapter/scan"
+	satisfactionapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/satisfaction/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/tenantctx"
@@ -431,10 +435,16 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		)
 		publicReportLimit = httpx.RateLimit(rsp, publicReportLimiter, httpx.ByClientIP)
 	}
+	// --- how pilgrims rate their stay, on the same page and behind the same bot check ---
+	satisfaction := satisfactionhttp.NewHandler(rsp, satisfactionapp.NewService(db, satisfactionpg.NewRepository(db),
+		satisfactionscan.Bridge{Sites: scansite.Bridge{Labels: qrLabels}, Sessions: qmsIssues}, time.Now))
+	satisfaction.Register(mux, guards.Tenant, guards.Authenticated)
 	if publicReportLimit != nil {
 		qmsHandler.RegisterPublic(mux, publicReportLimit)
+		satisfaction.RegisterPublic(mux, publicReportLimit)
 	} else {
 		qmsHandler.RegisterPublic(mux)
+		satisfaction.RegisterPublic(mux)
 	}
 
 	// --- identity: user management, which needs to know the tree ---
