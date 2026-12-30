@@ -20,6 +20,7 @@ type Tents struct {
 	base
 	camps interface {
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.Camp, error)
+		LockByID(ctx context.Context, id uuid.UUID) (*domain.Camp, error)
 	}
 	sectors interface {
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.Sector, error)
@@ -66,6 +67,9 @@ func (s *Tents) Create(ctx context.Context, campID uuid.UUID, attrs domain.TentA
 		if tent, err = domain.NewTent(id, camp, place, attrs, s.now()); err != nil {
 			return err
 		}
+		if err := s.ensureStanding(ctx, camp, tent); err != nil {
+			return err
+		}
 		if err := s.tents.Insert(ctx, tent); err != nil {
 			return err
 		}
@@ -100,6 +104,9 @@ func (s *Tents) Import(ctx context.Context, campID uuid.UUID, rows []domain.Tent
 		if err := s.ensureNamesFree(ctx, camp.ID, tents); err != nil {
 			return err
 		}
+		if err := s.ensureStanding(ctx, camp, tents...); err != nil {
+			return err
+		}
 		if err := s.tents.InsertAll(ctx, tents); err != nil {
 			return err
 		}
@@ -130,6 +137,41 @@ func (s *Tents) ensureNamesFree(ctx context.Context, campID uuid.UUID, tents []*
 		}
 	}
 	return domain.ErrTentImportInvalid.WithFields(fields)
+}
+
+// ensureStanding refuses tents that would stand outside the camp or on other
+// tents. It says nothing about a tent without a place, or about a camp whose
+// boundary nobody has given.
+func (s *Tents) ensureStanding(ctx context.Context, camp *domain.Camp, tents ...*domain.Tent) error {
+	placed := map[uuid.UUID]domain.StandingTent{}
+	for _, tent := range tents {
+		if t, ok := tent.Standing(); ok {
+			t.Moved = true
+			placed[t.ID] = t
+		}
+	}
+	if len(placed) == 0 || camp.Place == nil {
+		return nil
+	}
+	// Held, so that nobody moves the boundary or adds tents meanwhile.
+	camp, err := s.camps.LockByID(ctx, camp.ID)
+	if err != nil {
+		return err
+	}
+	all, err := s.tents.LockStanding(ctx, camp.ID)
+	if err != nil {
+		return err
+	}
+	for i, t := range all {
+		if now, ok := placed[t.ID]; ok {
+			all[i] = now
+			delete(placed, t.ID)
+		}
+	}
+	for _, t := range placed {
+		all = append(all, t)
+	}
+	return camp.CheckTents(all)
 }
 
 // ensureContractors checks every assigned firm exists and is active, and
@@ -208,8 +250,14 @@ func (s *Tents) Update(ctx context.Context, id uuid.UUID, attrs domain.TentAttri
 			return err
 		}
 		before := tentRecord(tent)
+		stood, _ := tent.Standing()
 		if err := tent.Update(place, attrs, s.now()); err != nil {
 			return err
+		}
+		if now, _ := tent.Standing(); !now.StaysAs(stood) {
+			if err := s.ensureStanding(ctx, camp, tent); err != nil {
+				return err
+			}
 		}
 		if err := s.tents.Update(ctx, tent); err != nil {
 			return err

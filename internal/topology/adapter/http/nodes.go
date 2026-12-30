@@ -113,7 +113,8 @@ type regionRequest struct {
 }
 
 type createRegionRequest struct {
-	SectorID uuid.UUID `json:"sector_id"`
+	SectorID uuid.UUID        `json:"sector_id"`
+	Center   *domain.GeoPoint `json:"center"`
 	regionRequest
 }
 
@@ -127,15 +128,17 @@ type regionResponse struct {
 	Code        string    `json:"code"`
 	Name        string    `json:"name"`
 	CountryCode string    `json:"country_code"`
-	InScope     bool      `json:"in_scope"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// Center is null until somebody has said where the region lies.
+	Center    *domain.GeoPoint `json:"center"`
+	InScope   bool             `json:"in_scope"`
+	CreatedAt time.Time        `json:"created_at"`
+	UpdatedAt time.Time        `json:"updated_at"`
 }
 
 func toRegionResponse(s app.Seen[*domain.Region]) regionResponse {
 	n := s.Node
 	return regionResponse{
-		ID: n.ID, SectorID: n.SectorID, Code: n.Code, Name: n.Name, CountryCode: n.CountryCode, InScope: s.InScope,
+		ID: n.ID, SectorID: n.SectorID, Code: n.Code, Name: n.Name, CountryCode: n.CountryCode, Center: n.Center, InScope: s.InScope,
 		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }
@@ -170,7 +173,7 @@ func (h *Handler) createRegion(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	region, err := h.regions.Create(r.Context(), req.SectorID, req.attributes())
+	region, err := h.regions.Create(r.Context(), req.SectorID, req.attributes(), req.Center)
 	if err != nil {
 		return err
 	}
@@ -193,6 +196,22 @@ func (h *Handler) updateRegion(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, toRegionResponse(region))
 }
 
+func (h *Handler) setRegionCenter(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrRegionNotFound)
+	if err != nil {
+		return err
+	}
+	var req domain.GeoPoint
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	region, err := h.regions.SetCenter(r.Context(), id, req)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toRegionResponse(region))
+}
+
 func (h *Handler) deleteRegion(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r, domain.ErrRegionNotFound)
 	if err != nil {
@@ -207,31 +226,34 @@ func (h *Handler) deleteRegion(w http.ResponseWriter, r *http.Request) error {
 // --- camps ------------------------------------------------------------------
 
 type createCampRequest struct {
-	RegionID uuid.UUID       `json:"region_id"`
-	SeasonID uuid.UUID       `json:"season_id"`
-	Number   int             `json:"number"`
-	Name     string          `json:"name"`
-	Plan     domain.CampPlan `json:"plan"`
+	RegionID uuid.UUID         `json:"region_id"`
+	SeasonID uuid.UUID         `json:"season_id"`
+	Number   int               `json:"number"`
+	Name     string            `json:"name"`
+	Plan     domain.CampPlan   `json:"plan"`
+	Place    *domain.CampPlace `json:"place"`
 }
 
 type campResponse struct {
-	ID        uuid.UUID       `json:"id"`
-	SeasonID  uuid.UUID       `json:"season_id"`
-	SectorID  uuid.UUID       `json:"sector_id"`
-	RegionID  uuid.UUID       `json:"region_id"`
-	Number    int             `json:"number"`
-	Name      string          `json:"name"`
-	Plan      domain.CampPlan `json:"plan"`
-	InScope   bool            `json:"in_scope"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	ID       uuid.UUID       `json:"id"`
+	SeasonID uuid.UUID       `json:"season_id"`
+	SectorID uuid.UUID       `json:"sector_id"`
+	RegionID uuid.UUID       `json:"region_id"`
+	Number   int             `json:"number"`
+	Name     string          `json:"name"`
+	Plan     domain.CampPlan `json:"plan"`
+	// Place is null until somebody has said where the camp lies.
+	Place     *domain.CampPlace `json:"place"`
+	InScope   bool              `json:"in_scope"`
+	CreatedAt time.Time         `json:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at"`
 }
 
 func toCampResponse(s app.Seen[*domain.Camp]) campResponse {
 	n := s.Node
 	return campResponse{
 		ID: n.ID, SeasonID: n.SeasonID, SectorID: n.SectorID, RegionID: n.RegionID,
-		Number: n.Number, Name: n.Name, Plan: n.Plan, InScope: s.InScope,
+		Number: n.Number, Name: n.Name, Plan: n.Plan, Place: n.Place, InScope: s.InScope,
 		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }
@@ -270,7 +292,7 @@ func (h *Handler) createCamp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	camp, err := h.camps.Create(r.Context(), app.NewCamp{
-		RegionID: req.RegionID, SeasonID: req.SeasonID, Number: req.Number, Name: req.Name, Plan: req.Plan,
+		RegionID: req.RegionID, SeasonID: req.SeasonID, Number: req.Number, Name: req.Name, Plan: req.Plan, Place: req.Place,
 	})
 	if err != nil {
 		return err
@@ -304,6 +326,38 @@ func (h *Handler) setCampPlan(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	camp, err := h.camps.SetPlan(r.Context(), id, req)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toCampResponse(camp))
+}
+
+type movedTent struct {
+	ID          uuid.UUID       `json:"id"`
+	Coordinates domain.GeoPoint `json:"coordinates"`
+	Position    [3]float64      `json:"position"`
+	RotationY   float64         `json:"rotation_y_deg"`
+}
+
+type campPlaceRequest struct {
+	domain.CampPlace
+	Tents []movedTent `json:"tents"`
+}
+
+func (h *Handler) setCampPlace(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrCampNotFound)
+	if err != nil {
+		return err
+	}
+	var req campPlaceRequest
+	if err := httpx.DecodeLargeJSON(w, r, &req, MaxImportBytes); err != nil {
+		return err
+	}
+	moved := make([]app.MovedTent, len(req.Tents))
+	for i, t := range req.Tents {
+		moved[i] = app.MovedTent{ID: t.ID, At: t.Coordinates, Position: t.Position, RotationY: t.RotationY}
+	}
+	camp, err := h.camps.SetPlace(r.Context(), id, req.CampPlace, moved)
 	if err != nil {
 		return err
 	}

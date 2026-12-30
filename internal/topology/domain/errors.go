@@ -43,6 +43,12 @@ var (
 	ErrCampNumberTaken = apperr.Conflict("camp_number_taken", "The region already has a camp with this number in this season.")
 	ErrCampInUse       = apperr.Conflict("camp_in_use", "The camp still has tents, or people assigned to it.")
 
+	// The place of a camp on the ground, and the tents on it.
+	ErrCampPlaceInvalid = apperr.Invalid("camp_place_invalid", "The boundary of the camp is invalid.")
+	ErrCampPlaceTaken   = apperr.Conflict("camp_place_taken", "The camp would lie over another camp.")
+	ErrTentOutsideCamp  = apperr.Conflict("tent_outside_camp", "Tents would stand outside the boundary of the camp.")
+	ErrTentsOverlap     = apperr.Conflict("tents_overlap", "Tents would stand on one another.")
+
 	ErrTentNotFound    = apperr.NotFound("tent_not_found", "Tent not found.")
 	ErrTentInvalid     = apperr.Invalid("tent_invalid", "Tent data is invalid.")
 	ErrTentNameTaken   = apperr.Conflict("tent_name_taken", "The camp already has a tent with this name.")

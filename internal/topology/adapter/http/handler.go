@@ -81,6 +81,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	read("GET /api/v1/regions/{id}", h.getRegion)
 	write("POST /api/v1/regions", authz.TopologyManage, h.createRegion)
 	write("PUT /api/v1/regions/{id}", authz.TopologyManage, h.updateRegion)
+	write("PUT /api/v1/regions/{id}/center", authz.TopologyManage, h.setRegionCenter)
 	write("DELETE /api/v1/regions/{id}", authz.TopologyManage, h.deleteRegion)
 
 	read("GET /api/v1/camps", h.listCamps)
@@ -88,6 +89,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("POST /api/v1/camps", authz.TopologyManage, h.createCamp)
 	write("PUT /api/v1/camps/{id}", authz.TopologyManage, h.updateCamp)
 	write("PUT /api/v1/camps/{id}/plan", authz.TopologyManage, h.setCampPlan)
+	write("PUT /api/v1/camps/{id}/place", authz.TopologyManage, h.setCampPlace)
 	write("DELETE /api/v1/camps/{id}", authz.TopologyManage, h.deleteCamp)
 	write("POST /api/v1/camps/{id}/tents/import", authz.TopologyManage, h.importTents)
 	write("PUT /api/v1/camps/{id}/tents/items", authz.TopologyManage, h.setCampItems)

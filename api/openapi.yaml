@@ -1965,6 +1965,51 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /api/v1/regions/{id}/center:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    put:
+      tags: [Topology]
+      operationId: setRegionCenter
+      summary: Say where a region lies on the map
+      description: |
+        Requires `topology.manage`. The extent of a region follows from its camps.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GeoPoint"
+      responses:
+        "200":
+          description: As it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Region"
+        "400":
+          description: "`region_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`region_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /api/v1/camps:
     get:
       tags: [Topology]
@@ -2005,7 +2050,7 @@ paths:
       operationId: createCamp
       summary: Create a camp
       description: |
-        Requires `topology.manage`. Errors: `camp_invalid`, `camp_name_taken`, `camp_number_taken`,
+        Requires `topology.manage`. Errors: `camp_invalid`, `camp_place_invalid`, `camp_name_taken`, `camp_number_taken`, `camp_place_taken`,
         `region_not_found`, `season_not_found`, `season_closed`, `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
@@ -2210,6 +2255,61 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "409":
           description: "`season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/camps/{id}/place:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    put:
+      tags: [Topology]
+      operationId: setCampPlace
+      summary: Say where a camp and its tents lie
+      description: |
+        Requires `topology.manage`. Replaces the boundary, the gate and their
+        source, and moves the tents that are named, all or nothing. The camp
+        must not lie over another camp of the sector in the season (1 m), all
+        its tents must stand inside the boundary (1 m), and moved tents must
+        not stand on others (0.2 m).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetCampPlaceRequest"
+      responses:
+        "200":
+          description: As it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Camp"
+        "400":
+          description: "`camp_place_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found` or `tent_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`camp_place_taken` (`errors.camp` names the camp in the way), `tent_outside_camp` or `tents_overlap` (`errors.tents` lists their numbers), or `season_closed`."
           content:
             application/problem+json:
               schema:
@@ -8186,16 +8286,62 @@ components:
           required: [sector_id]
           properties:
             sector_id: { type: string, format: uuid }
+            center: { $ref: "#/components/schemas/GeoPoint" }
         - $ref: "#/components/schemas/RegionAttributes"
+    GeoPoint:
+      type: object
+      description: A point on the ground, in degrees (WGS 84 / KSA-GRF17).
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90, example: 21.419987 }
+        lng: { type: number, minimum: -180, maximum: 180, example: 39.893083 }
+    CampPlace:
+      type: object
+      description: Where a camp lies.
+      required: [parcels, gate, source]
+      properties:
+        parcels:
+          type: array
+          minItems: 1
+          maxItems: 40
+          description: The outline of each parcel, its corners in order. The first corner is not repeated at the end.
+          items: { type: array, minItems: 3, maxItems: 500, items: { $ref: "#/components/schemas/GeoPoint" } }
+        gate: { $ref: "#/components/schemas/GeoPoint" }
+        source: { type: string, enum: [survey, plan, map], description: "Measured in the field, taken from a plan of the company, or drawn on the map." }
+    SetCampPlaceRequest:
+      type: object
+      required: [parcels, gate, source]
+      properties:
+        parcels:
+          type: array
+          minItems: 1
+          maxItems: 40
+          items: { type: array, minItems: 3, maxItems: 500, items: { $ref: "#/components/schemas/GeoPoint" } }
+        gate: { $ref: "#/components/schemas/GeoPoint" }
+        source: { type: string, enum: [survey, plan, map] }
+        tents:
+          type: array
+          description: Tents of the camp that get another place.
+          items:
+            type: object
+            required: [id, coordinates, position, rotation_y_deg]
+            properties:
+              id: { type: string, format: uuid }
+              coordinates: { $ref: "#/components/schemas/GeoPoint" }
+              position: { type: array, items: { type: number }, minItems: 3, maxItems: 3, description: On the 3D map of the sector. }
+              rotation_y_deg: { type: number }
     Region:
       type: object
-      required: [id, sector_id, code, name, country_code, in_scope, created_at, updated_at]
+      required: [id, sector_id, code, name, country_code, center, in_scope, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         sector_id: { type: string, format: uuid }
         code: { type: string }
         name: { type: string }
         country_code: { type: string }
+        center:
+          description: Null until somebody has said where the region lies.
+          oneOf: [{ $ref: "#/components/schemas/GeoPoint" }, { type: "null" }]
         in_scope: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -8221,6 +8367,7 @@ components:
           description: Place number within the region for the season (C01, C02, …). A number such as 12/204 is sent without its slash, 12204.
         name: { type: string }
         plan: { $ref: "#/components/schemas/CampPlan" }
+        place: { $ref: "#/components/schemas/CampPlace" }
     CampPlan:
       type: object
       description: What the documents of the season say about a camp.
@@ -8236,7 +8383,7 @@ components:
         handover_paper: { type: boolean }
     Camp:
       type: object
-      required: [id, season_id, sector_id, region_id, number, name, plan, in_scope, created_at, updated_at]
+      required: [id, season_id, sector_id, region_id, number, name, plan, place, in_scope, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         season_id: { type: string, format: uuid }
@@ -8245,6 +8392,9 @@ components:
         number: { type: integer }
         name: { type: string }
         plan: { $ref: "#/components/schemas/CampPlan" }
+        place:
+          description: Null until somebody has said where the camp lies.
+          oneOf: [{ $ref: "#/components/schemas/CampPlace" }, { type: "null" }]
         in_scope: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
