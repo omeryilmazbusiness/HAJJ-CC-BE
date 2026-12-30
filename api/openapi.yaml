@@ -113,6 +113,8 @@ tags:
     description: Operational announcements targeted by scope or direct recipients, with read-acknowledgement tracking.
   - name: Pilgrim
     description: Passwordless QR-bound pilgrim sessions, multilingual guides, and pilgrim service requests.
+  - name: Satisfaction
+    description: Anonymous ratings of the stay by pilgrims, from the page behind a QR sticker, and what they add up to.
   - name: QMS
     description: |
       Shared quality module: a QMS report **is** an Issue. Staff with
@@ -4324,6 +4326,111 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+
+  /q/{token}/rating:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string, minLength: 20 }
+    get:
+      tags: [Satisfaction]
+      operationId: getPublicRating
+      summary: Whether the stay can be rated with a scanned QR
+      description: |
+        Public capability, no sign-in. Open for the sticker of a camp, or of anything in
+        it, on the days of its season, both included, on the clock of the company.
+      security: []
+      responses:
+        "200":
+          description: Whether to ask.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicRatingState" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`qms_qr_revoked`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    put:
+      tags: [Satisfaction]
+      operationId: putPublicRating
+      summary: Rate the stay
+      description: |
+        Needs a session of `POST /q/{token}/session` in `X-QR-Session`, and leaves it open:
+        a session holds one rating, which can be changed until the session ends. Nothing
+        about the person is kept.
+      security: []
+      parameters:
+        - name: X-QR-Session
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublicRating" }
+      responses:
+        "200":
+          description: The rating as it is kept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicRating" }
+        "400":
+          description: "`rating_invalid` or `rating_no_place`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          description: "`qms_session_required` or `qms_session_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: "`qr_label_not_found`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: "`rating_closed` or `qms_qr_revoked`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/satisfaction:
+    get:
+      tags: [Satisfaction]
+      operationId: getSatisfaction
+      summary: How satisfied the pilgrims are
+      description: |
+        The ratings of the active season, before that of the first planned one, after the
+        last one of that. In the caller's scope. Requires `qms.issue.read.subtree`.
+        Satisfied is a score of 4 or 5. Camps and days without a rating are left out.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The ratings, added up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Satisfaction"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /q/{token}/issues/{id}:
     parameters:
@@ -8631,6 +8738,58 @@ components:
               name_ar: { type: string }
               icon: { type: string }
               severity: { type: string, enum: [low, normal, high, critical] }
+    PublicRatingState:
+      type: object
+      required: [open]
+      properties:
+        open: { type: boolean }
+    PublicRating:
+      type: object
+      required: [score, reasons]
+      properties:
+        score: { type: integer, minimum: 1, maximum: 5, description: 5 is the best. }
+        reasons:
+          type: array
+          description: What should be better. Empty for a score of 4 or 5.
+          maxItems: 6
+          items: { type: string, enum: [cooling, cleanliness, water, food, space, staff] }
+    Satisfaction:
+      type: object
+      required: [season, camps, days]
+      properties:
+        season:
+          description: Null as long as the company has no season.
+          oneOf:
+            - type: object
+              required: [year, starts_on, ends_on, open]
+              properties:
+                year: { type: integer }
+                starts_on: { type: string, format: date }
+                ends_on: { type: string, format: date }
+                open: { type: boolean, description: Pilgrims can rate today. }
+            - type: "null"
+        camps:
+          type: array
+          items:
+            type: object
+            required: [sector_id, region_id, camp_id, scores, reasons]
+            properties:
+              sector_id: { type: string, format: uuid }
+              region_id: { type: string, format: uuid }
+              camp_id: { type: string, format: uuid }
+              scores: { type: array, description: "How often each score was given, from 1 to 5.", items: { type: integer }, minItems: 5, maxItems: 5 }
+              reasons: { type: object, description: How often each reason was named., additionalProperties: { type: integer } }
+        days:
+          type: array
+          description: The oldest first.
+          items:
+            type: object
+            required: [on, sector_id, ratings, satisfied]
+            properties:
+              on: { type: string, format: date }
+              sector_id: { type: string, format: uuid }
+              ratings: { type: integer }
+              satisfied: { type: integer }
     PublicQRIssueReceipt:
       type: object
       required: [id, status, place_code, source, created_at]
