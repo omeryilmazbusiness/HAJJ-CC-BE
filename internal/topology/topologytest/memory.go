@@ -44,6 +44,7 @@ type state struct {
 	regions     map[uuid.UUID]domain.Region
 	camps       map[uuid.UUID]domain.Camp
 	tents       map[uuid.UUID]domain.Tent
+	items       map[uuid.UUID]domain.Items
 	contractors map[uuid.UUID]domain.Contractor
 	staffed     map[uuid.UUID]bool
 	audit       []AuditRecord
@@ -56,6 +57,7 @@ func (s state) clone() state {
 		regions:     maps.Clone(s.regions),
 		camps:       maps.Clone(s.camps),
 		tents:       maps.Clone(s.tents),
+		items:       maps.Clone(s.items),
 		contractors: maps.Clone(s.contractors),
 		staffed:     maps.Clone(s.staffed),
 		audit:       slices.Clone(s.audit),
@@ -75,6 +77,7 @@ func NewStore() *Store {
 		regions:     map[uuid.UUID]domain.Region{},
 		camps:       map[uuid.UUID]domain.Camp{},
 		tents:       map[uuid.UUID]domain.Tent{},
+		items:       map[uuid.UUID]domain.Items{},
 		contractors: map[uuid.UUID]domain.Contractor{},
 		staffed:     map[uuid.UUID]bool{},
 	}}
@@ -776,6 +779,7 @@ func (r *Tents) Delete(ctx context.Context, id uuid.UUID) error {
 		return domain.ErrTentInUse
 	}
 	delete(r.s.tents, id)
+	delete(r.s.items, id)
 	return nil
 }
 
@@ -869,6 +873,50 @@ func (r *Tents) ListBrief(ctx context.Context, visible scope.Set) ([]app.TentBri
 		})
 	}
 	return out, err
+}
+
+// Site returns all tents, each with its own list of things.
+func (r *Tents) Site(ctx context.Context, visible scope.Set) (app.TentSite, error) {
+	var site app.TentSite
+	tents, err := r.ListBrief(ctx, visible)
+	for i, t := range tents {
+		stored := r.s.tents[t.ID]
+		on := app.TentOnSite{TentBrief: t, RotationY: stored.Scene.RotationY, Set: i}
+		if p := stored.Scene.Position; stored.Scene.HasPosition {
+			on.Position = p[:]
+		}
+		site.Tents = append(site.Tents, on)
+		site.Sets = append(site.Sets, r.s.items[t.ID])
+	}
+	return site, err
+}
+
+func (r *Tents) Items(ctx context.Context, tentID uuid.UUID) (domain.Items, error) {
+	_, done, err := r.s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return r.s.items[tentID], nil
+}
+
+func (r *Tents) ReplaceItems(ctx context.Context, tents map[uuid.UUID]domain.Items) error {
+	_, done, err := r.s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	maps.Copy(r.s.items, tents)
+	return nil
+}
+
+func (r *Tents) LockNumbers(ctx context.Context, campID uuid.UUID) (map[int]uuid.UUID, error) {
+	tents, err := r.List(ctx, app.TentFilter{Visible: scope.All(), CampID: campID, Limit: len(r.s.tents) + 1})
+	ids := make(map[int]uuid.UUID, len(tents))
+	for _, t := range tents {
+		ids[t.Number] = t.ID
+	}
+	return ids, err
 }
 
 // --- contractors ------------------------------------------------------------

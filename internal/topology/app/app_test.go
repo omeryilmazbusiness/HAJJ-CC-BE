@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -1052,6 +1053,59 @@ func TestImportOfAWholeCamp(t *testing.T) {
 	}
 }
 
+func TestThingsInTents(t *testing.T) {
+	w := newWorld(t)
+	mark := w.mark()
+	if err := w.tents.SetItems(w.minaGM, w.a1.ID, domain.Items{"sofa_beds": 20, "door": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.tents.SetItems(w.minaGM, w.a1.ID, domain.Items{"sofa_beds": 18}); err != nil {
+		t.Fatal(err)
+	}
+	site, err := w.tents.Site(w.minaGM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tent := range site.Tents {
+		want := domain.Items(nil)
+		if tent.ID == w.a1.ID {
+			want = domain.Items{"sofa_beds": 18}
+		}
+		if got := site.Sets[tent.Set]; !maps.Equal(got, want) {
+			t.Errorf("tent %s holds %v, want %v", tent.Name, got, want)
+		}
+	}
+	if n, err := w.tents.SetCampItems(w.admin, w.campA.ID, map[int]domain.Items{w.a1.Number: {"door": 2}}); err != nil || n != 1 {
+		t.Errorf("things of a camp: %d, %v", n, err)
+	}
+	if got := w.audited(mark); !slices.Equal(got, []string{"tent.items_updated", "tent.items_updated", "camp.items_updated"}) {
+		t.Errorf("audited %v", got)
+	}
+	mark = w.mark()
+
+	bad := w.tents.SetItems(w.admin, w.a1.ID, domain.Items{"Sofa Beds": 1, "door": 0, "carpet_m2": 10_000_001})
+	wantErr(t, bad, domain.ErrTentItemsInvalid)
+	if fields := fieldsOf(t, bad); fields["items"] == "" || fields["items.door"] == "" || fields["items.carpet_m2"] == "" {
+		t.Errorf("fields = %v", fields)
+	}
+	many := domain.Items{}
+	for i := range domain.MaxTentItems + 1 {
+		many[fmt.Sprintf("thing_%d", i)] = 1
+	}
+	wantErr(t, w.tents.SetItems(w.admin, w.a1.ID, many), domain.ErrTentItemsInvalid)
+	wantErr(t, w.tents.SetItems(w.admin, uuid.New(), domain.Items{}), domain.ErrTentNotFound)
+	_, err = w.tents.SetCampItems(w.admin, w.campA.ID, nil)
+	wantErr(t, err, domain.ErrTentItemsInvalid)
+	_, err = w.tents.SetCampItems(w.admin, w.campA.ID, map[int]domain.Items{w.a1.Number: {}, 987654: {"door": 1}})
+	wantErr(t, err, domain.ErrTentItemsInvalid)
+	if fields := fieldsOf(t, err); len(fields) != 1 || fields["tents[number=987654]"] == "" {
+		t.Errorf("fields = %v", fields)
+	}
+	if got := w.audited(mark); len(got) != 0 {
+		t.Errorf("refused changes were audited: %v", got)
+	}
+}
+
 // --- locator ------------------------------------------------------------------
 
 func (w *world) locate(ctx context.Context, kind scope.Kind, id uuid.UUID) error {
@@ -1124,7 +1178,9 @@ func TestNoPrincipalNoAction(t *testing.T) {
 			_, err := w.tents.Import(ctx, w.campA.ID, []domain.TentAttributes{hajjTent("x")})
 			return err
 		},
-		"delete tent": func() error { return w.tents.Delete(ctx, w.a1.ID) },
+		"tents on the map": func() error { _, err := w.tents.Site(ctx); return err },
+		"things in a tent": func() error { return w.tents.SetItems(ctx, w.a1.ID, domain.Items{}) },
+		"delete tent":      func() error { return w.tents.Delete(ctx, w.a1.ID) },
 	} {
 		err := do()
 		if _, isAppErr := apperr.As(err); err == nil || isAppErr {

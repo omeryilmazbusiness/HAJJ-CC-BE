@@ -52,6 +52,8 @@ var (
 	// ErrTentImportInvalid reports every bad row of an import at once. An
 	// import is all or nothing: one bad row stores no tent.
 	ErrTentImportInvalid = apperr.Invalid("tent_import_invalid", "The import contains invalid tents. Nothing was imported.")
+	// ErrTentItemsInvalid reports what is wrong with a list of things in tents.
+	ErrTentItemsInvalid = apperr.Invalid("tent_items_invalid", "The list of what stands in the tent is invalid.")
 
 	ErrContractorNotFound  = apperr.NotFound("contractor_not_found", "Contractor not found.")
 	ErrContractorInvalid   = apperr.Invalid("contractor_invalid", "Contractor data is invalid.")

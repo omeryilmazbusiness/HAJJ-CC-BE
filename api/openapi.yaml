@@ -2001,6 +2001,165 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /api/v1/camps/{id}/tents/items:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    put:
+      tags: [Topology]
+      operationId: setCampTentItems
+      summary: Say what stands in the tents of a camp
+      description: |
+        Requires `topology.manage`. Replaces the list of every tent that is
+        named, by its number. All-or-nothing: one bad tent changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tents]
+              properties:
+                tents:
+                  type: array
+                  minItems: 1
+                  maxItems: 2000
+                  items:
+                    type: object
+                    required: [number, items]
+                    properties:
+                      number: { type: integer }
+                      items: { $ref: "#/components/schemas/TentItems" }
+      responses:
+        "200":
+          description: How many tents got a new list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties:
+                  changed: { type: integer }
+        "400":
+          description: "`tent_items_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`camp_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/tents/{id}/items:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/NodeID"
+    put:
+      tags: [Topology]
+      operationId: setTentItems
+      summary: Say what stands in a tent
+      description: |
+        Requires `topology.manage`. Replaces the whole list. The single things
+        with a QR sticker are not touched; see `assets/remove`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { $ref: "#/components/schemas/TentItems" }
+      responses:
+        "200":
+          description: The list as it is stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { $ref: "#/components/schemas/TentItems" }
+        "400":
+          description: "`tent_items_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`tent_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`season_closed`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+  /api/v1/tents/site:
+    get:
+      tags: [Topology]
+      operationId: listTentsOnSite
+      summary: List all tents with their place on the map and what stands in them
+      description: |
+        Every tent the caller may see, in one answer without pages, by camp and
+        number. Many tents hold the same things, so each different list comes
+        once in `sets`, and a tent names it by its index.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: All tents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sets, tents]
+                properties:
+                  sets:
+                    type: array
+                    items: { $ref: "#/components/schemas/TentItems" }
+                  tents:
+                    type: array
+                    items: { $ref: "#/components/schemas/TentOnSite" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /api/v1/tents/brief:
     get:
       tags: [Topology]
@@ -3610,6 +3769,62 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/tents/{id}/assets/remove:
+    post:
+      tags: [QR]
+      operationId: removeTentSiteAssets
+      summary: Take things out of a tent
+      description: |
+        Requires `qr.manage` or `topology.manage`. Deletes the things with these
+        codes; their stickers stop working. Codes that nothing in the tent
+        carries are passed over.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [local_codes]
+              properties:
+                local_codes:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { type: string, example: AC-01 }
+      responses:
+        "200":
+          description: How many things were removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed]
+                properties:
+                  removed: { type: integer }
+        "400":
+          description: "`site_asset_invalid` or a malformed request."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`tent_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /api/v1/tents/{id}/assets:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -7477,6 +7692,28 @@ components:
         length_m: { type: number, description: 0 when it is not known. }
         model_ref: { type: string }
         seating_or_sleeping_type: { type: string }
+    TentItems:
+      type: object
+      description: What stands in a tent, each kind of thing with how much of it, such as `sofa_beds` or `carpet_m2`. At most 100 kinds.
+      additionalProperties: { type: integer, minimum: 1, maximum: 10000000 }
+    TentOnSite:
+      type: object
+      required: [id, camp_id, number, name, category, status, max_capacity, width_m, length_m, model_ref, seating_or_sleeping_type, position, rotation_y_deg, set]
+      properties:
+        id: { type: string, format: uuid }
+        camp_id: { type: string, format: uuid }
+        number: { type: integer }
+        name: { type: string }
+        category: { type: string, enum: [pilgrim_accommodation, food, prayer, toilet, clinic, other] }
+        status: { type: string, enum: [planned, ready, operational, maintenance, closed] }
+        max_capacity: { type: integer, description: 0 when it is not known. }
+        width_m: { type: number, description: 0 when it is not known. }
+        length_m: { type: number, description: 0 when it is not known. }
+        model_ref: { type: string }
+        seating_or_sleeping_type: { type: string }
+        position: { type: [array, "null"], items: { type: number }, description: "x, height and z in metres on the 3D map of the sector; null without a place on it." }
+        rotation_y_deg: { type: number }
+        set: { type: integer, description: Index into `sets`. }
     TentPage:
       type: object
       required: [items, next_cursor]

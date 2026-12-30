@@ -42,6 +42,7 @@ func (h *QRHandler) Register(mux *http.ServeMux, authenticated ...httpx.Middlewa
 	manage("POST /api/v1/qr/labels/{id}/revoke", h.revoke)
 	manage("POST /api/v1/tents/{id}/assets", h.createAsset)
 	manage("POST /api/v1/tents/{id}/assets/import", h.importAssets)
+	manage("POST /api/v1/tents/{id}/assets/remove", h.removeAssets)
 
 	auth("GET /api/v1/tents/{id}/qr", h.listTentLabels)
 	auth("GET /api/v1/tents/{id}/assets", h.listAssets)
@@ -179,6 +180,24 @@ func (h *QRHandler) importAssets(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.JSON(w, http.StatusCreated, map[string]any{"created": len(made)})
+}
+
+func (h *QRHandler) removeAssets(w http.ResponseWriter, r *http.Request) error {
+	tentID, err := pathUUID(r, "id", domain.ErrAssetNotFound)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		LocalCodes []string `json:"local_codes"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	removed, err := h.qr.RemoveAssets(r.Context(), tentID, req.LocalCodes)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]int{"removed": removed})
 }
 
 func (h *QRHandler) listAssets(w http.ResponseWriter, r *http.Request) error {

@@ -83,6 +83,18 @@ func (r *AssetRepository) ListByTent(ctx context.Context, tentID uuid.UUID) ([]*
 	return out, rows.Err()
 }
 
+func (r *AssetRepository) Remove(ctx context.Context, tentID uuid.UUID, localCodes []string) (int, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return 0, err
+	}
+	tag, err := q.Exec(ctx, "DELETE FROM site_assets WHERE tent_id = $1 AND local_code = ANY($2)", tentID, localCodes)
+	if err != nil {
+		return 0, fmt.Errorf("remove site assets: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func scanAsset(row scannable) (*domain.SiteAsset, error) {
 	var a domain.SiteAsset
 	err := row.Scan(

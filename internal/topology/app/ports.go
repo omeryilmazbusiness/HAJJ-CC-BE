@@ -113,6 +113,18 @@ type (
 		ModelRef        string
 		Seating         string
 	}
+	// TentOnSite is a tent with its place on the 3D map of its sector.
+	TentOnSite struct {
+		TentBrief
+		Position  []float64 // x, height and z in metres; empty when it has no place on the map
+		RotationY float64   // degrees
+		Set       int       // index into TentSite.Sets
+	}
+	// TentSite is all tents and every different list of things in them.
+	TentSite struct {
+		Sets  []domain.Items
+		Tents []TentOnSite
+	}
 	ContractorFilter struct {
 		Visible scope.Set // unused; contractors are tenant-wide
 		After   uuid.UUID
@@ -187,6 +199,12 @@ type (
 		Delete(ctx context.Context, id uuid.UUID) error
 		List(ctx context.Context, f TentFilter) ([]*domain.Tent, error)
 		ListBrief(ctx context.Context, visible scope.Set) ([]TentBrief, error)
+		Site(ctx context.Context, visible scope.Set) (TentSite, error)
+		Items(ctx context.Context, tentID uuid.UUID) (domain.Items, error)
+		// ReplaceItems puts the lists in place of what the tents held.
+		ReplaceItems(ctx context.Context, tents map[uuid.UUID]domain.Items) error
+		// LockNumbers locks the tents of a camp and returns them by number.
+		LockNumbers(ctx context.Context, campID uuid.UUID) (map[int]uuid.UUID, error)
 	}
 	// placeCodeRewriter keeps resolvable tent codes in step when a sector or
 	// region place code changes. Codes are denormalized onto each tent.
