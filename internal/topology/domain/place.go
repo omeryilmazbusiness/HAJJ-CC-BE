@@ -374,13 +374,24 @@ func (r outline) reaches(other outline) bool {
 		for k := range int(n) {
 			t := float64(k) / n
 			p := point{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t}
-			if other.holds(p) && other.toEdge(p) > maxOverlapM {
+			if other.deepIn(p) {
 				return true
+			}
+			// Where both outlines run on the same line, as with a parcel that is
+			// entered twice, only the ground just inside of it tells.
+			for _, in := range [2]float64{1.05 * maxOverlapM, -1.05 * maxOverlapM} {
+				q := point{p[0] - (b[1]-a[1])/a.dist(b)*in, p[1] + (b[0]-a[0])/a.dist(b)*in}
+				if r.deepIn(q) && other.deepIn(q) {
+					return true
+				}
 			}
 		}
 	}
 	return false
 }
+
+// deepIn reports whether the point lies further inside than neighbours differ.
+func (r outline) deepIn(p point) bool { return r.holds(p) && r.toEdge(p) > maxOverlapM }
 
 // beyond is how far a tent sticks out of a parcel.
 func (r outline) beyond(parcel outline) float64 {

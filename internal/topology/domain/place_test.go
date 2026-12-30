@@ -78,6 +78,8 @@ func TestCampsDoNotLieOverOneAnother(t *testing.T) {
 	}{
 		"beside it":         {box(100, 0, 200, 60), false},
 		"rounding":          {box(99.4, 0, 200, 60), false},
+		"the same ground":   {box(0, 0, 100, 60), true},
+		"on the same lines": {box(0, 0, 50, 60), true},
 		"over its edge":     {box(97, 0, 200, 60), true},
 		"inside it":         {box(20, 20, 60, 40), true},
 		"around it":         {box(-50, -50, 200, 200), true},
