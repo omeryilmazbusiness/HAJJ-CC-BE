@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -61,4 +62,15 @@ func NewTaskEvidence(id, tenantID, taskID, unitID, uploadedBy uuid.UUID, kind, o
 		ObjectKey: objectKey, ContentType: contentType, UploadedBy: uploadedBy,
 		CreatedAt: storable(now),
 	}, nil
+}
+
+// EnsureMayCheck refuses to let somebody check work that they did themselves
+// or that somebody above them did.
+func EnsureMayCheck(actor uuid.UUID, above, did []uuid.UUID) error {
+	for _, who := range did {
+		if who == actor || slices.Contains(above, who) {
+			return ErrCheckForbidden
+		}
+	}
+	return nil
 }

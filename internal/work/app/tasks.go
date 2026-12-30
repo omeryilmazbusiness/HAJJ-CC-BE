@@ -41,6 +41,7 @@ type Tasks struct {
 	keyCheck EvidenceKeyCheck
 	links    MediaLinks
 	history  logStore
+	chain    Superiors
 }
 
 func NewTasks(
@@ -59,6 +60,38 @@ func (s *Tasks) WithObjectStore(objects ObjectGuard, keyCheck EvidenceKeyCheck) 
 	s.objects = objects
 	s.keyCheck = keyCheck
 	return s
+}
+
+// WithSuperiors keeps people from checking the work of those above them.
+func (s *Tasks) WithSuperiors(chain Superiors) *Tasks {
+	s.chain = chain
+	return s
+}
+
+// ensureMayCheck lets whoever answers for the whole company check everything:
+// nobody is above them to do it.
+func (s *Tasks) ensureMayCheck(ctx context.Context, actor authz.Principal, task *domain.Task, unitID uuid.UUID) error {
+	if actor.ScopeFor(authz.TaskVerify).Unrestricted() {
+		return nil
+	}
+	evidence, err := s.evidence.ListByUnit(ctx, unitID)
+	if err != nil {
+		return err
+	}
+	did := make([]uuid.UUID, 0, len(evidence)+1)
+	if task.AssigneeID != uuid.Nil {
+		did = append(did, task.AssigneeID)
+	}
+	for _, e := range evidence {
+		did = append(did, e.UploadedBy)
+	}
+	var above []uuid.UUID
+	if s.chain != nil {
+		if above, err = s.chain.SuperiorIDs(ctx, actor.UserID); err != nil {
+			return err
+		}
+	}
+	return domain.EnsureMayCheck(actor.UserID, above, did)
 }
 
 // WithMediaLinks adds a link to look at it to the evidence that is listed.
@@ -459,6 +492,9 @@ func (s *Tasks) VerifyUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 			return domain.ErrAckInvalid
 		}
 		if err := ensureVerify(actor, task.Path); err != nil {
+			return err
+		}
+		if err := s.ensureMayCheck(ctx, actor, task, unitID); err != nil {
 			return err
 		}
 		before := unitRecord(u)

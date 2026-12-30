@@ -6416,7 +6416,9 @@ paths:
       summary: Verify a ready-to-test task in the field
       description: |
         Requires `task.verify`. Single-unit tasks only; multi-site tasks use
-        `/units/{unitId}/verify` (`task_units_required`). Errors: `task_not_found`,
+        `/units/{unitId}/verify` (`task_units_required`). Nobody checks their own work
+        or that of somebody above them (`task_check_forbidden`), except whoever
+        answers for the whole company. Errors: `task_not_found`,
         `task_transition_invalid`, `task_units_required`, `out_of_scope`.
       responses:
         "200":
@@ -6793,7 +6795,8 @@ paths:
       description: |
         Requires `task.verify`. Increments parent `units_done` / `progress_percent`.
         Errors: `task_not_found`, `task_unit_not_found`, `task_transition_invalid`,
-        `task_ack_invalid`, `out_of_scope`.
+        `task_ack_invalid`, `out_of_scope`, `task_check_forbidden` (own work or that
+        of somebody above).
       responses:
         "200":
           description: The unit is done.

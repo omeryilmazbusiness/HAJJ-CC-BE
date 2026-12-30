@@ -30,6 +30,11 @@ type PlaceEnumerator interface {
 	ListTentPaths(ctx context.Context, campID uuid.UUID) ([]scope.Path, error)
 }
 
+// Superiors tells who is above somebody.
+type Superiors interface {
+	SuperiorIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+}
+
 const (
 	DefaultPageSize = 50
 	MaxPageSize     = 200
