@@ -25,6 +25,7 @@ var (
 	ErrAckForbidden        = apperr.Forbidden("task_ack_forbidden", "Only the recipient can acknowledge this announcement.")
 	ErrAckInvalid          = apperr.Conflict("task_ack_invalid", "This task is not an announcement, or the unit cannot be acknowledged.")
 	ErrRecipientsRequired  = apperr.Invalid("task_recipients_required", "Announcement tasks need at least one recipient.")
+	ErrNoteInvalid         = apperr.Invalid("task_note_invalid", "The text is missing or too long.")
 	ErrBatchNotFound       = apperr.NotFound("work_batch_not_found", "Work batch not found.")
 	ErrBatchInvalid        = apperr.Invalid("work_batch_invalid", "Work batch data is invalid.")
 	ErrAssigneeNotFound    = apperr.NotFound("assignee_not_found", "Assignee not found.")

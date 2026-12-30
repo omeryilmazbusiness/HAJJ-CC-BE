@@ -299,14 +299,15 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	workEvidence := workpg.NewEvidenceRepository(db)
 	outbox := workpg.NewOutboxRepository(db)
 	places := tentPlaceEnumerator{tents: tents}
-	tasksUC := workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now)
+	taskLog := workpg.NewLogRepository(db)
+	tasksUC := workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now).WithLog(taskLog)
 	if mediaStore != nil {
 		tasksUC.WithObjectStore(mediaUploads, mediadomain.CheckEvidenceKey)
 	}
 	workhttp.NewHandler(rsp,
 		workapp.NewSLAProfiles(db, slaProfiles, auditLog, time.Now),
 		tasksUC,
-		workapp.NewPrograms(db, workBatches, workTasks, workUnits, slaProfiles, outbox, locator, places, auditLog, time.Now),
+		workapp.NewPrograms(db, workBatches, workTasks, workUnits, slaProfiles, outbox, locator, places, auditLog, time.Now).WithLog(taskLog),
 	).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- QMS issues (shared: report = issue) + hardened public QR intake ---

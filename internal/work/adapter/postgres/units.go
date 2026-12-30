@@ -14,7 +14,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/work/domain"
 )
 
-const unitColumns = `id, tenant_id, task_id, status,
+const unitColumns = `id, tenant_id, task_id, status, block_reason,
 	sector_id, region_id, camp_id, tent_id, recipient_id,
 	started_at, submitted_at, completed_at, created_at, updated_at`
 
@@ -30,8 +30,8 @@ func (r *UnitRepository) Insert(ctx context.Context, u *domain.TaskUnit) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO task_units ("+unitColumns+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
-		u.ID, u.TenantID, u.TaskID, u.Status,
+	_, err = q.Exec(ctx, "INSERT INTO task_units ("+unitColumns+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+		u.ID, u.TenantID, u.TaskID, u.Status, u.BlockReason,
 		nullUUID(u.Path.SectorID), nullUUID(u.Path.RegionID), nullUUID(u.Path.CampID), nullUUID(u.Path.TentID),
 		nullUUID(u.RecipientID),
 		nullTime(u.StartedAt), nullTime(u.SubmittedAt), nullTime(u.CompletedAt), u.CreatedAt, u.UpdatedAt)
@@ -65,9 +65,9 @@ func (r *UnitRepository) Update(ctx context.Context, u *domain.TaskUnit) error {
 	}
 	tag, err := q.Exec(ctx, `
 		UPDATE task_units SET
-			status = $2, started_at = $3, submitted_at = $4, completed_at = $5, updated_at = $6
+			status = $2, started_at = $3, submitted_at = $4, completed_at = $5, updated_at = $6, block_reason = $7
 		WHERE id = $1`,
-		u.ID, u.Status, nullTime(u.StartedAt), nullTime(u.SubmittedAt), nullTime(u.CompletedAt), u.UpdatedAt)
+		u.ID, u.Status, nullTime(u.StartedAt), nullTime(u.SubmittedAt), nullTime(u.CompletedAt), u.UpdatedAt, u.BlockReason)
 	switch {
 	case err != nil:
 		return fmt.Errorf("update task unit: %w", err)
@@ -115,7 +115,7 @@ func scanUnit(row pgx.Row) (*domain.TaskUnit, error) {
 	var sector, region, camp, tent, recipient *uuid.UUID
 	var started, submitted, completed *time.Time
 	err := row.Scan(
-		&u.ID, &u.TenantID, &u.TaskID, &u.Status,
+		&u.ID, &u.TenantID, &u.TaskID, &u.Status, &u.BlockReason,
 		&sector, &region, &camp, &tent, &recipient,
 		&started, &submitted, &completed, &u.CreatedAt, &u.UpdatedAt,
 	)

@@ -34,6 +34,7 @@ type Tasks struct {
 	places   PlaceEnumerator
 	objects  ObjectGuard
 	keyCheck EvidenceKeyCheck
+	history  logStore
 }
 
 func NewTasks(
@@ -136,6 +137,9 @@ func (s *Tasks) Create(ctx context.Context, in CreateTask) (*domain.Task, error)
 				return err
 			}
 		}
+		if err := s.tellCreated(ctx, actor, task); err != nil {
+			return err
+		}
 		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskCreated, taskPayload(task), s.now()); err != nil {
 			return err
 		}
@@ -200,6 +204,12 @@ func (s *Tasks) Update(ctx context.Context, id uuid.UUID, in UpdateTask) (*domai
 			if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAssigned, taskPayload(task), s.now()); err != nil {
 				return err
 			}
+			if err := s.tellAssigned(ctx, actor, task); err != nil {
+				return err
+			}
+		}
+		if err := s.tell(ctx, actor, id, uuid.Nil, domain.LogChanged, ""); err != nil {
+			return err
 		}
 		return s.record(ctx, actor, entityTask, didUpdate, id, before, taskRecord(task), nil)
 	})
@@ -230,6 +240,9 @@ func (s *Tasks) Assign(ctx context.Context, id, assigneeID uuid.UUID) (*domain.T
 			return err
 		}
 		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAssigned, taskPayload(task), s.now()); err != nil {
+			return err
+		}
+		if err := s.tellAssigned(ctx, actor, task); err != nil {
 			return err
 		}
 		return s.record(ctx, actor, entityTask, didAssign, id, before, taskRecord(task), nil)
@@ -401,6 +414,9 @@ func (s *Tasks) SubmitUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 		}, s.now()); err != nil {
 			return err
 		}
+		if err := s.tell(ctx, actor, taskID, unitID, domain.LogSubmitted, ""); err != nil {
+			return err
+		}
 		return s.record(ctx, actor, entityUnit, didSubmitTest, unitID, before, unitRecord(u), map[string]any{
 			"task_id": taskID, "evidence_count": count, "progress_percent": task.ProgressPercent(),
 		})
@@ -445,12 +461,17 @@ func (s *Tasks) VerifyUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 		}, s.now()); err != nil {
 			return err
 		}
+		if err := s.tell(ctx, actor, taskID, unitID, domain.LogVerified, ""); err != nil {
+			return err
+		}
 		return s.record(ctx, actor, entityUnit, didVerify, unitID, before, unitRecord(u), map[string]any{
 			"task_id": taskID, "progress_percent": task.ProgressPercent(), "task_status": task.Status,
 		})
 	})
 	return unit, err
 }
+
+var stepOf = map[string]string{didStart: domain.LogStarted, didComplete: domain.LogCompleted, didCancel: domain.LogCancelled}
 
 type guardFn func(authz.Principal, scope.Path) error
 
@@ -478,6 +499,9 @@ func (s *Tasks) transition(ctx context.Context, id uuid.UUID, did string, move f
 			if err := enqueue(ctx, s.outbox, actor.TenantID, event, taskPayload(task), s.now()); err != nil {
 				return err
 			}
+		}
+		if err := s.tell(ctx, actor, id, uuid.Nil, stepOf[did], ""); err != nil {
+			return err
 		}
 		return s.record(ctx, actor, entityTask, did, id, before, taskRecord(task), nil)
 	})
@@ -512,6 +536,8 @@ type ListTasks struct {
 	Program  string
 	Assignee uuid.UUID
 	BatchID  uuid.UUID
+	// ChangedSince leaves out what has not changed from then on.
+	ChangedSince time.Time
 }
 
 func (s *Tasks) List(ctx context.Context, in ListTasks) (Page[*domain.Task], error) {
@@ -528,7 +554,7 @@ func (s *Tasks) List(ctx context.Context, in ListTasks) (Page[*domain.Task], err
 	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
 		rows, err = s.tasks.List(ctx, TaskFilter{
 			Visible: visible, Status: in.Status, Program: in.Program, Assignee: in.Assignee,
-			BatchID: in.BatchID, After: in.After, Limit: limit + 1,
+			BatchID: in.BatchID, ChangedSince: in.ChangedSince, After: in.After, Limit: limit + 1,
 		})
 		return err
 	})

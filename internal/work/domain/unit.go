@@ -21,6 +21,7 @@ type TaskUnit struct {
 	TaskID      uuid.UUID
 	Status      string
 	Path        scope.Path
+	BlockReason string
 	RecipientID uuid.UUID // set for announcement units (the person who must ack)
 	StartedAt   time.Time
 	SubmittedAt time.Time
@@ -56,24 +57,39 @@ func NewRecipientUnit(id, tenantID, taskID, recipientID uuid.UUID, now time.Time
 	}, nil
 }
 
-// Start moves open → in_progress.
+// Start moves open → in_progress, and blocked → in_progress when it can go on.
 func (u *TaskUnit) Start(now time.Time) error {
-	if u.Status != StatusOpen {
+	if u.Status != StatusOpen && u.Status != StatusBlocked {
 		return ErrTaskTransition
 	}
 	now = storable(now)
-	u.Status = StatusInProgress
-	u.StartedAt = now
+	u.Status, u.BlockReason = StatusInProgress, ""
+	if u.StartedAt.IsZero() {
+		u.StartedAt = now
+	}
 	u.UpdatedAt = now
 	return nil
 }
 
-// SubmitForTest moves open/in_progress → ready_to_test after evidence.
-func (u *TaskUnit) SubmitForTest(evidenceCount int, now time.Time) error {
+// Block says why the work here cannot go on.
+func (u *TaskUnit) Block(reason string, now time.Time) error {
 	if u.RecipientID != uuid.Nil {
 		return ErrAckInvalid
 	}
 	if u.Status != StatusOpen && u.Status != StatusInProgress {
+		return ErrTaskTransition
+	}
+	u.Status, u.BlockReason = StatusBlocked, reason
+	u.UpdatedAt = storable(now)
+	return nil
+}
+
+// SubmitForTest moves open/in_progress/blocked → ready_to_test after evidence.
+func (u *TaskUnit) SubmitForTest(evidenceCount int, now time.Time) error {
+	if u.RecipientID != uuid.Nil {
+		return ErrAckInvalid
+	}
+	if u.Status != StatusOpen && u.Status != StatusInProgress && u.Status != StatusBlocked {
 		return ErrTaskTransition
 	}
 	if evidenceCount < 1 {
@@ -83,7 +99,7 @@ func (u *TaskUnit) SubmitForTest(evidenceCount int, now time.Time) error {
 	if u.StartedAt.IsZero() {
 		u.StartedAt = now
 	}
-	u.Status = StatusReadyToTest
+	u.Status, u.BlockReason = StatusReadyToTest, ""
 	u.SubmittedAt = now
 	u.UpdatedAt = now
 	return nil
@@ -135,7 +151,7 @@ func (u *TaskUnit) Cancel(now time.Time) error {
 		return ErrTaskTransition
 	}
 	now = storable(now)
-	u.Status = StatusCancelled
+	u.Status, u.BlockReason = StatusCancelled, ""
 	u.CompletedAt = now
 	u.UpdatedAt = now
 	return nil
@@ -149,6 +165,7 @@ type UnitProgress struct {
 	InProgress int
 	Open       int
 	Cancelled  int
+	Blocked    int
 }
 
 // ProgressPercent is done/total as 0–100 (0 when total is 0).
@@ -171,6 +188,8 @@ func AggregateUnits(units []*TaskUnit) UnitProgress {
 			p.Ready++
 		case StatusInProgress:
 			p.InProgress++
+		case StatusBlocked:
+			p.Blocked++
 		case StatusCancelled:
 			p.Cancelled++
 		default:

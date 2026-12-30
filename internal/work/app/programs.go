@@ -21,6 +21,7 @@ type Programs struct {
 	outbox   outboxStore
 	paths    PathLocator
 	places   PlaceEnumerator
+	history  logStore
 }
 
 func NewPrograms(
@@ -245,7 +246,7 @@ func (s *Programs) insertProgramTask(ctx context.Context, tenantID, createdBy, b
 	if err != nil {
 		return nil, err
 	}
-	helper := &Tasks{base: s.base, units: s.units, places: s.places, paths: s.paths}
+	helper := &Tasks{base: s.base, units: s.units, places: s.places, paths: s.paths, history: s.history}
 	unitPaths, err := helper.unitPathsFor(ctx, path, item.ExpandUnits)
 	if err != nil {
 		return nil, err
@@ -255,6 +256,9 @@ func (s *Programs) insertProgramTask(ctx context.Context, tenantID, createdBy, b
 		return nil, err
 	}
 	if err := helper.insertUnits(ctx, task, unitPaths); err != nil {
+		return nil, err
+	}
+	if err := helper.tellCreated(ctx, actor, task); err != nil {
 		return nil, err
 	}
 	if err := enqueue(ctx, s.outbox, tenantID, domain.EventTaskCreated, taskPayload(task), s.now()); err != nil {
