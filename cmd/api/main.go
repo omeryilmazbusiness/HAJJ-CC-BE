@@ -328,7 +328,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	outbox := workpg.NewOutboxRepository(db)
 	places := tentPlaceEnumerator{tents: tents}
 	taskLog := workpg.NewLogRepository(db)
-	tasksUC := workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now).WithLog(taskLog)
+	tasksUC := workapp.NewTasks(db, workTasks, workUnits, slaProfiles, workEvidence, outbox, locator, places, auditLog, time.Now).WithLog(taskLog).WithSuperiors(superiorIDs{users})
 	if mediaStore != nil {
 		tasksUC.WithObjectStore(mediaUploads, mediadomain.CheckEvidenceKey).WithMediaLinks(mediaUploads)
 	}
@@ -641,6 +641,21 @@ func (d scopeDirectory) Locate(ctx context.Context, kind scope.Kind, id uuid.UUI
 		return scope.Path{}, identitydomain.ErrScopeNotFound
 	}
 	return path, err
+}
+
+// superiorIDs tells the work module who is above somebody.
+type superiorIDs struct{ users *identitypg.UserRepository }
+
+func (s superiorIDs) SuperiorIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	found, err := s.users.ListSuperiors(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0, len(found))
+	for _, f := range found {
+		ids = append(ids, f.User.ID)
+	}
+	return ids, nil
 }
 
 // tentPlaceEnumerator expands a camp into tent paths for multi-site tasks.

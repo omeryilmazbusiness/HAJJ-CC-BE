@@ -23,6 +23,7 @@ var (
 	ErrUnitInvalid         = apperr.Invalid("task_unit_invalid", "Task unit data is invalid.")
 	ErrUnitsRequired       = apperr.Conflict("task_units_required", "This task covers multiple places; act on a specific unit.")
 	ErrAckForbidden        = apperr.Forbidden("task_ack_forbidden", "Only the recipient can acknowledge this announcement.")
+	ErrCheckForbidden      = apperr.Forbidden("task_check_forbidden", "Nobody checks their own work or that of somebody above them.")
 	ErrAckInvalid          = apperr.Conflict("task_ack_invalid", "This task is not an announcement, or the unit cannot be acknowledged.")
 	ErrRecipientsRequired  = apperr.Invalid("task_recipients_required", "Announcement tasks need at least one recipient.")
 	ErrNoteInvalid         = apperr.Invalid("task_note_invalid", "The text is missing or too long.")
