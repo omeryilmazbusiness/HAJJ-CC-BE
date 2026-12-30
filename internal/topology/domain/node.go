@@ -155,6 +155,7 @@ type Camp struct {
 	RegionID  uuid.UUID
 	Number    int // place number within the region for the season, e.g. 1 → C01, 12/204 → C12204
 	Name      string
+	Plan      CampPlan
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

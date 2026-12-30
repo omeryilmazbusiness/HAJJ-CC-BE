@@ -1069,3 +1069,23 @@ func TestInsertAllOfAWholeCamp(t *testing.T) {
 		return nil
 	})
 }
+
+func TestThePlanOfACampIsKept(t *testing.T) {
+	f := setup(t)
+	tr := f.tree()
+	camp := *tr.campA
+	want := domain.CampPlan{Pilgrims: 1, OfficialPlaces: 2, PackageClass: 3, GroundM2: 4, Square: "5", Transport: "regular", BuiltBy: "contractor", HandoverPaper: true}
+	f.in(tr.tenant, func(ctx context.Context) error {
+		if err := camp.SetPlan(want, t0); err != nil {
+			return err
+		}
+		if err := f.camps.Update(ctx, &camp); err != nil {
+			return err
+		}
+		got, err := f.camps.FindByID(ctx, camp.ID)
+		if err == nil && got.Plan != want {
+			t.Errorf("read back %+v", got.Plan)
+		}
+		return err
+	})
+}
