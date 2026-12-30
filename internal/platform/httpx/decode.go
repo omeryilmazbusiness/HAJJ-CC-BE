@@ -10,9 +10,14 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 )
 
-// MaxBodyBytes caps JSON request bodies. Uploads never go through the API:
-// media uses presigned object-storage URLs.
+// MaxBodyBytes caps JSON request bodies. Uploads do not go through the API:
+// media uses presigned object-storage URLs. The exception are profile photos
+// and logos, which the API makes anew.
 const MaxBodyBytes = 1 << 20
+
+// MaxPictureBytes caps the picture that a photo or a logo is made of. A phone
+// takes photos of 2 to 5 MB.
+const MaxPictureBytes = 8 << 20
 
 var errInvalidJSON = apperr.Invalid("invalid_json", "Request body is not valid JSON.")
 
@@ -42,9 +47,15 @@ func DecodeLargeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes i
 
 var errBodyUnreadable = apperr.Invalid("body_unreadable", "Request body did not arrive completely.")
 
-// BodyError answers for a body that is no JSON and could not be read to its
-// end: 413 when it was too large, 400 when it was cut off.
-func BodyError(err error) error { return errBodyUnreadable.Wrap(err) }
+// ReadBody returns a body that is no JSON, such as a small picture. It
+// answers 413 when it is larger than maxBytes and 400 when it was cut off.
+func ReadBody(w http.ResponseWriter, r *http.Request, maxBytes int64) ([]byte, error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
+	if err != nil {
+		return nil, errBodyUnreadable.Wrap(err) // Responder reports a wrapped MaxBytesError as 413
+	}
+	return body, nil
+}
 
 func decodeError(err error) error {
 	var tooLarge *http.MaxBytesError

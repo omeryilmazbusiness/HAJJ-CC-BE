@@ -525,7 +525,7 @@ paths:
         than about 1000 pixels change nothing. The server turns it upright,
         cuts the middle square and writes a new JPEG of at most 512 pixels, so
         the place and the camera in the file are gone. The photo before it is
-        deleted. At most 10 in a row and 10 a minute.
+        deleted. At most 30 pictures a minute.
       requestBody:
         required: true
         content:
@@ -2611,6 +2611,108 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "409":
           description: "`contractor_in_use`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/contractors/{id}/logo:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [Topology]
+      operationId: setContractorLogo
+      summary: Set the logo of a contractor
+      description: |
+        Requires `topology.manage` on the whole company. The body is the
+        picture itself, not JSON: JPG, PNG or WebP, at least 64 pixels wide or
+        high, 8 MB at most. Turn an SVG into a PNG on the device. The server
+        cuts the empty border off and centres the mark on a square PNG of 512
+        pixels: on its own ground, or on white (a light mark on dark) when it
+        has none. The logo before it is deleted. At most 30 pictures a minute,
+        together with profile photos.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, format: binary }
+          image/png:
+            schema: { type: string, format: binary }
+          image/webp:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: The contractor with the new logo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contractor"
+        "400":
+          description: "`logo_invalid`, `body_unreadable` or `tenant_required`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`contractor_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`media_store_disabled`: the server runs without a storage."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: "`body_too_large`: more than 8 MB."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Topology]
+      operationId: removeContractorLogo
+      summary: Remove the logo of a contractor
+      description: Requires `topology.manage` on the whole company. The file is deleted as well.
+      responses:
+        "204":
+          description: There is no logo any more, or there was none.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`contractor_not_found` or `tenant_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`media_store_disabled`: the server runs without a storage."
           content:
             application/problem+json:
               schema:
@@ -6612,7 +6714,7 @@ paths:
         than about 1000 pixels change nothing. The server turns it upright,
         cuts the middle square and writes a new JPEG of at most 512 pixels, so
         the place and the camera in the file are gone. The photo before it is
-        deleted. At most 10 in a row and 10 a minute.
+        deleted. At most 30 pictures a minute.
       requestBody:
         required: true
         content:
@@ -7988,11 +8090,16 @@ components:
         next_cursor: { type: [string, "null"], format: uuid }
     Contractor:
       type: object
-      required: [id, name, status, created_at, updated_at]
+      required: [id, name, status, logo_url, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         status: { type: string, enum: [active, inactive] }
+        logo_url:
+          type: [string, "null"]
+          description: |
+            A short-lived address of the logo, a square PNG; null without one.
+            Load the record again when it no longer answers.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     ContractorRequest:
