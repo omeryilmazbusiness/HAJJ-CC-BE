@@ -1089,3 +1089,41 @@ func TestThePlanOfACampIsKept(t *testing.T) {
 		return err
 	})
 }
+
+func TestTheLogoOfAContractorStaysWhenItsDetailsChange(t *testing.T) {
+	f := setup(t)
+	tenant, other := pgtest.NewTenant(t), pgtest.NewTenant(t)
+	repo := postgres.NewContractorRepository(f.db)
+	c, err := domain.NewContractor(id(), tenant, "Al Baddad", "active", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.in(tenant, func(ctx context.Context) error {
+		if err := repo.Insert(ctx, c); err != nil {
+			return err
+		}
+		withLogo := *c
+		withLogo.ReplaceLogo("some/key.png", t0)
+		if err := repo.UpdateLogo(ctx, &withLogo); err != nil {
+			return err
+		}
+		// Read before the logo came: it must not take it away.
+		if err := c.Update("Al Baddad Cooling", "active", t0); err != nil {
+			return err
+		}
+		if err := repo.Update(ctx, c); err != nil {
+			return err
+		}
+		got, err := repo.FindByID(ctx, c.ID)
+		if err == nil && (got.LogoKey != "some/key.png" || got.Name != "Al Baddad Cooling") {
+			t.Errorf("read back %+v", got)
+		}
+		return err
+	})
+	f.in(other, func(ctx context.Context) error {
+		if err := repo.UpdateLogo(ctx, c); !errors.Is(err, domain.ErrContractorNotFound) {
+			t.Errorf("another company changed the logo: %v", err)
+		}
+		return nil
+	})
+}

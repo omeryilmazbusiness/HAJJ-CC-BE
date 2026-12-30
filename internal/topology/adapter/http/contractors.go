@@ -26,15 +26,40 @@ type contractorResponse struct {
 	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
 	Status    string    `json:"status"`
+	LogoURL   *string   `json:"logo_url"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func toContractorResponse(c *domain.Contractor) contractorResponse {
-	return contractorResponse{
+// LogoLinks hands out short-lived addresses of logos; "" when there is no
+// storage.
+type LogoLinks interface {
+	Link(ctx context.Context, tenantID uuid.UUID, objectKey string) (string, error)
+}
+
+func (h *Handler) contractorResponse(ctx context.Context, c *domain.Contractor) (contractorResponse, error) {
+	resp := contractorResponse{
 		ID: c.ID, Name: c.Name, Status: string(c.Status),
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
+	if c.LogoKey != "" {
+		url, err := h.logos.Link(ctx, c.TenantID, c.LogoKey)
+		if err != nil {
+			return resp, err
+		}
+		if url != "" {
+			resp.LogoURL = &url
+		}
+	}
+	return resp, nil
+}
+
+func (h *Handler) writeContractor(w http.ResponseWriter, r *http.Request, c *domain.Contractor) error {
+	resp, err := h.contractorResponse(r.Context(), c)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) listContractors(w http.ResponseWriter, r *http.Request) error {
@@ -49,7 +74,11 @@ func (h *Handler) listContractors(w http.ResponseWriter, r *http.Request) error 
 	}
 	resp := listResponse[contractorResponse]{Items: make([]contractorResponse, 0, len(page.Items))}
 	for _, item := range page.Items {
-		resp.Items = append(resp.Items, toContractorResponse(item))
+		contractor, err := h.contractorResponse(r.Context(), item)
+		if err != nil {
+			return err
+		}
+		resp.Items = append(resp.Items, contractor)
 	}
 	if page.Next != uuid.Nil {
 		resp.NextCursor = &page.Next
@@ -66,7 +95,7 @@ func (h *Handler) getContractor(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, toContractorResponse(c))
+	return h.writeContractor(w, r, c)
 }
 
 func (h *Handler) createContractor(w http.ResponseWriter, r *http.Request) error {
@@ -82,7 +111,11 @@ func (h *Handler) createContractor(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	return created(w, "/api/v1/contractors/"+c.ID.String(), toContractorResponse(c))
+	resp, err := h.contractorResponse(r.Context(), c)
+	if err != nil {
+		return err
+	}
+	return created(w, "/api/v1/contractors/"+c.ID.String(), resp)
 }
 
 func (h *Handler) updateContractor(w http.ResponseWriter, r *http.Request) error {
@@ -98,7 +131,7 @@ func (h *Handler) updateContractor(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, toContractorResponse(c))
+	return h.writeContractor(w, r, c)
 }
 
 func (h *Handler) deleteContractor(w http.ResponseWriter, r *http.Request) error {
@@ -107,6 +140,35 @@ func (h *Handler) deleteContractor(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	if err := h.contractors.Delete(r.Context(), id); err != nil {
+		return err
+	}
+	return noContent(w)
+}
+
+// setLogo takes the picture itself as the body. What it says to be does not
+// matter: the bytes decide.
+func (h *Handler) setLogo(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrContractorNotFound)
+	if err != nil {
+		return err
+	}
+	picture, err := httpx.ReadBody(w, r, httpx.MaxPictureBytes)
+	if err != nil {
+		return err
+	}
+	c, err := h.contractors.SetLogo(r.Context(), id, picture)
+	if err != nil {
+		return err
+	}
+	return h.writeContractor(w, r, c)
+}
+
+func (h *Handler) removeLogo(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrContractorNotFound)
+	if err != nil {
+		return err
+	}
+	if err := h.contractors.RemoveLogo(r.Context(), id); err != nil {
 		return err
 	}
 	return noContent(w)

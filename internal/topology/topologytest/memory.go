@@ -972,13 +972,30 @@ func (r *Contractors) Update(ctx context.Context, c *domain.Contractor) error {
 		return err
 	}
 	defer done()
-	if stored, ok := r.s.contractors[c.ID]; !ok || stored.TenantID != tenantID {
+	stored, ok := r.s.contractors[c.ID]
+	if !ok || stored.TenantID != tenantID {
 		return domain.ErrContractorNotFound
 	}
 	if r.nameTaken(tenantID, c.ID, c.Name) {
 		return domain.ErrContractorNameTaken
 	}
-	r.s.contractors[c.ID] = *c
+	stored.Name, stored.Status, stored.UpdatedAt = c.Name, c.Status, c.UpdatedAt
+	r.s.contractors[c.ID] = stored
+	return nil
+}
+
+func (r *Contractors) UpdateLogo(ctx context.Context, c *domain.Contractor) error {
+	tenantID, done, err := r.s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	stored, ok := r.s.contractors[c.ID]
+	if !ok || stored.TenantID != tenantID {
+		return domain.ErrContractorNotFound
+	}
+	stored.LogoKey, stored.UpdatedAt = c.LogoKey, c.UpdatedAt
+	r.s.contractors[c.ID] = stored
 	return nil
 }
 
