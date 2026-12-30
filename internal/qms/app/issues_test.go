@@ -181,15 +181,16 @@ func TestCreateRoutesToManagerAndSupervisor(t *testing.T) {
 	}, &fixedStaff{managers: []uuid.UUID{managerID}, supervisors: []uuid.UUID{supervisorID}},
 		nil, &memOutbox{}, nil, time.Now)
 
+	id := uuid.New()
 	issue, err := svc.Create(ctx, app.CreateCommand{
-		Title: "AC broken", Severity: domain.SeverityHigh,
+		ID: id, Title: "AC broken", Severity: domain.SeverityHigh,
 		ScopeKind: scope.Tent, ScopeID: tentID,
 		Photos: []app.PhotoInput{{ObjectKey: "tenants/" + tenant.String() + "/media/photos/x.jpg", ContentType: "image/jpeg"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if issue.Status != domain.StatusOpen || issue.PlaceCode != "ARF-IRQ-C01-T001" {
+	if issue.ID != id || issue.Status != domain.StatusOpen || issue.PlaceCode != "ARF-IRQ-C01-T001" {
 		t.Fatalf("%+v", issue)
 	}
 	kinds := map[string]uuid.UUID{}

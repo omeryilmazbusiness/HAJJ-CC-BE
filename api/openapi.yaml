@@ -3608,7 +3608,7 @@ paths:
       tags: [Announcements]
       operationId: createAnnouncement
       summary: Create a draft or immediately published announcement
-      description: "Requires `announcement.publish` in the target scope. Errors: `announcement_invalid`, `announcement_scope_forbidden`, `invalid_id`."
+      description: "Requires `announcement.publish` in the target scope. Errors: `announcement_invalid`, `announcement_scope_forbidden`, `announcement_exists`, `invalid_id`."
       requestBody:
         required: true
         content:
@@ -3628,6 +3628,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
+        "409":
+          description: "`announcement_exists`: the client-supplied id was used before."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /api/v1/announcements/{id}:
@@ -5224,7 +5229,7 @@ paths:
         Requires `qms.issue.create`. Upload photos via Media first, then pass
         `object_key`s. Routes to camp manager(s) and region supervisor(s).
         Errors: `qms_issue_invalid`, `qms_issue_photo_required`, `media_object_missing`,
-        `out_of_scope`.
+        `out_of_scope`, `qms_issue_exists`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:
@@ -5250,7 +5255,7 @@ paths:
         "404":
           $ref: "#/components/responses/TenantNotFound"
         "409":
-          description: "`media_object_missing`."
+          description: "`media_object_missing`, or `qms_issue_exists`: the client-supplied id was used before."
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -8771,6 +8776,7 @@ components:
       type: object
       required: [title, body, scope_kind]
       properties:
+        id: { type: string, format: uuid, description: Optional client-supplied id for idempotent create. }
         title: { type: string, minLength: 1, maxLength: 200 }
         body: { type: string, minLength: 1, maxLength: 8000 }
         priority: { type: string, enum: [normal, urgent] }
@@ -9399,6 +9405,7 @@ components:
       type: object
       required: [title, scope_kind, scope_id, photos]
       properties:
+        id: { type: string, format: uuid, description: Optional client-supplied id for idempotent create. }
         title: { type: string, minLength: 1, maxLength: 200 }
         description: { type: string, maxLength: 4000 }
         severity: { type: string, enum: [low, normal, high, critical], default: normal }

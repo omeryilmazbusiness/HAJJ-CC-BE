@@ -40,6 +40,9 @@ func (r *Repository) Insert(ctx context.Context, a *domain.Announcement) error {
 		nullUUID(a.Path.SectorID), nullUUID(a.Path.RegionID), nullUUID(a.Path.CampID), a.CreatedBy,
 		a.PublishedAt, a.ArchivedAt, a.ExpiresAt, a.CreatedAt, a.UpdatedAt,
 	)
+	if pg.IsUniqueViolation(err, "announcements_pkey") {
+		return domain.ErrAnnouncementExists
+	}
 	return err
 }
 

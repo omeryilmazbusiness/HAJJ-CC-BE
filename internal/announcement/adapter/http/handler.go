@@ -47,6 +47,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 }
 
 type createRequest struct {
+	ID           *uuid.UUID `json:"id"`
 	Title        string     `json:"title"`
 	Body         string     `json:"body"`
 	Priority     string     `json:"priority"`
@@ -117,6 +118,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	detail, err := h.svc.Create(r.Context(), app.CreateCommand{
+		ID:           derefUUID(req.ID),
 		Title:        req.Title,
 		Body:         req.Body,
 		Priority:     req.Priority,

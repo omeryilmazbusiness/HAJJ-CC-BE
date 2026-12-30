@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,6 +15,22 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg/pgtest"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/scope"
 )
+
+func TestTheSameIDPublishesOnce(t *testing.T) {
+	db := pg.NewDB(pgtest.App(t))
+	tenant := pgtest.NewTenant(t)
+	repo := postgres.NewRepository(db)
+	a, err := domain.New(uuid.New(), tenant, seedUser(t, db, tenant, "gm@a.test", "GM User"), "Gate 4", "Open", domain.PriorityNormal, domain.TargetDirect, scope.Path{}, nil, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []error{nil, domain.ErrAnnouncementExists} {
+		err := db.WithinTenantTx(context.Background(), tenant, func(ctx context.Context) error { return repo.Insert(ctx, a) })
+		if !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+	}
+}
 
 func TestAnnouncementPublishFeedAcknowledgeAndRLS(t *testing.T) {
 	db := pg.NewDB(pgtest.App(t))

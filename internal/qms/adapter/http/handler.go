@@ -53,6 +53,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 }
 
 type createRequest struct {
+	ID          *uuid.UUID  `json:"id"`
 	Title       string      `json:"title"`
 	Description string      `json:"description"`
 	Severity    string      `json:"severity"`
@@ -76,6 +77,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	cmd := app.CreateCommand{
 		Title: req.Title, Description: req.Description, Severity: req.Severity, Item: req.Item,
 		ScopeKind: scope.Kind(req.ScopeKind), ScopeID: req.ScopeID,
+	}
+	if req.ID != nil {
+		cmd.ID = *req.ID
 	}
 	if req.AssetID != nil {
 		cmd.AssetID = *req.AssetID
