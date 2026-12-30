@@ -16,7 +16,7 @@
 - [x] Worker sweeps abandoned `tenants/{tid}/media/temp/` objects older than 24h (hourly)
 - [x] Redis limits apply for IP+QR and QR-global
 - [ ] CORS allow-list includes only trusted web origins; `X-QR-Session` allowed (verify per deploy)
-- [ ] Production has `REDIS_URL` + `TURNSTILE_SECRET` + object store env (enforced at boot)
+- [ ] Production has `REDIS_URL` + `TURNSTILE_SECRET` + `TURNSTILE_SITE_KEY` + object store env (enforced at boot)
 
 ## Local verification
 

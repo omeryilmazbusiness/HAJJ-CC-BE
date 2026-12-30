@@ -296,7 +296,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	qrAssets := mediapg.NewAssetRepository(db)
 	qrPlaces := placedir.New(tents, camps, regions, sectors)
 	qrSvc := mediaapp.NewQRService(db, qrLabels, qrAssets, qrPlaces, mediaStore, qrpng.Renderer{}, cfg.QRPublicBaseURL, cfg.ObjectStore.DownloadTTL, time.Now)
-	qrHTTP := mediahttp.NewQRHandler(rsp, qrSvc)
+	qrHTTP := mediahttp.NewQRHandler(rsp, qrSvc).WithBotCheck(cfg.TurnstileSiteKey)
 	qrHTTP.Register(mux, guards.Tenant, guards.Authenticated)
 	qrHTTP.RegisterResolve(mux) // public scan: token is the capability
 
@@ -334,7 +334,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	}
 	var bots qmsapp.BotGuard = turnstile.Bypass{}
 	if cfg.TurnstileSecret != "" {
-		bots = turnstile.Cloudflare{Secret: cfg.TurnstileSecret}
+		bots = turnstile.Cloudflare{Secret: cfg.TurnstileSecret, URL: cfg.TurnstileVerifyURL, Log: log}
 		log.Info("turnstile bot protection enabled for public QR reports")
 	} else {
 		log.Warn("TURNSTILE_SECRET unset: public QR sessions use development bypass")
