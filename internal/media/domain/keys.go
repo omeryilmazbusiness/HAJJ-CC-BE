@@ -179,6 +179,7 @@ Key layout (one bucket, tenant isolation by prefix):
     work/evidence/{task_id}/{unit_id}/{evidence_id}.{ext}   # RTT photos/docs
     media/photos/{yyyy}/{mm}/{object_id}.{ext}              # general photos
     media/documents/{yyyy}/{mm}/{object_id}.{ext}           # PDFs / docs
+    users/{user_id}/photo/{object_id}.jpg                   # profile photos
     qr/labels/{label_id}.png                                # QR labels
     exports/{yyyy}/{mm}/{job_id}/{filename}                 # generated exports
 
@@ -195,6 +196,23 @@ func datedMedia(tenantID uuid.UUID, folder string, objectID uuid.UUID, contentTy
 		fmt.Sprintf("%02d", int(at.Month())),
 		objectID.String()+ExtensionFor(contentType),
 	)
+}
+
+// UserPhotoKey stores the profile photo of a user. Every photo gets a key of
+// its own, so that nobody is shown an earlier one out of a cache.
+//
+//	tenants/{tenant}/users/{user}/photo/{id}.jpg
+func UserPhotoKey(tenantID, userID, objectID uuid.UUID) string {
+	return path.Join(TenantRoot(tenantID), "users", userID.String(), "photo", objectID.String()+".jpg")
+}
+
+// CheckUserPhotoKey ensures objectKey is a profile photo of this tenant.
+func CheckUserPhotoKey(tenantID uuid.UUID, objectKey string) error {
+	rest, ok := strings.CutPrefix(objectKey, TenantRoot(tenantID)+"/users/")
+	if parts := strings.Split(rest, "/"); !ok || len(parts) != 3 || parts[1] != "photo" {
+		return ErrObjectInvalid.WithFields(map[string]string{"object_key": "must be a profile photo of this company"})
+	}
+	return nil
 }
 
 // VideoKey stores a short video, of a QR report or of finished work.

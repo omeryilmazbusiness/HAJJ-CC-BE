@@ -46,6 +46,7 @@ type api struct {
 	clock   *identitytest.Clock
 	sender  *identitytest.ResetSender
 	hasher  *identitytest.Hasher
+	photos  *identitytest.Photos
 	tenants map[string]tenantctx.Tenant
 
 	addAdmin *app.AddAdministrator
@@ -79,6 +80,7 @@ func newAPI(t *testing.T, opts options) *api {
 			"acme":   {ID: uuid.Must(uuid.NewV7()), Slug: "acme", Name: "Acme Hajj Services"},
 			"globex": {ID: uuid.Must(uuid.NewV7()), Slug: "globex", Name: "Globex"},
 		},
+		photos:   identitytest.NewPhotos(),
 		addAdmin: app.NewAddAdministrator(store, users, roles, hasher, log, clock.Now),
 	}
 
@@ -102,7 +104,21 @@ func newAPI(t *testing.T, opts options) *api {
 		app.NewLogoutAll(store, sessions, log, clock.Now),
 		app.NewChangePassword(store, users, sessions, hasher, log, policy, clock.Now),
 	).Register(mux, guards)
-	identityhttp.NewProfileHandler(rsp, app.NewGetProfile(store, users)).Register(mux, guards)
+	identityhttp.NewProfileHandler(rsp, app.NewGetProfile(store, users), a.photos).Register(mux, guards)
+	staffDeps := app.StaffDeps{
+		Tx: store, Users: users, Roles: roles, Sessions: sessions, Resets: resets, Directory: store.Directory(),
+		Hasher: hasher, Log: log, Now: clock.Now,
+	}
+	staff, err := app.NewStaff(staffDeps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	photos, err := app.NewPhotos(staffDeps, a.photos, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityhttp.NewUserHandler(rsp, staff, a.photos).Register(mux, guards)
+	identityhttp.NewPhotoHandler(rsp, photos, a.photos).Register(mux, guards, httpx.RateLimit(rsp, nil, httpx.ByClientIP))
 	identityhttp.NewRoleHandler(rsp,
 		app.NewCreateRole(store, roles, log, clock.Now),
 		app.NewUpdateRole(store, roles, log, clock.Now),

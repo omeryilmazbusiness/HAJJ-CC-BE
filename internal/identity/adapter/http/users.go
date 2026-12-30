@@ -18,10 +18,11 @@ import (
 type UserHandler struct {
 	rsp   *httpx.Responder
 	staff *app.Staff
+	links PhotoLinks
 }
 
-func NewUserHandler(rsp *httpx.Responder, staff *app.Staff) *UserHandler {
-	return &UserHandler{rsp: rsp, staff: staff}
+func NewUserHandler(rsp *httpx.Responder, staff *app.Staff, links PhotoLinks) *UserHandler {
+	return &UserHandler{rsp: rsp, staff: staff, links: links}
 }
 
 // Register mounts the routes behind the staffing permission. Holding it
@@ -115,6 +116,7 @@ type userResponse struct {
 	Email                  *string    `json:"email"`
 	Phone                  *string    `json:"phone"`
 	FullName               string     `json:"full_name"`
+	PhotoURL               *string    `json:"photo_url"`
 	Status                 string     `json:"status"`
 	PasswordChangeRequired bool       `json:"password_change_required"`
 	LastLoginAt            *time.Time `json:"last_login_at"`
@@ -127,17 +129,29 @@ type userResponse struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-func toUserResponse(d app.UserDetails) userResponse {
+func toUserResponse(ctx context.Context, links PhotoLinks, d app.UserDetails) (userResponse, error) {
 	u := d.User
+	photo, err := photoURL(ctx, links, u)
+	if err != nil {
+		return userResponse{}, err
+	}
 	resp := userResponse{
-		ID: u.ID, Email: optional(u.Email), Phone: optional(u.Phone), FullName: u.FullName, Status: string(u.Status),
+		ID: u.ID, Email: optional(u.Email), Phone: optional(u.Phone), FullName: u.FullName, PhotoURL: photo, Status: string(u.Status),
 		PasswordChangeRequired: u.MustChangePassword, Assignments: toGrantResponses(d.Roles), Manageable: d.Manageable,
 		CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
 	}
 	if !u.LastLoginAt.IsZero() {
 		resp.LastLoginAt = &u.LastLoginAt
 	}
-	return resp
+	return resp, nil
+}
+
+func (h *UserHandler) writeUser(w http.ResponseWriter, r *http.Request, d app.UserDetails) error {
+	user, err := toUserResponse(r.Context(), h.links, d)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, user)
 }
 
 type userListResponse struct {
@@ -165,7 +179,11 @@ func (h *UserHandler) handleList(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp := userListResponse{Items: make([]userResponse, 0, len(page.Items)), NextCursor: optionalID(page.Next)}
 	for _, item := range page.Items {
-		resp.Items = append(resp.Items, toUserResponse(item))
+		user, err := toUserResponse(r.Context(), h.links, item)
+		if err != nil {
+			return err
+		}
+		resp.Items = append(resp.Items, user)
 	}
 	return httpx.JSON(w, http.StatusOK, resp)
 }
@@ -179,7 +197,7 @@ func (h *UserHandler) handleGet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, toUserResponse(user))
+	return h.writeUser(w, r, user)
 }
 
 func (h *UserHandler) handleCreate(w http.ResponseWriter, r *http.Request) error {
@@ -195,11 +213,15 @@ func (h *UserHandler) handleCreate(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	user, err := toUserResponse(r.Context(), h.links, created.UserDetails)
+	if err != nil {
+		return err
+	}
 	w.Header().Set("Location", "/api/v1/users/"+created.User.ID.String())
 	// The response carries a password: it must not be stored anywhere.
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusCreated, map[string]any{
-		"user":               toUserResponse(created.UserDetails),
+		"user":               user,
 		"temporary_password": created.TemporaryPassword,
 	})
 }
@@ -217,7 +239,7 @@ func (h *UserHandler) handleUpdate(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, toUserResponse(user))
+	return h.writeUser(w, r, user)
 }
 
 func (h *UserHandler) handleDisable(w http.ResponseWriter, r *http.Request) error {
@@ -238,7 +260,7 @@ func (h *UserHandler) setStatus(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, toUserResponse(user))
+	return h.writeUser(w, r, user)
 }
 
 func (h *UserHandler) handlePasswordReset(w http.ResponseWriter, r *http.Request) error {

@@ -41,6 +41,7 @@ type User struct {
 	email              string // "" when the user has none
 	phone              string // "" when the user has none
 	fullName           string
+	photoKey           string // "" when the user has no photo
 	status             UserStatus
 	passwordHash       string
 	mustChangePassword bool
@@ -106,6 +107,13 @@ func (u *User) UpdateProfile(p Profile, now time.Time) error {
 	changed.updatedAt = storable(now)
 	*u = changed
 	return nil
+}
+
+// ReplacePhoto keeps where the photo of the user stands, "" for none, and
+// returns where the one before it stood.
+func (u *User) ReplacePhoto(key string, now time.Time) (previous string) {
+	previous, u.photoKey, u.updatedAt = u.photoKey, key, storable(now)
+	return previous
 }
 
 // applyProfile validates p and, if it is valid, stores it. It returns the
@@ -238,6 +246,7 @@ type UserSnapshot struct {
 	Email              string
 	Phone              string
 	FullName           string
+	PhotoKey           string
 	Status             UserStatus
 	PasswordHash       string
 	MustChangePassword bool
@@ -257,6 +266,7 @@ func (u *User) Snapshot() UserSnapshot {
 		Email:              u.email,
 		Phone:              u.phone,
 		FullName:           u.fullName,
+		PhotoKey:           u.photoKey,
 		Status:             u.status,
 		PasswordHash:       u.passwordHash,
 		MustChangePassword: u.mustChangePassword,
@@ -278,6 +288,7 @@ func RehydrateUser(s UserSnapshot) *User {
 		email:              s.Email,
 		phone:              s.Phone,
 		fullName:           s.FullName,
+		photoKey:           s.PhotoKey,
 		status:             s.Status,
 		passwordHash:       s.PasswordHash,
 		mustChangePassword: s.MustChangePassword,

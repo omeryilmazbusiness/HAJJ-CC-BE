@@ -23,7 +23,7 @@ import (
 
 const (
 	userColumns = "id, tenant_id, email, phone, full_name, status, password_hash, must_change_password, " +
-		"failed_login_count, locked_until, scope_version, password_changed_at, last_login_at, created_at, updated_at"
+		"failed_login_count, locked_until, scope_version, password_changed_at, last_login_at, created_at, updated_at, photo_key"
 	userEmailConstraint = "users_tenant_email_key"
 	userPhoneConstraint = "users_tenant_phone_key"
 )
@@ -42,10 +42,10 @@ func (r *UserRepository) Insert(ctx context.Context, u *domain.User) error {
 	}
 	s := u.Snapshot()
 	_, err = q.Exec(ctx,
-		"INSERT INTO users ("+userColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+		"INSERT INTO users ("+userColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
 		s.ID, s.TenantID, nullText(s.Email), nullText(s.Phone), s.FullName, string(s.Status), s.PasswordHash,
 		s.MustChangePassword, s.FailedLogins, nullTime(s.LockedUntil), s.ScopeVersion,
-		nullTime(s.PasswordChangedAt), nullTime(s.LastLoginAt), s.CreatedAt, s.UpdatedAt)
+		nullTime(s.PasswordChangedAt), nullTime(s.LastLoginAt), s.CreatedAt, s.UpdatedAt, s.PhotoKey)
 	if pg.IsUniqueViolation(err, userEmailConstraint) || pg.IsUniqueViolation(err, userPhoneConstraint) {
 		return domain.ErrIdentifierTaken
 	}
@@ -111,6 +111,23 @@ func (r *UserRepository) UpdateProfile(ctx context.Context, u *domain.User) erro
 	}
 	if err != nil {
 		return fmt.Errorf("update user profile: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrUserNotFound
+	}
+	return nil
+}
+
+// UpdatePhoto persists where the photo stands.
+func (r *UserRepository) UpdatePhoto(ctx context.Context, u *domain.User) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	s := u.Snapshot()
+	tag, err := q.Exec(ctx, "UPDATE users SET photo_key = $2, updated_at = $3 WHERE id = $1", s.ID, s.PhotoKey, s.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("update user photo: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return domain.ErrUserNotFound
@@ -313,7 +330,7 @@ func scanUser(row pgx.Row) (*domain.User, error) {
 	)
 	err := row.Scan(&s.ID, &s.TenantID, &email, &phone, &s.FullName, &status, &s.PasswordHash,
 		&s.MustChangePassword, &s.FailedLogins, &lockedUntil, &s.ScopeVersion, &passwordChangedAt, &lastLog,
-		&s.CreatedAt, &s.UpdatedAt)
+		&s.CreatedAt, &s.UpdatedAt, &s.PhotoKey)
 	if err != nil {
 		return nil, err
 	}

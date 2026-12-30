@@ -511,6 +511,92 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/me/photo:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    put:
+      tags: [Profile]
+      operationId: setMyPhoto
+      summary: Set your profile photo
+      description: |
+        Open to every signed-in user.
+        The body is the picture itself, not JSON: JPG, PNG or WebP, 64 pixels
+        or more on each side, 8 MB at most. Shrink it on the device first; more
+        than about 1000 pixels change nothing. The server turns it upright,
+        cuts the middle square and writes a new JPEG of at most 512 pixels, so
+        the place and the camera in the file are gone. The photo before it is
+        deleted. At most 10 in a row and 10 a minute.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, format: binary }
+          image/png:
+            schema: { type: string, format: binary }
+          image/webp:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: The photo is kept.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPhoto"
+        "400":
+          description: "`photo_invalid`, `body_unreadable` or `tenant_required`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`media_store_disabled`: the server runs without a storage."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: "`body_too_large`: more than 8 MB."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Profile]
+      operationId: removeMyPhoto
+      summary: Remove your profile photo
+      description: |
+        Open to every signed-in user. The file is deleted as well.
+      responses:
+        "204":
+          description: There is no photo any more, or there was none.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/TenantSuspended"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
+        "409":
+          description: "`media_store_disabled`: the server runs without a storage."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/support/messages:
     post:
       tags: [Support]
@@ -6510,6 +6596,110 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /api/v1/users/{id}/photo:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - $ref: "#/components/parameters/UserID"
+    put:
+      tags: [Users]
+      operationId: setUserPhoto
+      summary: Set the profile photo
+      description: |
+        Requires `user.provision.child`, by the same rule as a change of the
+        profile: the user must be junior everywhere they work.
+        The body is the picture itself, not JSON: JPG, PNG or WebP, 64 pixels
+        or more on each side, 8 MB at most. Shrink it on the device first; more
+        than about 1000 pixels change nothing. The server turns it upright,
+        cuts the middle square and writes a new JPEG of at most 512 pixels, so
+        the place and the camera in the file are gone. The photo before it is
+        deleted. At most 10 in a row and 10 a minute.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema: { type: string, format: binary }
+          image/png:
+            schema: { type: string, format: binary }
+          image/webp:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: The photo is kept.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPhoto"
+        "400":
+          description: "`photo_invalid`, `body_unreadable` or `tenant_required`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `user_not_manageable`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`media_store_disabled`: the server runs without a storage."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: "`body_too_large`: more than 8 MB."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    delete:
+      tags: [Users]
+      operationId: removeUserPhoto
+      summary: Remove the profile photo
+      description: |
+        Requires `user.provision.child`, by the same rule as setting it. The
+        file is deleted as well.
+      responses:
+        "204":
+          description: There is no photo any more, or there was none.
+        "400":
+          $ref: "#/components/responses/TenantRequired"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `user_not_manageable`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`user_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`media_store_disabled`: the server runs without a storage."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /api/v1/users/{id}/disable:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -7074,7 +7264,7 @@ components:
 
     Profile:
       type: object
-      required: [id, email, phone, full_name, status, password_change_required, scope_version, tenant, roles, permissions]
+      required: [id, email, phone, full_name, photo_url, status, password_change_required, scope_version, tenant, roles, permissions]
       properties:
         id:
           type: string
@@ -7088,6 +7278,11 @@ components:
           example: "+966501234567"
         full_name:
           type: string
+        photo_url:
+          type: [string, "null"]
+          description: |
+            A short-lived address of the profile photo, a square JPEG; null
+            without one. Load the record again when it no longer answers.
         status:
           $ref: "#/components/schemas/UserStatus"
         password_change_required:
@@ -8031,14 +8226,26 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/AssignmentRequest"
+    UserPhoto:
+      type: object
+      required: [photo_url]
+      properties:
+        photo_url:
+          type: [string, "null"]
+          description: A short-lived address of the new photo.
     StaffUser:
       type: object
-      required: [id, email, phone, full_name, status, password_change_required, last_login_at, assignments, manageable, created_at, updated_at]
+      required: [id, email, phone, full_name, photo_url, status, password_change_required, last_login_at, assignments, manageable, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         email: { type: [string, "null"], format: email }
         phone: { type: [string, "null"] }
         full_name: { type: string }
+        photo_url:
+          type: [string, "null"]
+          description: |
+            A short-lived address of the profile photo, a square JPEG; null
+            without one. Load the record again when it no longer answers.
         status: { $ref: "#/components/schemas/UserStatus" }
         password_change_required: { type: boolean }
         last_login_at: { type: [string, "null"], format: date-time }

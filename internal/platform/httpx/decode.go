@@ -40,6 +40,12 @@ func DecodeLargeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes i
 	return nil
 }
 
+var errBodyUnreadable = apperr.Invalid("body_unreadable", "Request body did not arrive completely.")
+
+// BodyError answers for a body that is no JSON and could not be read to its
+// end: 413 when it was too large, 400 when it was cut off.
+func BodyError(err error) error { return errBodyUnreadable.Wrap(err) }
+
 func decodeError(err error) error {
 	var tooLarge *http.MaxBytesError
 	var typeErr *json.UnmarshalTypeError
