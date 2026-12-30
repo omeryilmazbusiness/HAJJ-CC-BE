@@ -37,13 +37,18 @@ type supportMailer struct {
 	to     string
 }
 
-func newSupportMailer(cfg config.Support) supportapp.Mailer {
+func newSupportMailer(cfg config.Support, client *gmail.Client) supportapp.Mailer {
 	if !cfg.Enabled() {
 		return nil
 	}
-	return supportMailer{to: cfg.To, client: gmail.New(gmail.Credentials{
+	return supportMailer{to: cfg.To, client: client}
+}
+
+// newGmail returns the client of the one account that sends every mail.
+func newGmail(cfg config.Support) *gmail.Client {
+	return gmail.New(gmail.Credentials{
 		ClientID: cfg.GmailClientID, ClientSecret: cfg.GmailClientSecret, RefreshToken: cfg.GmailRefreshToken,
-	}, cfg.GmailURL, time.Now)}
+	}, cfg.GmailURL, time.Now)
 }
 
 func (m supportMailer) Send(ctx context.Context, mail supportapp.Mail) error {

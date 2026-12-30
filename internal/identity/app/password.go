@@ -10,6 +10,7 @@ import (
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/domain"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/audit"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/tenantctx"
 )
 
 type (
@@ -26,8 +27,11 @@ type (
 		// domain.ErrInvalidResetToken.
 		LockByHash(ctx context.Context, hash domain.TokenHash) (*domain.PasswordReset, error)
 		Update(ctx context.Context, r *domain.PasswordReset) error
-		// DeleteForUser removes every reset of the user, used or not.
-		DeleteForUser(ctx context.Context, userID uuid.UUID) error
+		// CountSince returns how many resets the user has asked for since then.
+		CountSince(ctx context.Context, userID uuid.UUID, since time.Time) (int, error)
+		// Supersede makes every open reset of the user worthless and removes
+		// those from before the given time.
+		Supersede(ctx context.Context, userID uuid.UUID, now, keepSince time.Time) error
 	}
 )
 
@@ -131,7 +135,13 @@ func setPassword(hasher PasswordHasher, user *domain.User, password string, now 
 
 // ResetNotice is what has to reach a user who asked to reset their password.
 type ResetNotice struct {
+	UserID     uuid.UUID
 	TenantSlug string
+	Company    string
+	FullName   string
+	// Locale is the language of the message, "ar" or anything else for
+	// English.
+	Locale string
 	// Email and Phone are the user's contact points; either may be empty.
 	Email string
 	Phone string
@@ -144,6 +154,22 @@ type ResetNotice struct {
 // owner can read.
 type PasswordResetSender interface {
 	SendPasswordReset(ctx context.Context, notice ResetNotice) error
+	// SendPasswordChanged tells the owner of the account that a reset was
+	// completed, so that they notice one they did not ask for. The notice
+	// carries no token.
+	SendPasswordChanged(ctx context.Context, notice ResetNotice) error
+}
+
+// maxResetsPerHour keeps strangers from filling somebody's inbox. Requests
+// beyond it are ignored without a word, and the last message stays valid.
+const maxResetsPerHour = 5
+
+func resetNotice(tenant tenantctx.Tenant, user *domain.User, locale string) *ResetNotice {
+	if locale == "" {
+		locale = tenant.Locale
+	}
+	s := user.Snapshot()
+	return &ResetNotice{UserID: s.ID, TenantSlug: tenant.Slug, Company: tenant.Name, FullName: s.FullName, Locale: locale, Email: s.Email, Phone: s.Phone}
 }
 
 // RequestPasswordReset starts a self-service password reset.
@@ -162,14 +188,21 @@ func NewRequestPasswordReset(tx Transactor, users passwordUsers, resets resetSto
 	return &RequestPasswordReset{tx: tx, users: users, resets: resets, sender: sender, log: log, policy: policy, now: now}
 }
 
+// RequestResetCommand names the account. Locale is the language the person
+// was reading; empty stands for that of the company.
+type RequestResetCommand struct {
+	Identifier string
+	Locale     string
+}
+
 // Execute succeeds whether or not the identifier belongs to an account that
 // can be reset: the caller must not learn which identifiers exist.
-func (uc *RequestPasswordReset) Execute(ctx context.Context, rawIdentifier string) error {
+func (uc *RequestPasswordReset) Execute(ctx context.Context, cmd RequestResetCommand) error {
 	tenant, err := currentTenant(ctx)
 	if err != nil {
 		return err
 	}
-	identifier, err := domain.ParseIdentifier(rawIdentifier)
+	identifier, err := domain.ParseIdentifier(cmd.Identifier)
 	if err != nil {
 		return nil
 	}
@@ -187,6 +220,13 @@ func (uc *RequestPasswordReset) Execute(ctx context.Context, rawIdentifier strin
 		if user.Status() == domain.UserDisabled {
 			return nil
 		}
+		asked, err := uc.resets.CountSince(ctx, user.ID(), now.Add(-time.Hour))
+		if err != nil {
+			return err
+		}
+		if asked >= maxResetsPerHour {
+			return nil
+		}
 
 		id, err := newID()
 		if err != nil {
@@ -198,20 +238,15 @@ func (uc *RequestPasswordReset) Execute(ctx context.Context, rawIdentifier strin
 		}
 		// Asking again invalidates what was sent before: only the newest
 		// message works.
-		if err := uc.resets.DeleteForUser(ctx, user.ID()); err != nil {
+		if err := uc.resets.Supersede(ctx, user.ID(), now, now.Add(-24*time.Hour)); err != nil {
 			return err
 		}
 		reset := domain.NewPasswordReset(id, tenant.ID, user.ID(), domain.HashResetToken(token), now, uc.policy.ResetTTL)
 		if err := uc.resets.Insert(ctx, reset); err != nil {
 			return err
 		}
-		notice = &ResetNotice{
-			TenantSlug: tenant.Slug,
-			Email:      user.Email(),
-			Phone:      user.Phone(),
-			Token:      token,
-			ExpiresAt:  reset.Snapshot().ExpiresAt,
-		}
+		notice = resetNotice(tenant, user, cmd.Locale)
+		notice.Token, notice.ExpiresAt = token, reset.Snapshot().ExpiresAt
 		return uc.log.Record(ctx, audit.Entry{
 			At: now, Actor: audit.User(user.ID()), Action: actionResetRequested,
 			EntityType: entityUser, EntityID: user.ID(),
@@ -232,6 +267,7 @@ func (uc *RequestPasswordReset) Execute(ctx context.Context, rawIdentifier strin
 type ResetPasswordCommand struct {
 	Token       string
 	NewPassword string
+	Locale      string
 }
 
 // ResetPassword completes a self-service password reset.
@@ -241,13 +277,14 @@ type ResetPassword struct {
 	resets   resetStore
 	sessions sessionRevoker
 	hasher   PasswordHasher
+	sender   PasswordResetSender
 	log      audit.Recorder
 	now      func() time.Time
 }
 
 func NewResetPassword(tx Transactor, users passwordUsers, resets resetStore, sessions sessionRevoker,
-	hasher PasswordHasher, log audit.Recorder, now func() time.Time) *ResetPassword {
-	return &ResetPassword{tx: tx, users: users, resets: resets, sessions: sessions, hasher: hasher, log: log, now: now}
+	hasher PasswordHasher, sender PasswordResetSender, log audit.Recorder, now func() time.Time) *ResetPassword {
+	return &ResetPassword{tx: tx, users: users, resets: resets, sessions: sessions, hasher: hasher, sender: sender, log: log, now: now}
 }
 
 // Execute sets the new password and ends every session of the user: whoever
@@ -257,7 +294,8 @@ func (uc *ResetPassword) Execute(ctx context.Context, cmd ResetPasswordCommand) 
 	if err != nil {
 		return err
 	}
-	return uc.tx.WithinTenantTx(ctx, tenant.ID, func(ctx context.Context) error {
+	var notice *ResetNotice
+	err = uc.tx.WithinTenantTx(ctx, tenant.ID, func(ctx context.Context) error {
 		now := uc.now()
 		reset, err := uc.resets.LockByHash(ctx, domain.HashResetToken(cmd.Token))
 		if err != nil {
@@ -287,9 +325,16 @@ func (uc *ResetPassword) Execute(ctx context.Context, cmd ResetPasswordCommand) 
 		if err := uc.sessions.RevokeAllForUser(ctx, user.ID(), uuid.Nil, domain.RevokedPasswordReset, now); err != nil {
 			return err
 		}
+		notice = resetNotice(tenant, user, cmd.Locale)
 		return uc.log.Record(ctx, audit.Entry{
 			At: now, Actor: audit.User(user.ID()), Action: actionPasswordReset,
 			EntityType: entityUser, EntityID: user.ID(),
 		})
 	})
+	if err != nil {
+		return err
+	}
+	// The password has been replaced, whatever becomes of the message.
+	_ = uc.sender.SendPasswordChanged(ctx, *notice)
+	return nil
 }

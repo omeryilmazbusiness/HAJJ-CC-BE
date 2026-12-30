@@ -86,7 +86,7 @@ func newWorld(t *testing.T) *world {
 		logoutAll:      app.NewLogoutAll(store, sessions, log, clock.Now),
 		changePassword: app.NewChangePassword(store, users, sessions, hasher, log, policy, clock.Now),
 		requestReset:   app.NewRequestPasswordReset(store, users, resets, sender, log, policy, clock.Now),
-		resetPassword:  app.NewResetPassword(store, users, resets, sessions, hasher, log, clock.Now),
+		resetPassword:  app.NewResetPassword(store, users, resets, sessions, hasher, sender, log, clock.Now),
 		authenticate:   app.NewAuthenticate(store, tokens, users, clock.Now),
 		profile:        app.NewGetProfile(store, users),
 		createRole:     app.NewCreateRole(store, roles, log, clock.Now),
@@ -821,7 +821,7 @@ func TestPasswordReset(t *testing.T) {
 	w := newWorld(t)
 	admin, tokens := w.activated(w.acme, w.admin(w.acme, adminEmail))
 
-	if err := w.requestReset.Execute(in(w.acme), strings.ToUpper(admin.identifier)); err != nil {
+	if err := w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: strings.ToUpper(admin.identifier)}); err != nil {
 		t.Fatalf("request reset: %v", err)
 	}
 	notices := w.sender.Notices()
@@ -868,7 +868,7 @@ func TestPasswordResetLiftsALock(t *testing.T) {
 		_, _ = w.login.Execute(in(w.acme), app.LoginCommand{Identifier: admin.identifier, Password: "guess"})
 	}
 
-	if err := w.requestReset.Execute(in(w.acme), admin.identifier); err != nil {
+	if err := w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: admin.identifier}); err != nil {
 		t.Fatal(err)
 	}
 	token := w.sender.Notices()[0].Token
@@ -885,8 +885,8 @@ func TestPasswordResetTokenLifetime(t *testing.T) {
 	w := newWorld(t)
 	admin := w.admin(w.acme, adminEmail)
 
-	_ = w.requestReset.Execute(in(w.acme), admin.identifier)
-	_ = w.requestReset.Execute(in(w.acme), admin.identifier)
+	_ = w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: admin.identifier})
+	_ = w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: admin.identifier})
 	notices := w.sender.Notices()
 	if len(notices) != 2 || notices[0].Token == notices[1].Token {
 		t.Fatalf("unexpected notices: %+v", notices)
@@ -916,12 +916,12 @@ func TestRequestPasswordResetIsSilent(t *testing.T) {
 	records := len(w.store.Audit().Records(w.acme.ID))
 
 	for _, identifier := range []string{"nobody@acme.example", "not an identifier", "", disabled.identifier} {
-		if err := w.requestReset.Execute(in(w.acme), identifier); err != nil {
+		if err := w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: identifier}); err != nil {
 			t.Errorf("request for %q: %v, want silence", identifier, err)
 		}
 	}
 	// An account of another tenant is unknown here.
-	if err := w.requestReset.Execute(in(w.globex), adminEmail); err != nil {
+	if err := w.requestReset.Execute(in(w.globex), app.RequestResetCommand{Identifier: adminEmail}); err != nil {
 		t.Errorf("request in another tenant: %v", err)
 	}
 	if n := len(w.sender.Notices()); n != 0 {
@@ -932,12 +932,43 @@ func TestRequestPasswordResetIsSilent(t *testing.T) {
 	}
 }
 
+// A stranger who knows an address can neither fill the inbox nor take the
+// last link away from its owner.
+func TestPasswordResetsAreLimitedPerAccount(t *testing.T) {
+	w := newWorld(t)
+	admin := w.admin(w.acme, adminEmail)
+	for range 8 {
+		if err := w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: admin.identifier, Locale: "ar"}); err != nil {
+			t.Fatal(err)
+		}
+		w.clock.Advance(time.Minute)
+	}
+	notices := w.sender.Notices()
+	if len(notices) != 5 {
+		t.Fatalf("%d notices, want 5", len(notices))
+	}
+	last := notices[4]
+	if last.Locale != "ar" || last.FullName != "Aisha Admin" || last.Company != "Acme" || last.UserID != admin.id {
+		t.Errorf("notice: %+v", last)
+	}
+	if err := w.resetPassword.Execute(in(w.acme), app.ResetPasswordCommand{Token: last.Token, NewPassword: ownPassword}); err != nil {
+		t.Errorf("the last link: %v", err)
+	}
+	if told := w.sender.Changed(); len(told) != 1 || told[0].Token != "" || told[0].Email != adminEmail {
+		t.Errorf("the owner was told: %+v", told)
+	}
+	w.clock.Advance(time.Hour)
+	if _ = w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: admin.identifier}); len(w.sender.Notices()) != 6 {
+		t.Error("nothing was sent an hour later")
+	}
+}
+
 func TestRequestPasswordResetReportsDeliveryFailure(t *testing.T) {
 	w := newWorld(t)
 	admin := w.admin(w.acme, adminEmail)
 	w.sender.Err = errors.New("gateway down")
 
-	if err := w.requestReset.Execute(in(w.acme), admin.identifier); err == nil {
+	if err := w.requestReset.Execute(in(w.acme), app.RequestResetCommand{Identifier: admin.identifier}); err == nil {
 		t.Error("a failed delivery was reported as success")
 	} else if _, classified := apperr.As(err); classified {
 		t.Errorf("a delivery failure is an internal error, got %v", err)

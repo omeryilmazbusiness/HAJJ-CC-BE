@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +251,34 @@ func TestLoadWorkerReportsProblems(t *testing.T) {
 	for _, want := range []string{"DATABASE_URL", "DB_MAX_CONNS", "object store", "WORKER_INTERVAL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q:\n%v", want, err)
+		}
+	}
+}
+
+func TestPasswordMailNeedsAnAccountAndAnAddress(t *testing.T) {
+	complete := map[string]string{
+		"PASSWORD_RESET_DELIVERY": "email", "QR_PUBLIC_BASE_URL": "https://app.example.com/",
+		"GMAIL_CLIENT_ID": "id", "GMAIL_CLIENT_SECRET": "secret", "GMAIL_REFRESH_TOKEN": "refresh",
+	}
+	cfg, err := config.Load(required(complete))
+	if err != nil || cfg.AppBaseURL != "https://app.example.com" {
+		t.Errorf("complete: %q, %v", cfg.AppBaseURL, err)
+	}
+	for _, name := range []string{"QR_PUBLIC_BASE_URL", "GMAIL_REFRESH_TOKEN"} {
+		partial := maps.Clone(complete)
+		delete(partial, name)
+		if _, err := config.Load(required(partial)); err == nil {
+			t.Errorf("accepted without %s", name)
+		}
+	}
+	for name, value := range map[string]string{"SECRETS_KEY": "short", "APP_BASE_URL": "app.example.com"} {
+		if _, err := config.Load(required(map[string]string{name: value})); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%s: %v", name, value, err)
+		}
+	}
+	for _, name := range []string{"SSO_ALLOW_INSECURE", "GMAIL_URL"} {
+		if _, err := config.Load(required(map[string]string{"APP_ENV": "production", name: "true"})); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s in production: %v", name, err)
 		}
 	}
 }

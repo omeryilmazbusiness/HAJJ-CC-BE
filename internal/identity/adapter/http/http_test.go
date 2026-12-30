@@ -106,7 +106,7 @@ func newAPI(t *testing.T, opts options) *api {
 	).Register(mux, guards)
 	identityhttp.NewProfileHandler(rsp, app.NewGetProfile(store, users), a.photos).Register(mux, guards)
 	staffDeps := app.StaffDeps{
-		Tx: store, Users: users, Roles: roles, Sessions: sessions, Resets: resets, Directory: store.Directory(),
+		Tx: store, Users: users, Roles: roles, Sessions: sessions, Resets: resets, Links: store.Links(), Directory: store.Directory(),
 		Hasher: hasher, Log: log, Now: clock.Now,
 	}
 	staff, err := app.NewStaff(staffDeps)
@@ -129,7 +129,7 @@ func newAPI(t *testing.T, opts options) *api {
 	if !opts.withoutPasswordReset {
 		identityhttp.NewPasswordResetHandler(rsp,
 			app.NewRequestPasswordReset(store, users, resets, sender, log, policy, clock.Now),
-			app.NewResetPassword(store, users, resets, sessions, hasher, log, clock.Now),
+			app.NewResetPassword(store, users, resets, sessions, hasher, sender, log, clock.Now),
 		).Register(mux, guards)
 	}
 

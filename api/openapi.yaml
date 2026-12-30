@@ -252,6 +252,73 @@ paths:
         "404": { $ref: "#/components/responses/TenantNotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /api/v1/company/sso:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Tenant]
+      operationId: getCompanySignIn
+      summary: How the company signs in with its own accounts
+      description: "Requires `user.provision.child` (company-wide). Errors: `out_of_scope`."
+      responses:
+        "200":
+          description: The settings. `provider` is null as long as nobody has saved any.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanySignIn" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    put:
+      tags: [Tenant]
+      operationId: updateCompanySignIn
+      summary: Set up the identity provider of the company
+      description: |
+        Requires `user.provision.child` (company-wide). With `enabled` the
+        provider is asked first, so that a wrong address or secret is found
+        now and not by the first person who signs in.
+
+        Errors: `sso_invalid` (see `errors`), `sso_provider_unreachable`,
+        `sso_client_refused`, `sso_unavailable`, `out_of_scope`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, client_id, domains, enabled]
+              properties:
+                provider: { type: string, enum: [microsoft, google, oidc] }
+                directory_id: { type: string, description: "Microsoft only: the directory (tenant) ID." }
+                issuer: { type: string, description: "Other providers only: their issuer, letter by letter." }
+                client_id: { type: string }
+                client_secret:
+                  type: string
+                  description: Stored encrypted and never returned. Empty keeps the stored one, which takes the same provider and client ID.
+                domains:
+                  type: array
+                  items: { type: string }
+                  description: Only addresses of these domains may sign in this way.
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanySignIn" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: "`sso_unavailable`: this server has no key for secrets or does not know its own address."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
   /api/v1/auth/login:
     post:
       tags: [Authentication]
@@ -412,6 +479,122 @@ paths:
           $ref: "#/components/responses/TenantNotFound"
         "429":
           $ref: "#/components/responses/RateLimited"
+  /api/v1/auth/options:
+    get:
+      tags: [Authentication]
+      operationId: getSignInOptions
+      summary: What the sign-in page can offer
+      description: Read before anybody has signed in.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      responses:
+        "200":
+          description: The options.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [password_reset, sso_provider]
+                properties:
+                  password_reset:
+                    type: boolean
+                    description: Whether people can replace a forgotten password themselves.
+                  sso_provider:
+                    type: [string, "null"]
+                    enum: [microsoft, google, oidc, null]
+                    description: Whose accounts the company signs in with; null when it does not.
+        "403": { $ref: "#/components/responses/TenantSuspended" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/sso/start:
+    post:
+      tags: [Authentication]
+      operationId: startCompanySignIn
+      summary: Go to the identity provider of the company
+      description: |
+        Send the browser to `authorization_url`. Keep `token` and `state` in
+        the browser: the provider sends the person back to the web app at
+        `/sso/callback` with `code` and `state`. Refuse a `state` this browser
+        did not start, then finish with all three within 10 minutes.
+
+        Errors: `sso_disabled` (the company does not use it), `sso_failed`
+        (the provider does not answer).
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remember_device: { type: boolean }
+      responses:
+        "200":
+          description: Where to send the browser.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorization_url, state, token]
+                properties:
+                  authorization_url: { type: string, format: uri }
+                  state: { type: string }
+                  token: { type: string, description: A secret. Never put it into an address. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/TenantSuspended" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/sso/finish:
+    post:
+      tags: [Authentication]
+      operationId: finishCompanySignIn
+      summary: Sign in with what the identity provider sent back
+      description: |
+        Works once per start. Nobody gets an account this way: the first
+        sign-in finds the user by the e-mail address at the provider, which
+        must belong to a domain of the company, and ties the two accounts
+        together.
+
+        Errors: `sso_failed` (expired, repeated, refused), `sso_disabled`,
+        `sso_account_unknown` (no account for this person, or it is closed),
+        `sso_admin_refused` (administrators use their password).
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, state, code]
+              properties:
+                token: { type: string }
+                state: { type: string }
+                code: { type: string }
+                device_name: { type: string }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tokens"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /api/v1/auth/password/forgot:
     post:
       tags: [Authentication]
@@ -7244,6 +7427,9 @@ components:
         identifier:
           type: string
           description: The e-mail address or phone number the user signs in with.
+        locale:
+          type: string
+          description: Language of the message, such as `ar`. Empty stands for that of the company.
     ResetPasswordRequest:
       type: object
       required: [token, new_password]
@@ -7252,6 +7438,9 @@ components:
           type: string
         new_password:
           $ref: "#/components/schemas/NewPassword"
+        locale:
+          type: string
+          description: Language of the message, such as `ar`. Empty stands for that of the company.
     NewPassword:
       type: string
       format: password
@@ -7579,6 +7768,20 @@ components:
             year:
               type: integer
         - $ref: "#/components/schemas/SeasonAttributes"
+    CompanySignIn:
+      type: object
+      required: [available, redirect_uri, provider, directory_id, issuer, client_id, has_secret, domains, enabled, updated_at]
+      properties:
+        available: { type: boolean, description: Whether this server can offer company sign-in. }
+        redirect_uri: { type: string, description: The address to register at the provider. }
+        provider: { type: [string, "null"], enum: [microsoft, google, oidc, null] }
+        directory_id: { type: string }
+        issuer: { type: string }
+        client_id: { type: string }
+        has_secret: { type: boolean }
+        domains: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        updated_at: { type: [string, "null"], format: date-time }
     CompanyAttributes:
       type: object
       required: [name, name_ar, registration_no, vat_no, city, phone_country, phone, logo, issue_hours, warn_percent]
