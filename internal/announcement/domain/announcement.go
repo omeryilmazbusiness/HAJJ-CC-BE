@@ -3,6 +3,7 @@ package domain
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -185,10 +186,10 @@ func ValidTarget(k string) bool {
 
 func validateContent(title, body, priority string, expiresAt *time.Time, now time.Time) map[string]string {
 	fields := map[string]string{}
-	if len(title) < 1 || len(title) > 200 {
+	if n := utf8.RuneCountInString(title); n < 1 || n > 200 {
 		fields["title"] = "must be between 1 and 200 characters"
 	}
-	if len(body) < 1 || len(body) > 8000 {
+	if n := utf8.RuneCountInString(body); n < 1 || n > 8000 {
 		fields["body"] = "must be between 1 and 8000 characters"
 	}
 	if !ValidPriority(priority) {

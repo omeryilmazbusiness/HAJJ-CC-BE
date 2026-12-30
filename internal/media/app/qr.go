@@ -145,7 +145,8 @@ func (s *QRService) EnsureCampLabel(ctx context.Context, campID uuid.UUID) (*dom
 	return out, err
 }
 
-// IssuePlaceLabel issues region_ops or sector_ops on demand (never auto).
+// IssuePlaceLabel issues the label of a region, sector or camp on demand
+// (never auto), and a new one for a thing whose label was revoked.
 func (s *QRService) IssuePlaceLabel(ctx context.Context, purpose string, subjectID uuid.UUID) (*domain.QRLabel, error) {
 	actor, err := requireQRManager(ctx)
 	if err != nil {
@@ -155,7 +156,14 @@ func (s *QRService) IssuePlaceLabel(ctx context.Context, purpose string, subject
 	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {
 		var place domain.PlaceRef
 		var path scope.Path
+		assetID := uuid.Nil
 		switch purpose {
+		case domain.PurposeAsset:
+			var asset *domain.SiteAsset
+			if asset, err = s.assets.FindByID(ctx, subjectID); err == nil {
+				assetID = asset.ID
+				place, path, err = s.places.TentPlace(ctx, asset.TentID)
+			}
 		case domain.PurposeRegionOps:
 			place, path, err = s.places.RegionPlace(ctx, subjectID)
 		case domain.PurposeSectorOps:
@@ -163,7 +171,7 @@ func (s *QRService) IssuePlaceLabel(ctx context.Context, purpose string, subject
 		case domain.PurposeCampOps:
 			place, path, err = s.places.CampPlace(ctx, subjectID)
 		default:
-			return domain.ErrQRInvalid.WithFields(map[string]string{"purpose": "use ensure endpoints for tent/asset"})
+			return domain.ErrQRInvalid.WithFields(map[string]string{"purpose": "use the ensure endpoint for tents"})
 		}
 		if err != nil {
 			return err
@@ -171,7 +179,7 @@ func (s *QRService) IssuePlaceLabel(ctx context.Context, purpose string, subject
 		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
 			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
 		}
-		out, err = s.ensureOne(ctx, actor, purpose, place, uuid.Nil)
+		out, err = s.ensureOne(ctx, actor, purpose, place, assetID)
 		return err
 	})
 	return out, err
@@ -419,6 +427,10 @@ func (s *QRService) RevokeLabel(ctx context.Context, id uuid.UUID) (*domain.QRLa
 		l, err := s.labels.FindByID(ctx, id)
 		if err != nil {
 			return err
+		}
+		path := scope.Path{SectorID: l.SectorID, RegionID: l.RegionID, CampID: l.CampID, TentID: l.TentID}
+		if !actor.CanIn(authz.QRManage, path) && !actor.CanIn(authz.TopologyManage, path) {
+			return apperr.Forbidden("forbidden", "Missing permission qr.manage.")
 		}
 		if !l.Active() {
 			out = l

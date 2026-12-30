@@ -139,6 +139,13 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, cmd UpdateCommand) (
 		if err := s.announcements.Update(ctx, a); err != nil {
 			return err
 		}
+		if s.log != nil {
+			_ = s.log.Record(ctx, audit.Entry{
+				At: now, Actor: audit.User(actor.UserID),
+				Action: "announcement.updated", EntityType: "announcement", EntityID: a.ID,
+				After: map[string]any{"title": a.Title, "priority": a.Priority},
+			})
+		}
 		out = a
 		return nil
 	})
