@@ -21,7 +21,8 @@ No account. Token is the capability. Status machine for public creates starts at
 
 ```
 GET  /q/{token}                  → place + report.available + access_status
-POST /q/{token}/session          → Turnstile (+ STRICT code) → one-time session
+GET  /q/{token}/challenge        → proof of work to solve, harder under load
+POST /q/{token}/session          → proof (+ STRICT code) → one-time session
 POST /q/{token}/upload-intent    → short TTL pre-signed PUT → media/temp/...
      (client PUT bytes to object store)
 POST /q/{token}/issues           → consume session → pending_verification
@@ -52,7 +53,7 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 - Opaque QR token (not DB id)
 - One-time Redis (or in-process) session via `GETDEL` — second submit fails
 - HttpOnly `SameSite=Strict` cookie `qr_session` + `X-QR-Session` header
-- Cloudflare Turnstile server verify (`TURNSTILE_SECRET`; bypass only in development). When Cloudflare itself cannot be reached after two tries, the report passes with a warning in the log: a camp must be able to report smoke during an outage, and the limits below still hold
+- Proof of work before each session (`internal/platform/pow`): no outside service and nothing to configure, its key comes from `AUTH_SIGNING_KEY`. A phone solves it unnoticed ahead of time; above 10 challenges a minute for a label or 60 for an address the work doubles, four times at most. It makes sending in bulk expensive and keeps out programs that do not run the page; it does not prove that a person is there, so the limits below stay
 - Photos never multipart through the API — pre-signed PUT only
 - Quarantine prefix `tenants/{tid}/media/temp/{session}/{id}.ext` (auto-swept after 24h by worker)
 - HeadObject size gate (8 MiB) before staging
@@ -65,9 +66,6 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 | Var | Default | Notes |
 |-----|---------|-------|
 | `REDIS_URL` | (memory in dev) | **Required outside development** |
-| `TURNSTILE_SECRET` | bypass in dev | Secret key of the Cloudflare Turnstile widget. **Required outside development** |
-| `TURNSTILE_SITE_KEY` | - | Public key of the same widget; the scan page gets it with the label. Set both or neither: with one only the API does not start |
-| `TURNSTILE_VERIFY_URL` | Cloudflare | Only for automated checks |
 | `PUBLIC_QR_SESSION_TTL` | `8m` | Session lifetime |
 | `PUBLIC_QR_UPLOAD_TTL` | `90s` | Presign lifetime |
 | `RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE` | `40` | Per IP+QR |

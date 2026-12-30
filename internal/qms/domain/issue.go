@@ -79,7 +79,7 @@ var (
 	ErrTooManyPhotos     = apperr.Invalid("qms_issue_too_many_photos", "Too many photo attachments.")
 	ErrSessionRequired   = apperr.Unauthenticated("qms_session_required", "A QR report session is required.")
 	ErrSessionInvalid    = apperr.Unauthenticated("qms_session_invalid", "QR report session is missing or already used.")
-	ErrTurnstileFailed   = apperr.Invalid("qms_turnstile_failed", "Bot protection challenge failed.")
+	ErrProofFailed       = apperr.Invalid("qms_proof_failed", "The proof of work is missing, wrong, too late or already used.")
 	ErrStrictChallenge   = apperr.Invalid("qms_strict_challenge_failed", "STRICT QR requires a valid environment code.")
 	ErrRateLimitedPublic = apperr.RateLimited("qms_public_rate_limited", "Too many public report attempts.")
 	ErrPhotoTooLarge     = apperr.Invalid("qms_photo_too_large", "Photo exceeds the maximum allowed size.")

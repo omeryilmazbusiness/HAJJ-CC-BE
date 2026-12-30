@@ -52,7 +52,7 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/turnstile"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pow"
 	qmshttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/http"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/mediaupload"
 	qmsplaces "github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/adapter/places"
@@ -296,7 +296,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	qrAssets := mediapg.NewAssetRepository(db)
 	qrPlaces := placedir.New(tents, camps, regions, sectors)
 	qrSvc := mediaapp.NewQRService(db, qrLabels, qrAssets, qrPlaces, mediaStore, qrpng.Renderer{}, cfg.QRPublicBaseURL, cfg.ObjectStore.DownloadTTL, time.Now)
-	qrHTTP := mediahttp.NewQRHandler(rsp, qrSvc).WithBotCheck(cfg.TurnstileSiteKey)
+	qrHTTP := mediahttp.NewQRHandler(rsp, qrSvc)
 	qrHTTP.Register(mux, guards.Tenant, guards.Authenticated)
 	qrHTTP.RegisterResolve(mux) // public scan: token is the capability
 
@@ -332,13 +332,6 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	} else {
 		log.Warn("REDIS_URL unset: using in-process KV for QR sessions (single-node only)")
 	}
-	var bots qmsapp.BotGuard = turnstile.Bypass{}
-	if cfg.TurnstileSecret != "" {
-		bots = turnstile.Cloudflare{Secret: cfg.TurnstileSecret, URL: cfg.TurnstileVerifyURL, Log: log}
-		log.Info("turnstile bot protection enabled for public QR reports")
-	} else {
-		log.Warn("TURNSTILE_SECRET unset: public QR sessions use development bypass")
-	}
 	qmsIssues := qmsapp.NewIssues(
 		db, qmspg.NewIssueRepository(db),
 		qmsplaces.New(locator, tents, camps, regions, sectors),
@@ -347,7 +340,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	).EnableHardenedPublic(
 		scansite.Bridge{Labels: qrLabels},
 		sessionkv.Bridge{Store: kvStore},
-		bots,
+		pow.New(cfg.Auth.SigningKey, time.Now),
 		mediaUploadBridge,
 		qmspg.NewReadyIssueRepository(db),
 		qmsapp.SessionConfig{
