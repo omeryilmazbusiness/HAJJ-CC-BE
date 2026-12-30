@@ -5983,6 +5983,10 @@ paths:
         a whole region or sector stands without the levels below it.
       parameters:
         - $ref: "#/components/parameters/Tenant"
+        - name: by
+          in: query
+          description: "`tent` splits `places` down to the tents and adds `tent_id`; the default stops at the camps."
+          schema: { type: string, enum: [camp, tent], default: camp }
       responses:
         "200":
           description: Progress.
@@ -9119,6 +9123,7 @@ components:
               sector_id: { type: [string, "null"], format: uuid }
               region_id: { type: [string, "null"], format: uuid }
               camp_id: { type: [string, "null"], format: uuid }
+              tent_id: { type: string, format: uuid, description: Only with `by=tent`, for work in a tent. }
               program: { type: string, enum: [cahiziye, imtithal, quality_quantity] }
               total: { type: integer }
               done: { type: integer }

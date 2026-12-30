@@ -17,34 +17,39 @@ var unitPath = pg.ScopeColumns{Sector: "u.sector_id", Region: "u.region_id", Cam
 
 const programmes = "('cahiziye', 'imtithal', 'quality_quantity')"
 
-// Progress adds up the places of work that the caller may see.
-func (r *TaskRepository) Progress(ctx context.Context, visible scope.Set, now time.Time) (*domain.Progress, error) {
+// Progress adds up the places of work that the caller may see, down to the
+// camps or, with byTent, to the tents.
+func (r *TaskRepository) Progress(ctx context.Context, visible scope.Set, now time.Time, byTent bool) (*domain.Progress, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out domain.Progress
 
+	tent := "NULL::uuid"
+	if byTent {
+		tent = "u.tent_id"
+	}
 	var args []any
 	// A task that was finished as a whole counts with all its places.
 	work := `WITH w AS (
-		SELECT u.sector_id, u.region_id, u.camp_id, t.program, u.created_at,
+		SELECT u.sector_id, u.region_id, u.camp_id, ` + tent + ` AS tent_id, t.program, u.created_at,
 			CASE WHEN u.status = 'done' THEN coalesce(u.completed_at, t.completed_at, u.updated_at)
 			     WHEN t.status = 'done' THEN coalesce(t.completed_at, t.updated_at) END AS done_at
 		FROM task_units u JOIN tasks t ON t.tenant_id = u.tenant_id AND t.id = u.task_id
 		WHERE t.program IN ` + programmes + ` AND t.status <> 'cancelled' AND u.status <> 'cancelled'
 		  AND ` + pg.Covered(visible, unitPath, &args) + `)`
 	rows, err := q.Query(ctx, work+`
-		SELECT sector_id, region_id, camp_id, program, count(*), count(done_at)
-		FROM w GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4`, args...)
+		SELECT sector_id, region_id, camp_id, tent_id, program, count(*), count(done_at)
+		FROM w GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("progress by place: %w", err)
 	}
 	out.Places, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.PlaceProgress, error) {
 		var p domain.PlaceProgress
-		var sector, region, camp *uuid.UUID
-		err := row.Scan(&sector, &region, &camp, &p.Program, &p.Total, &p.Done)
-		p.SectorID, p.RegionID, p.CampID = derefID(sector), derefID(region), derefID(camp)
+		var sector, region, camp, tent *uuid.UUID
+		err := row.Scan(&sector, &region, &camp, &tent, &p.Program, &p.Total, &p.Done)
+		p.SectorID, p.RegionID, p.CampID, p.TentID = derefID(sector), derefID(region), derefID(camp), derefID(tent)
 		return p, err
 	})
 	if err != nil {
