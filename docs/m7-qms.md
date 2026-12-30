@@ -52,7 +52,7 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 - Opaque QR token (not DB id)
 - One-time Redis (or in-process) session via `GETDEL` — second submit fails
 - HttpOnly `SameSite=Strict` cookie `qr_session` + `X-QR-Session` header
-- Cloudflare Turnstile server verify (`TURNSTILE_SECRET`; bypass only in development)
+- Cloudflare Turnstile server verify (`TURNSTILE_SECRET`; bypass only in development). When Cloudflare itself cannot be reached after two tries, the report passes with a warning in the log: a camp must be able to report smoke during an outage, and the limits below still hold
 - Photos never multipart through the API — pre-signed PUT only
 - Quarantine prefix `tenants/{tid}/media/temp/{session}/{id}.ext` (auto-swept after 24h by worker)
 - HeadObject size gate (8 MiB) before staging
@@ -65,7 +65,9 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 | Var | Default | Notes |
 |-----|---------|-------|
 | `REDIS_URL` | (memory in dev) | **Required outside development** |
-| `TURNSTILE_SECRET` | bypass in dev | **Required outside development** |
+| `TURNSTILE_SECRET` | bypass in dev | Secret key of the Cloudflare Turnstile widget. **Required outside development** |
+| `TURNSTILE_SITE_KEY` | - | Public key of the same widget; the scan page gets it with the label. Set both or neither: with one only the API does not start |
+| `TURNSTILE_VERIFY_URL` | Cloudflare | Only for automated checks |
 | `PUBLIC_QR_SESSION_TTL` | `8m` | Session lifetime |
 | `PUBLIC_QR_UPLOAD_TTL` | `90s` | Presign lifetime |
 | `RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE` | `40` | Per IP+QR |
