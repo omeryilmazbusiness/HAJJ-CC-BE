@@ -74,6 +74,9 @@ type Config struct {
 	// Support is where the messages of Settings > Support go.
 	Support Support
 
+	// Weather is where the temperature at the holy sites comes from.
+	Weather Weather
+
 	// CORSAllowedOrigins lists the browser origins that may call the API,
 	// exactly or as "https://*.example.com". Empty allows none.
 	CORSAllowedOrigins []string
@@ -126,6 +129,16 @@ func (s Support) Enabled() bool {
 	return s.To != "" && s.GmailClientID != "" && s.GmailClientSecret != "" && s.GmailRefreshToken != ""
 }
 
+// Weather configures the weather service.
+type Weather struct {
+	// Contact is a website or mail address that the weather service can turn
+	// to. It is sent along with every question and required by its terms:
+	// empty leaves the temperature unknown.
+	Contact string
+	// URL replaces the public service; tests set it.
+	URL string
+}
+
 // Auth configures sign-in and sessions.
 type Auth struct {
 	// SigningKey signs access tokens. PreviousSigningKey is still accepted
@@ -174,6 +187,10 @@ func Load(getenv func(string) string) (Config, error) {
 			GmailClientID:     strings.TrimSpace(getenv("GMAIL_CLIENT_ID")),
 			GmailClientSecret: strings.TrimSpace(getenv("GMAIL_CLIENT_SECRET")),
 			GmailRefreshToken: strings.TrimSpace(getenv("GMAIL_REFRESH_TOKEN")),
+		},
+		Weather: Weather{
+			Contact: strings.TrimSpace(getenv("WEATHER_CONTACT")),
+			URL:     strings.TrimSpace(getenv("WEATHER_API_URL")),
 		},
 		CORSAllowedOrigins: splitList(getenv("CORS_ALLOWED_ORIGINS")),
 	}
@@ -243,6 +260,10 @@ func Load(getenv func(string) string) (Config, error) {
 		if _, err := mail.ParseAddress(to); err != nil {
 			fail("SUPPORT_EMAIL_TO must be an email address")
 		}
+	}
+
+	if strings.ContainsAny(cfg.Weather.Contact, "\r\n") {
+		fail("WEATHER_CONTACT must be one line")
 	}
 
 	// --- edge ---

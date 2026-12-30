@@ -121,6 +121,8 @@ tags:
       `pending_verification` then worker promote. See `docs/m7-qms.md`.
   - name: Support
     description: Messages to the people who run the product.
+  - name: Weather
+    description: How warm it is at the holy sites.
   - name: Operations
     description: Health probes and this document.
 
@@ -642,6 +644,43 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           description: "`support_unavailable`: the mail could not be sent. Nothing was delivered."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /api/v1/weather:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Weather]
+      operationId: getWeather
+      summary: The temperature at Arafat and Mina now
+      description: |
+        Open to everybody who has signed in. The value is calculated by the
+        weather model of the Norwegian Meteorological Institute (MET Norway,
+        CC BY 4.0) for the middle of each camp area and its height; it is not
+        read from a thermometer on the ground. A place whose temperature is not
+        known is left out. The API asks the service itself and keeps the answer,
+        so clients may ask as often as they like.
+      responses:
+        "200":
+          description: The places whose temperature is known, at least one.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PlaceWeather" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: "`weather_unavailable`: the temperature is not known right now."
           content:
             application/problem+json:
               schema:
@@ -7601,6 +7640,14 @@ components:
             medium: { type: integer, minimum: 1, maximum: 720 }
             low: { type: integer, minimum: 1, maximum: 720 }
         warn_percent: { type: integer, minimum: 1, maximum: 99, description: Share of that time after which a warning is due. }
+    PlaceWeather:
+      type: object
+      required: [place, temperature_c, at, issued_at]
+      properties:
+        place: { type: string, enum: [ARAFAT, MINA] }
+        temperature_c: { type: number, description: Air temperature in the shade in degrees Celsius with one decimal. }
+        at: { type: string, format: date-time, description: The moment that the temperature belongs to. }
+        issued_at: { type: string, format: date-time, description: When the weather service calculated its forecast. }
     Company:
       type: object
       required: [name, name_ar, registration_no, vat_no, city, phone_country, phone, logo, issue_hours, warn_percent, updated_at]
