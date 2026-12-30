@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,11 @@ func TestAnnouncementLifecycleAndValidation(t *testing.T) {
 	}
 	if err := a.Archive(now); !errors.Is(err, domain.ErrAnnouncementState) {
 		t.Fatalf("expected state conflict on re-archive, got %v", err)
+	}
+
+	// Letters count, not bytes: Arabic takes two for each.
+	if _, err := domain.New(uuid.New(), uuid.New(), uuid.New(), strings.Repeat("م", 200), "b", "normal", domain.TargetCompany, scope.Path{}, nil, now); err != nil {
+		t.Fatalf("200 Arabic letters: %v", err)
 	}
 
 	// Past expiry and invalid scope combinations are rejected.

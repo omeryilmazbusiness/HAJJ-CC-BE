@@ -85,6 +85,27 @@ func TestEnsureTentLabelsIdempotentAndAssetLocation(t *testing.T) {
 	if resolved.Label.PlaceCode != "ARF-IRQ-C01-T001/AC-01" {
 		t.Fatalf("resolved %q", resolved.Label.PlaceCode)
 	}
+
+	// Somebody who looks after another camp cannot revoke it.
+	other := authz.With(context.Background(), authz.NewPrincipal(uuid.New(), tenant, uuid.New(), []authz.Grant{{
+		RoleID: uuid.New(), Level: 40, Kind: scope.Camp, Path: scope.Path{SectorID: uuid.New(), RegionID: uuid.New(), CampID: uuid.New()}, Permissions: []authz.Permission{authz.QRManage},
+	}}))
+	if _, err := svc.RevokeLabel(other, label.ID); apperr.KindOf(err) != apperr.KindForbidden {
+		t.Fatalf("revoked elsewhere: %v", err)
+	}
+	if _, err := svc.RevokeLabel(ctx, label.ID); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := svc.Resolve(ctx, label.Token); err != nil || !old.Revoked {
+		t.Fatalf("the old sticker still works: %+v %v", old, err)
+	}
+	fresh, err := svc.IssuePlaceLabel(ctx, domain.PurposeAsset, asset.ID)
+	if err != nil || fresh.ID == label.ID || fresh.Token == label.Token || fresh.PlaceCode != asset.PlaceCode {
+		t.Fatalf("a new label: %+v %v", fresh, err)
+	}
+	if again, err := svc.IssuePlaceLabel(ctx, domain.PurposeAsset, asset.ID); err != nil || again.ID != fresh.ID {
+		t.Fatalf("asked twice: %+v %v", again, err)
+	}
 }
 
 func TestImportAssetsIsAllOrNothing(t *testing.T) {

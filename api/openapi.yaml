@@ -2645,13 +2645,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema: { $ref: "#/components/schemas/ContractorContractBody" }
       responses:
         "201":
           description: Created contract.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/ContractorContract" }
         "400":
           description: "`contractor_contract_invalid`."
           content:
@@ -2687,13 +2687,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema: { $ref: "#/components/schemas/ContractorContractBody" }
       responses:
         "200":
           description: Updated contract.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/ContractorContract" }
         "400":
           description: "`contractor_contract_invalid`."
           content:
@@ -2751,13 +2751,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema: { $ref: "#/components/schemas/ContractorDocumentBody" }
       responses:
         "201":
           description: Created document.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/ContractorDocument" }
         "400":
           description: "`contractor_document_invalid`."
           content:
@@ -3013,13 +3013,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema: { $ref: "#/components/schemas/AnnouncementCreate" }
       responses:
         "201":
           description: Created announcement.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Announcement" }
         "400":
           description: Invalid announcement payload.
           content:
@@ -3047,7 +3047,7 @@ paths:
           description: Announcement detail.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Announcement" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
@@ -3061,13 +3061,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object }
+            schema: { $ref: "#/components/schemas/AnnouncementUpdate" }
       responses:
         "200":
           description: Updated announcement.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Announcement" }
         "400":
           description: Invalid announcement update.
           content:
@@ -3099,13 +3099,13 @@ paths:
         required: false
         content:
           application/json:
-            schema: { type: object }
+            schema: { $ref: "#/components/schemas/AnnouncementPublish" }
       responses:
         "200":
           description: Published announcement with recipient summary.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Announcement" }
         "400":
           description: Invalid recipient list.
           content:
@@ -3138,7 +3138,7 @@ paths:
           description: Archived announcement.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/Announcement" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
@@ -3166,7 +3166,7 @@ paths:
           description: Recipients and summary.
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: "#/components/schemas/AnnouncementRecipients" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/TenantNotFound" }
@@ -3676,8 +3676,9 @@ paths:
       operationId: issuePlaceQRLabel
       summary: Issue region/sector/camp QR on demand
       description: |
-        `purpose` must be `region_ops`, `sector_ops`, or `camp_ops`. Region and
-        sector are never auto-issued. Errors: `qr_label_invalid`.
+        `purpose` must be `region_ops`, `sector_ops`, `camp_ops`, or `asset` for a
+        thing in a tent whose label was revoked. Region and sector are never
+        auto-issued. Errors: `qr_label_invalid`, `site_asset_not_found`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
       requestBody:
@@ -3688,7 +3689,7 @@ paths:
               type: object
               required: [purpose, subject_id]
               properties:
-                purpose: { type: string, enum: [camp_ops, region_ops, sector_ops] }
+                purpose: { type: string, enum: [camp_ops, region_ops, sector_ops, asset] }
                 subject_id: { type: string, format: uuid }
       responses:
         "201":
@@ -7784,6 +7785,76 @@ components:
         work: { type: string, maxLength: 200, description: What the firm does, in a few words. }
         licence_no: { type: string, maxLength: 100 }
         updated_at: { type: string, format: date-time }
+    ContractorContractBody:
+      type: object
+      required: [contract_no, title, starts_on, ends_on]
+      description: The whole contract. What is left out is emptied.
+      properties:
+        season_id: { type: [string, "null"], format: uuid }
+        contract_no: { type: string, minLength: 1, maxLength: 80 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        status: { type: string, enum: [draft, active, expired, terminated], description: Without it a draft. }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+        value_amount: { type: integer, minimum: 0 }
+        currency: { type: string, minLength: 3, maxLength: 3, description: Without it SAR. }
+        scope_summary: { type: string, maxLength: 2000 }
+    ContractorDocumentBody:
+      type: object
+      required: [kind, title, object_key, content_type]
+      properties:
+        kind: { type: string, enum: [commercial_registration, insurance, license, contract_pdf, safety_cert, other] }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        object_key: { type: string, description: From `POST /api/v1/media/uploads`. }
+        content_type: { type: string }
+        expires_on: { type: [string, "null"], format: date }
+    AnnouncementCreate:
+      type: object
+      required: [title, body, scope_kind]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 8000 }
+        priority: { type: string, enum: [normal, urgent] }
+        scope_kind: { type: string, enum: [company, sector, region, camp, direct] }
+        sector_id: { type: [string, "null"], format: uuid }
+        region_id: { type: [string, "null"], format: uuid }
+        camp_id: { type: [string, "null"], format: uuid }
+        recipient_ids: { type: array, items: { type: string, format: uuid } }
+        expires_at: { type: [string, "null"], format: date-time }
+        publish: { type: boolean }
+    AnnouncementUpdate:
+      type: object
+      required: [title, body]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 8000 }
+        priority: { type: string, enum: [normal, urgent] }
+        expires_at: { type: [string, "null"], format: date-time }
+    AnnouncementPublish:
+      type: object
+      properties:
+        recipient_ids: { type: array, items: { type: string, format: uuid } }
+    AnnouncementRecipients:
+      type: object
+      required: [summary, items]
+      properties:
+        summary:
+          type: object
+          required: [total, acknowledged, pending]
+          properties:
+            total: { type: integer }
+            acknowledged: { type: integer }
+            pending: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [user_id, full_name, email]
+            properties:
+              user_id: { type: string, format: uuid }
+              full_name: { type: string }
+              email: { type: string }
+              acknowledged_at: { type: string, format: date-time }
     ContractorContract:
       type: object
       required: [id, contractor_id, season_id, contract_no, title, status, starts_on, ends_on, value_amount, currency, scope_summary, created_at, updated_at]
