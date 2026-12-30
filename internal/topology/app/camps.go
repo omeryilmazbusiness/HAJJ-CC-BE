@@ -32,6 +32,7 @@ type NewCamp struct {
 	SeasonID uuid.UUID
 	Number   int
 	Name     string
+	Plan     domain.CampPlan
 }
 
 // Create adds a camp to a region the caller manages, for a season that is
@@ -62,6 +63,9 @@ func (s *Camps) Create(ctx context.Context, in NewCamp) (Seen[*domain.Camp], err
 		if camp, err = domain.NewCamp(id, region, season, in.Number, in.Name, s.now()); err != nil {
 			return err
 		}
+		if err := camp.SetPlan(in.Plan, s.now()); err != nil {
+			return err
+		}
 		if err := s.camps.Insert(ctx, camp); err != nil {
 			return err
 		}
@@ -74,6 +78,15 @@ func (s *Camps) Create(ctx context.Context, in NewCamp) (Seen[*domain.Camp], err
 }
 
 func (s *Camps) Rename(ctx context.Context, id uuid.UUID, name string) (Seen[*domain.Camp], error) {
+	return s.change(ctx, id, func(c *domain.Camp) error { return c.Rename(name, s.now()) })
+}
+
+// SetPlan replaces what the documents of the season say about the camp.
+func (s *Camps) SetPlan(ctx context.Context, id uuid.UUID, plan domain.CampPlan) (Seen[*domain.Camp], error) {
+	return s.change(ctx, id, func(c *domain.Camp) error { return c.SetPlan(plan, s.now()) })
+}
+
+func (s *Camps) change(ctx context.Context, id uuid.UUID, change func(*domain.Camp) error) (Seen[*domain.Camp], error) {
 	var none Seen[*domain.Camp]
 	actor, err := caller(ctx)
 	if err != nil {
@@ -85,7 +98,7 @@ func (s *Camps) Rename(ctx context.Context, id uuid.UUID, name string) (Seen[*do
 			return err
 		}
 		before := campRecord(camp)
-		if err := camp.Rename(name, s.now()); err != nil {
+		if err := change(camp); err != nil {
 			return err
 		}
 		if err := s.camps.Update(ctx, camp); err != nil {
@@ -199,6 +212,6 @@ func (s *Camps) List(ctx context.Context, in ListCamps) (Page[Seen[*domain.Camp]
 func campRecord(c *domain.Camp) map[string]any {
 	return map[string]any{
 		"season_id": c.SeasonID, "sector_id": c.SectorID, "region_id": c.RegionID,
-		"number": c.Number, "name": c.Name,
+		"number": c.Number, "name": c.Name, "plan": c.Plan,
 	}
 }

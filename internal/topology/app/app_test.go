@@ -1260,3 +1260,34 @@ func TestInactiveContractorCannotBeAssigned(t *testing.T) {
 	_, err = w.tents.Create(w.admin, w.campA.ID, attrs)
 	wantErr(t, err, domain.ErrContractorInactive)
 }
+
+func TestThePlanOfACamp(t *testing.T) {
+	w := newWorld(t)
+	plan := domain.CampPlan{Pilgrims: 3903, OfficialPlaces: 3976, PackageClass: 3, GroundM2: 4968, Square: " 117C ", Transport: "shuttle", BuiltBy: "kidana", HandoverPaper: true}
+	got, err := w.camps.SetPlan(w.admin, w.campA.ID, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Square = "117C"
+	if got.Node.Plan != plan || got.Node.Name != w.campA.Name {
+		t.Errorf("stored %+v", got.Node)
+	}
+	if again, err := w.camps.Rename(w.admin, w.campA.ID, "Camp A2"); err != nil || again.Node.Plan != plan {
+		t.Errorf("a new name must keep the plan: %+v, %v", again.Node, err)
+	}
+	for name, bad := range map[string]domain.CampPlan{
+		"pilgrims": {Pilgrims: -1}, "official_places": {OfficialPlaces: 1_000_001}, "package_class": {PackageClass: 4},
+		"square": {Square: "1\n2"}, "transport": {Transport: "Klasik"}, "built_by": {BuiltBy: "x"},
+	} {
+		if _, err := w.camps.SetPlan(w.admin, w.campA.ID, bad); !errors.Is(err, domain.ErrCampInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	made, err := w.camps.Create(w.admin, app.NewCamp{RegionID: w.turkey.ID, SeasonID: w.season.ID(), Number: 77, Name: "Planned", Plan: plan})
+	if err != nil || made.Node.Plan != plan {
+		t.Errorf("a new camp with its plan: %+v, %v", made.Node, err)
+	}
+	if _, err := w.camps.SetPlan(w.minaGM, uuid.New(), plan); !errors.Is(err, domain.ErrCampNotFound) {
+		t.Errorf("a camp that is not there: %v", err)
+	}
+}

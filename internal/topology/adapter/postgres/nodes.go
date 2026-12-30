@@ -250,7 +250,8 @@ func scanRegion(row pgx.Row) (*domain.Region, error) {
 // --- camps ------------------------------------------------------------------
 
 const (
-	campColumns          = "id, tenant_id, season_id, sector_id, region_id, number, name, created_at, updated_at"
+	campColumns = "id, tenant_id, season_id, sector_id, region_id, number, name, " +
+		"planned_pilgrims, official_places, package_class, ground_m2, square, transport, built_by, handover_paper, created_at, updated_at"
 	campNameConstraint   = "camps_name_key"
 	campNumberConstraint = "camps_number_key"
 )
@@ -267,8 +268,10 @@ func (r *CampRepository) Insert(ctx context.Context, c *domain.Camp) error {
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, "INSERT INTO camps ("+campColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-		c.ID, c.TenantID, c.SeasonID, c.SectorID, c.RegionID, c.Number, c.Name, c.CreatedAt, c.UpdatedAt)
+	_, err = q.Exec(ctx, "INSERT INTO camps ("+campColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+		c.ID, c.TenantID, c.SeasonID, c.SectorID, c.RegionID, c.Number, c.Name,
+		c.Plan.Pilgrims, c.Plan.OfficialPlaces, c.Plan.PackageClass, c.Plan.GroundM2, c.Plan.Square, c.Plan.Transport, c.Plan.BuiltBy, c.Plan.HandoverPaper,
+		c.CreatedAt, c.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, campNameConstraint):
 		return domain.ErrCampNameTaken
@@ -298,7 +301,10 @@ func (r *CampRepository) Update(ctx context.Context, c *domain.Camp) error {
 	if err != nil {
 		return err
 	}
-	tag, err := q.Exec(ctx, "UPDATE camps SET name = $2, updated_at = $3 WHERE id = $1", c.ID, c.Name, c.UpdatedAt)
+	tag, err := q.Exec(ctx, `UPDATE camps SET name = $2, planned_pilgrims = $3, official_places = $4, package_class = $5, ground_m2 = $6,
+			square = $7, transport = $8, built_by = $9, handover_paper = $10, updated_at = $11 WHERE id = $1`,
+		c.ID, c.Name, c.Plan.Pilgrims, c.Plan.OfficialPlaces, c.Plan.PackageClass, c.Plan.GroundM2,
+		c.Plan.Square, c.Plan.Transport, c.Plan.BuiltBy, c.Plan.HandoverPaper, c.UpdatedAt)
 	switch {
 	case pg.IsUniqueViolation(err, campNameConstraint):
 		return domain.ErrCampNameTaken
@@ -354,7 +360,9 @@ func (r *CampRepository) findOne(ctx context.Context, query string, id uuid.UUID
 
 func scanCamp(row pgx.Row) (*domain.Camp, error) {
 	var c domain.Camp
-	if err := row.Scan(&c.ID, &c.TenantID, &c.SeasonID, &c.SectorID, &c.RegionID, &c.Number, &c.Name, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.TenantID, &c.SeasonID, &c.SectorID, &c.RegionID, &c.Number, &c.Name,
+		&c.Plan.Pilgrims, &c.Plan.OfficialPlaces, &c.Plan.PackageClass, &c.Plan.GroundM2, &c.Plan.Square, &c.Plan.Transport, &c.Plan.BuiltBy, &c.Plan.HandoverPaper,
+		&c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()

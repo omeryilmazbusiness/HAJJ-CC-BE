@@ -207,29 +207,31 @@ func (h *Handler) deleteRegion(w http.ResponseWriter, r *http.Request) error {
 // --- camps ------------------------------------------------------------------
 
 type createCampRequest struct {
-	RegionID uuid.UUID `json:"region_id"`
-	SeasonID uuid.UUID `json:"season_id"`
-	Number   int       `json:"number"`
-	Name     string    `json:"name"`
+	RegionID uuid.UUID       `json:"region_id"`
+	SeasonID uuid.UUID       `json:"season_id"`
+	Number   int             `json:"number"`
+	Name     string          `json:"name"`
+	Plan     domain.CampPlan `json:"plan"`
 }
 
 type campResponse struct {
-	ID        uuid.UUID `json:"id"`
-	SeasonID  uuid.UUID `json:"season_id"`
-	SectorID  uuid.UUID `json:"sector_id"`
-	RegionID  uuid.UUID `json:"region_id"`
-	Number    int       `json:"number"`
-	Name      string    `json:"name"`
-	InScope   bool      `json:"in_scope"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        uuid.UUID       `json:"id"`
+	SeasonID  uuid.UUID       `json:"season_id"`
+	SectorID  uuid.UUID       `json:"sector_id"`
+	RegionID  uuid.UUID       `json:"region_id"`
+	Number    int             `json:"number"`
+	Name      string          `json:"name"`
+	Plan      domain.CampPlan `json:"plan"`
+	InScope   bool            `json:"in_scope"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 func toCampResponse(s app.Seen[*domain.Camp]) campResponse {
 	n := s.Node
 	return campResponse{
 		ID: n.ID, SeasonID: n.SeasonID, SectorID: n.SectorID, RegionID: n.RegionID,
-		Number: n.Number, Name: n.Name, InScope: s.InScope,
+		Number: n.Number, Name: n.Name, Plan: n.Plan, InScope: s.InScope,
 		CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }
@@ -268,7 +270,7 @@ func (h *Handler) createCamp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	camp, err := h.camps.Create(r.Context(), app.NewCamp{
-		RegionID: req.RegionID, SeasonID: req.SeasonID, Number: req.Number, Name: req.Name,
+		RegionID: req.RegionID, SeasonID: req.SeasonID, Number: req.Number, Name: req.Name, Plan: req.Plan,
 	})
 	if err != nil {
 		return err
@@ -286,6 +288,22 @@ func (h *Handler) updateCamp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	camp, err := h.camps.Rename(r.Context(), id, req.Name)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, toCampResponse(camp))
+}
+
+func (h *Handler) setCampPlan(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, domain.ErrCampNotFound)
+	if err != nil {
+		return err
+	}
+	var req domain.CampPlan
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	camp, err := h.camps.SetPlan(r.Context(), id, req)
 	if err != nil {
 		return err
 	}
