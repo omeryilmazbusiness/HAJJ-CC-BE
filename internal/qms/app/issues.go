@@ -139,6 +139,9 @@ func (s *Issues) link(ctx context.Context, issues ...*domain.Issue) error {
 
 // CreateCommand opens a new QMS issue with photo evidence.
 type CreateCommand struct {
+	// ID may come from the client, so that a second try after a lost answer does
+	// not open the issue twice; uuid.Nil asks the server to make one.
+	ID          uuid.UUID
 	Title       string
 	Description string
 	Severity    string
@@ -168,9 +171,11 @@ func (s *Issues) Create(ctx context.Context, cmd CreateCommand) (*domain.Issue, 
 			"scope_kind": "required", "scope_id": "required",
 		})
 	}
-	id, err := s.newID()
-	if err != nil {
-		return nil, err
+	id := cmd.ID
+	if id == uuid.Nil {
+		if id, err = s.newID(); err != nil {
+			return nil, err
+		}
 	}
 	var issue *domain.Issue
 	err = s.tx.WithinTenantTx(ctx, actor.TenantID, func(ctx context.Context) error {

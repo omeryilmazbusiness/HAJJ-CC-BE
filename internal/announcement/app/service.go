@@ -50,6 +50,9 @@ func NewService(d Deps) *Service {
 }
 
 type CreateCommand struct {
+	// ID may come from the client, so that a second try after a lost answer does
+	// not publish twice; uuid.Nil asks the server to make one.
+	ID           uuid.UUID
 	Title        string
 	Body         string
 	Priority     string
@@ -82,7 +85,11 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*Detail, error
 		return nil, err
 	}
 	now := s.now().UTC()
-	a, err := domain.New(uuid.New(), actor.TenantID, actor.UserID, cmd.Title, cmd.Body, cmd.Priority, cmd.ScopeKind, cmd.Path, cmd.ExpiresAt, now)
+	id := cmd.ID
+	if id == uuid.Nil {
+		id = uuid.New()
+	}
+	a, err := domain.New(id, actor.TenantID, actor.UserID, cmd.Title, cmd.Body, cmd.Priority, cmd.ScopeKind, cmd.Path, cmd.ExpiresAt, now)
 	if err != nil {
 		return nil, err
 	}
