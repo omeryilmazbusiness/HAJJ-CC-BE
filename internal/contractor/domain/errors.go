@@ -6,6 +6,7 @@ import "github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/apperr"
 
 var (
 	ErrContractorNotFound = apperr.NotFound("contractor_not_found", "Contractor was not found.")
+	ErrCampNotFound       = apperr.NotFound("camp_not_found", "Camp not found.")
 	ErrProfileInvalid     = apperr.Invalid("contractor_profile_invalid", "Contractor profile is invalid.")
 	ErrContractInvalid    = apperr.Invalid("contractor_contract_invalid", "Contractor contract is invalid.")
 	ErrContractNotFound   = apperr.NotFound("contractor_contract_not_found", "Contractor contract was not found.")

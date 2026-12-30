@@ -56,6 +56,9 @@ type MemberStore interface {
 type AnalyticsReader interface {
 	Portfolio(ctx context.Context, contractorID uuid.UUID) ([]domain.PortfolioItem, error)
 	KPI(ctx context.Context, contractorID uuid.UUID, now time.Time) (domain.KPI, error)
+	Overview(ctx context.Context, now time.Time) ([]domain.Overview, error)
+	Scope(ctx context.Context, contractorID uuid.UUID) (domain.Scope, error)
+	CampParts(ctx context.Context, campID uuid.UUID) ([]domain.CampPart, error)
 	PortalIssues(ctx context.Context, contractorID uuid.UUID, status string, limit int) ([]domain.PortalIssue, error)
 }
 

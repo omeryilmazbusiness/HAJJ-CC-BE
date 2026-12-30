@@ -85,6 +85,7 @@ type (
 		LockByID(ctx context.Context, id uuid.UUID) (*domain.Task, error)
 		Update(ctx context.Context, t *domain.Task) error
 		List(ctx context.Context, f TaskFilter) ([]*domain.Task, error)
+		Progress(ctx context.Context, visible scope.Set, now time.Time) (*domain.Progress, error)
 		DueForWarn(ctx context.Context, now time.Time, limit int) ([]*domain.Task, error)
 		DueForBreach(ctx context.Context, now time.Time, limit int) ([]*domain.Task, error)
 	}

@@ -43,6 +43,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("DELETE /api/v1/sla-profiles/{id}", authz.SLAManage, h.deleteSLA)
 
 	read("GET /api/v1/tasks", h.listTasks)
+	read("GET /api/v1/tasks/progress", h.taskProgress)
 	read("GET /api/v1/tasks/{id}", h.getTask)
 	write("POST /api/v1/tasks", authz.TaskCreate, h.createTask)
 	write("PUT /api/v1/tasks/{id}", authz.TaskCreate, h.updateTask)

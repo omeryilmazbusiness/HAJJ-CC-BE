@@ -211,6 +211,12 @@ func writeList(w http.ResponseWriter, rows []*domain.Issue, next uuid.UUID) erro
 	return httpx.JSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": ptr(next)})
 }
 
+type contractorResponse struct {
+	ID    uuid.UUID `json:"id"`
+	Name  string    `json:"name"`
+	Phone string    `json:"phone"`
+}
+
 type issueResponse struct {
 	ID                  uuid.UUID            `json:"id"`
 	Number              int64                `json:"number"`
@@ -238,6 +244,7 @@ type issueResponse struct {
 	CampName            string               `json:"camp_name"`
 	TentNumber          *int                 `json:"tent_number"`
 	HeldBy              string               `json:"held_by"`
+	Contractor          *contractorResponse  `json:"contractor"`
 	Log                 []logResponse        `json:"log"`
 	Attachments         []attachmentResponse `json:"attachments"`
 	Recipients          []recipientResponse  `json:"recipients"`
@@ -307,6 +314,9 @@ func mapIssue(iss *domain.Issue) issueResponse {
 		Log:         make([]logResponse, 0, len(iss.Log)),
 		Attachments: make([]attachmentResponse, 0, len(iss.Attachments)),
 		Recipients:  make([]recipientResponse, 0, len(iss.Recipients)),
+	}
+	if c := iss.Contractor; c != nil {
+		resp.Contractor = &contractorResponse{ID: c.ID, Name: c.Name, Phone: c.Phone}
 	}
 	if iss.TentNumber > 0 {
 		resp.TentNumber = &iss.TentNumber

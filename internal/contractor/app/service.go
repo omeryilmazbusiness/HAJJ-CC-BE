@@ -34,6 +34,7 @@ type Service struct {
 	log         audit.Recorder
 	now         func() time.Time
 	newID       func() (uuid.UUID, error)
+	links       FileLinks
 }
 
 type Deps struct {
@@ -312,8 +313,10 @@ func (s *Service) ListDocuments(ctx context.Context, contractorID uuid.UUID) ([]
 			return err
 		}
 		var err error
-		out, err = s.documents.List(ctx, contractorID)
-		return err
+		if out, err = s.documents.List(ctx, contractorID); err != nil {
+			return err
+		}
+		return s.linkPapers(ctx, out)
 	})
 	return out, err
 }
