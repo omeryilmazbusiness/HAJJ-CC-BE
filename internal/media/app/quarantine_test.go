@@ -174,7 +174,7 @@ type memObjects struct {
 
 func newMemObjects() *memObjects { return &memObjects{objects: map[string][]byte{}} }
 
-func (m *memObjects) PresignPutURL(_ context.Context, key, _ string, ttl time.Duration) (app.PresignPut, error) {
+func (m *memObjects) PresignPutURL(_ context.Context, key, _ string, _ int64, ttl time.Duration) (app.PresignPut, error) {
 	return app.PresignPut{URL: "https://objects.test/" + key, ExpiresAt: time.Now().Add(ttl)}, nil
 }
 

@@ -48,6 +48,7 @@ import (
 	pilgrimhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/adapter/http"
 	pilgrimpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/adapter/postgres"
 	pilgrimapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/app"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/alarm"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/kv"
@@ -368,7 +369,8 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		},
 	)
 	// Human classification keeps an append-only history.
-	qmsIssues.WithClassificationLog(qmspg.NewClassificationLog(db)).WithMediaLinks(mediaUploads)
+	qmsIssues.WithClassificationLog(qmspg.NewClassificationLog(db)).WithMediaLinks(mediaUploads).
+		WithReportCaps(qmsapp.ReportCaps(cfg.ReportCaps))
 
 	// --- M9 Contractor Profiles, Contracts, Documents, Portfolio, KPI & Portal ---
 	contractorRepo := contractorpg.NewRepository(db)
@@ -447,13 +449,15 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	satisfaction := satisfactionhttp.NewHandler(rsp, satisfactionapp.NewService(db, satisfactionpg.NewRepository(db),
 		satisfactionscan.Bridge{Sites: scansite.Bridge{Labels: qrLabels}, Sessions: qmsIssues}, time.Now))
 	satisfaction.Register(mux, guards.Tenant, guards.Authenticated)
+	refused := &alarm.Refusals{}
+	publicGuards := []httpx.Middleware{refused.Count}
 	if publicReportLimit != nil {
-		qmsHandler.RegisterPublic(mux, publicReportLimit)
-		satisfaction.RegisterPublic(mux, publicReportLimit)
-	} else {
-		qmsHandler.RegisterPublic(mux)
-		satisfaction.RegisterPublic(mux)
+		publicGuards = append(publicGuards, publicReportLimit)
 	}
+	qmsHandler.RegisterPublic(mux, publicGuards...)
+	satisfaction.RegisterPublic(mux, publicGuards...)
+	// For as long as the process lives.
+	go refused.Watch(context.Background(), alarm.New(log, alarmMail(cfg.Support, mailClient), cfg.QRPublicBaseURL, time.Now), refusedPerMinute, time.Minute, refusedWords)
 
 	// --- identity: user management, which needs to know the tree ---
 	resets := identitypg.NewResetRepository(db)

@@ -41,6 +41,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	auth("GET /api/v1/qms/issues", h.list)
 	auth("GET /api/v1/qms/issues/inbox", h.inbox)
 	auth("GET /api/v1/qms/issues/{id}", h.get)
+	manage("POST /api/v1/qms/issues/screen", h.screen)
 	manage("POST /api/v1/qms/issues/{id}/acknowledge", h.acknowledge)
 	manage("POST /api/v1/qms/issues/{id}/start", h.start)
 	manage("POST /api/v1/qms/issues/{id}/submit", h.review(h.issues.Submit))
@@ -98,7 +99,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 // statusFilter and classificationFilter list the accepted query values.
 func statusFilter(q *httpx.Query) string {
 	return q.OneOf("status", domain.StatusPendingVerification, domain.StatusOpen, domain.StatusAcknowledged,
-		domain.StatusInProgress, domain.StatusBlocked, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, "")
+		domain.StatusInProgress, domain.StatusBlocked, domain.StatusResolved, domain.StatusClosed, domain.StatusRejected, domain.StatusSuspicious, "")
 }
 
 func classificationFilter(q *httpx.Query) string {
@@ -181,6 +182,27 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request, fn func(context
 	return httpx.JSON(w, http.StatusOK, mapIssue(issue))
 }
 
+type screenRequest struct {
+	IDs    []uuid.UUID `json:"ids"`
+	Accept bool        `json:"accept"`
+}
+
+// screen decides about suspicious reports, up to a page of them at once.
+func (h *Handler) screen(w http.ResponseWriter, r *http.Request) error {
+	var req screenRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if len(req.IDs) == 0 || len(req.IDs) > app.MaxPageSize {
+		return domain.ErrIssueInvalid.WithFields(map[string]string{"ids": "must be between 1 and 200 issues"})
+	}
+	done, err := h.issues.Screen(r.Context(), req.IDs, req.Accept)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"decided": done})
+}
+
 type reviewRequest struct {
 	Note   string      `json:"note"`
 	Photos []photoBody `json:"photos"`
@@ -235,6 +257,7 @@ type issueResponse struct {
 	Category            string               `json:"category"`
 	ClassificationState string               `json:"classification_state"`
 	Source              string               `json:"source"`
+	Reports             int                  `json:"reports"`
 	PlaceCode           string               `json:"place_code"`
 	ScopeKind           string               `json:"scope_kind"`
 	SectorID            *uuid.UUID           `json:"sector_id"`
@@ -309,7 +332,7 @@ func mapIssue(iss *domain.Issue) issueResponse {
 		ID: iss.ID, Number: iss.Number, Title: iss.Title, TitleAR: iss.TitleAR, Item: iss.Item, Description: iss.Description,
 		Status: iss.Status, Severity: iss.Severity, EffectiveSeverity: iss.EffectiveSeverity(),
 		Category: iss.Category, ClassificationState: iss.Classification,
-		Source: source, PlaceCode: iss.PlaceCode,
+		Reports: max(iss.Reports, 1), Source: source, PlaceCode: iss.PlaceCode,
 		ScopeKind: string(iss.Path.Kind()), ReportedBy: ptr(iss.ReportedBy), QRLabelID: ptr(iss.QRLabelID),
 		SectorID: ptr(iss.Path.SectorID), RegionID: ptr(iss.Path.RegionID),
 		CampID: ptr(iss.Path.CampID), TentID: ptr(iss.Path.TentID), AssetID: ptr(iss.AssetID),

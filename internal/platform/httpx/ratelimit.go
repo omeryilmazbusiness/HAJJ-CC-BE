@@ -3,6 +3,7 @@ package httpx
 import (
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -116,5 +117,16 @@ func RateLimit(rs *Responder, limiter *RateLimiter, key func(*http.Request) stri
 
 // ByClientIP keys a rate limit on the client address resolved by RequestInfo.
 func ByClientIP(r *http.Request) string {
-	return reqinfo.From(r.Context()).ClientIP
+	return network(reqinfo.From(r.Context()).ClientIP)
+}
+
+// network is the /64 of an IPv6 address: that is what one subscriber gets, who
+// can change the rest at will. An IPv4 address stands for itself.
+func network(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return ip
+	}
+	p, _ := addr.WithZone("").Prefix(64) // 64 bits fit any IPv6 address
+	return p.String()
 }

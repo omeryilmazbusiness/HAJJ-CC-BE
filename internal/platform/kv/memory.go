@@ -16,6 +16,8 @@ type Memory struct {
 	mu   sync.Mutex
 	data map[string]memEntry
 	now  func() time.Time
+	// purged is when expired entries were last thrown away.
+	purged time.Time
 }
 
 // NewMemory builds an in-process KV.
@@ -89,8 +91,16 @@ func (m *Memory) Incr(_ context.Context, key string, ttl time.Duration) (int64, 
 func (m *Memory) Ping(context.Context) error { return nil }
 func (m *Memory) Close() error               { return nil }
 
+// purgeEvery bounds how often everything is looked through: under many requests
+// that would cost more than the requests. Expired entries are never answered with.
+const purgeEvery = 5 * time.Second
+
 func (m *Memory) purgeLocked() {
 	now := m.now()
+	if d := now.Sub(m.purged); d >= 0 && d < purgeEvery {
+		return
+	}
+	m.purged = now
 	for k, e := range m.data {
 		if !e.exp.After(now) {
 			delete(m.data, k)

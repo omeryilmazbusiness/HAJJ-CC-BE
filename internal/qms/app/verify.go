@@ -97,10 +97,15 @@ func (s *Issues) VerifyPending(ctx context.Context, tenantID, issueID uuid.UUID,
 			return err
 		}
 		iss.MarkClassificationManual()
+		if err := s.screen(ctx, iss); err != nil {
+			return err
+		}
 		if err := s.store.Update(ctx, iss); err != nil {
 			return err
 		}
-		s.announce(ctx, iss)
+		if iss.Status == domain.StatusOpen {
+			s.announce(ctx, iss)
+		}
 		if s.log != nil {
 			_ = s.log.Record(ctx, audit.Entry{
 				At: now, Actor: audit.System(),

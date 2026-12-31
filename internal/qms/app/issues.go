@@ -25,6 +25,16 @@ type IssueStore interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error)
 	// LockByID is FindByID that makes other steps on the same issue wait.
 	LockByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error)
+	// FindSame returns the issue that a new report would only repeat, or
+	// domain.ErrIssueNotFound. Reports of the same problem wait for each other from here on.
+	FindSame(ctx context.Context, like *domain.Issue) (*domain.Issue, error)
+	// AddReport counts one more report of an issue; domain.ErrIssueExists when it has arrived before.
+	AddReport(ctx context.Context, r domain.Report) error
+	FindReport(ctx context.Context, id uuid.UUID) (domain.Report, error)
+	DropReport(ctx context.Context, r domain.Report) error
+	// CountPublic returns how many problems were reported with stickers since
+	// then, in the camp and in the company, without suspicious and critical ones.
+	CountPublic(ctx context.Context, campID uuid.UUID, since time.Time) (camp, company int, err error)
 	// List returns a page and the "after" of the next one, or uuid.Nil on the last.
 	List(ctx context.Context, f IssueFilter) ([]*domain.Issue, uuid.UUID, error)
 }
@@ -95,6 +105,7 @@ type Issues struct {
 	bots        BotGuard
 	tempUploads PublicTempUploader
 	sessionCfg  SessionConfig
+	caps        ReportCaps
 }
 
 func NewIssues(
@@ -108,6 +119,31 @@ func NewIssues(
 		tx: tx, store: store, places: places, staff: staff, objects: objects,
 		outbox: outbox, log: log, now: now, newID: uuid.NewV7,
 	}
+}
+
+// ReportCaps are how many new problems an hour pass without a second look. Zero is no cap.
+type ReportCaps struct{ Camp, Company int }
+
+// WithReportCaps sets public reports above the caps apart, as suspicious.
+func (s *Issues) WithReportCaps(caps ReportCaps) *Issues {
+	s.caps = caps
+	return s
+}
+
+// screen sets a verified public report apart when its camp or the company has
+// got more in the last hour than people usually send. It is never dropped.
+func (s *Issues) screen(ctx context.Context, i *domain.Issue) error {
+	if s.caps == (ReportCaps{}) || i.EffectiveSeverity() == domain.SeverityCritical {
+		return nil
+	}
+	camp, company, err := s.store.CountPublic(ctx, i.Path.CampID, s.now().UTC().Add(-time.Hour))
+	if err != nil {
+		return err
+	}
+	if (s.caps.Camp > 0 && i.Path.CampID != uuid.Nil && camp >= s.caps.Camp) || (s.caps.Company > 0 && company >= s.caps.Company) {
+		i.Suspect()
+	}
+	return nil
 }
 
 // WithMediaLinks adds a link to every picture of the issues that are read.

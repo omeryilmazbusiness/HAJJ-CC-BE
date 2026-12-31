@@ -264,7 +264,7 @@ func (m *memAssets) Remove(_ context.Context, tentID uuid.UUID, codes []string) 
 
 type memStore struct{ puts atomic.Int64 }
 
-func (m *memStore) PresignPutURL(context.Context, string, string, time.Duration) (app.PresignPut, error) {
+func (m *memStore) PresignPutURL(context.Context, string, string, int64, time.Duration) (app.PresignPut, error) {
 	return app.PresignPut{}, nil
 }
 func (m *memStore) PresignGetURL(context.Context, string, time.Duration) (app.PresignGet, error) {

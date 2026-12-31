@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,6 +48,38 @@ func (s *Issues) Reject(ctx context.Context, id uuid.UUID) (*domain.Issue, error
 		i.Record(entry, domain.ActionRejected, by, 0, "", now)
 		return nil
 	})
+}
+
+// Screen decides about suspicious reports, many at once: those that are accepted
+// go to the people of the place, the others are rejected. It returns how many it
+// decided; those that somebody else was faster with are left as they are.
+func (s *Issues) Screen(ctx context.Context, ids []uuid.UUID, accept bool) (int, error) {
+	done := 0
+	for _, id := range ids {
+		_, err := s.step(ctx, id, "", func(ctx context.Context, i *domain.Issue, entry uuid.UUID, by domain.Actor, now time.Time) error {
+			if i.Status != domain.StatusSuspicious {
+				return domain.ErrTransition
+			}
+			if !accept {
+				i.Record(entry, domain.ActionRejected, by, 0, "", now)
+				return i.Reject(now)
+			}
+			i.Record(entry, domain.ActionAccepted, by, 0, "", now)
+			if err := i.Accept(now); err != nil {
+				return err
+			}
+			s.announce(ctx, i)
+			return nil
+		})
+		switch {
+		case err == nil:
+			done++
+		case errors.Is(err, domain.ErrTransition), errors.Is(err, domain.ErrIssueNotFound):
+		default:
+			return done, err
+		}
+	}
+	return done, nil
 }
 
 // Submit sends the finished work in for the review of the GPM.

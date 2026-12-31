@@ -51,7 +51,118 @@ func (r *IssueRepository) Insert(ctx context.Context, issue *domain.Issue) error
 	if err != nil {
 		return fmt.Errorf("insert qms issue: %w", err)
 	}
+	if issue.Source == domain.SourceQRPublic {
+		if err := insertReport(ctx, q, domain.Report{ID: issue.ID, TenantID: issue.TenantID, IssueID: issue.ID, LabelID: issue.QRLabelID, CreatedAt: issue.CreatedAt}); err != nil {
+			return err
+		}
+	}
 	return saveChildren(ctx, q, issue)
+}
+
+func insertReport(ctx context.Context, q pg.Querier, r domain.Report) error {
+	_, err := q.Exec(ctx, `INSERT INTO qms_issue_reports (id, tenant_id, issue_id, qr_label_id, created_at) VALUES ($1,$2,$3,$4,$5)`,
+		r.ID, r.TenantID, r.IssueID, r.LabelID, r.CreatedAt)
+	if pg.IsUniqueViolation(err, "qms_issue_reports_pkey") {
+		return domain.ErrIssueExists
+	}
+	if err != nil {
+		return fmt.Errorf("insert qms report: %w", err)
+	}
+	return nil
+}
+
+// FindSame makes reports of the same problem wait for each other, so that two at
+// the same moment do not open two issues.
+func (r *IssueRepository) FindSame(ctx context.Context, like *domain.Issue) (*domain.Issue, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('qms_issues.same:' || $1::text || ':' || $2 || ':' || $3, 0))`,
+		like.QRLabelID, like.Item, like.Title); err != nil {
+		return nil, fmt.Errorf("lock qms report: %w", err)
+	}
+	return scanIssue(q.QueryRow(ctx, `SELECT `+issueColumns+`, number, report_count FROM qms_issues
+		WHERE qr_label_id = $1 AND item = $2 AND title = $3 AND source = 'qr_public'
+			AND status IN ('open', 'acknowledged', 'in_progress', 'blocked', 'suspicious')
+		ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, like.QRLabelID, like.Item, like.Title))
+}
+
+func (r *IssueRepository) AddReport(ctx context.Context, rep domain.Report) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	if err := insertReport(ctx, q, rep); err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, `UPDATE qms_issues SET report_count = report_count + 1, updated_at = greatest(updated_at, $2) WHERE id = $1`, rep.IssueID, rep.CreatedAt); err != nil {
+		return fmt.Errorf("count qms report: %w", err)
+	}
+	return nil
+}
+
+func (r *IssueRepository) FindReport(ctx context.Context, id uuid.UUID) (domain.Report, error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return domain.Report{}, err
+	}
+	var x domain.Report
+	err = q.QueryRow(ctx, `SELECT id, tenant_id, issue_id, qr_label_id, created_at FROM qms_issue_reports WHERE id = $1`, id).
+		Scan(&x.ID, &x.TenantID, &x.IssueID, &x.LabelID, &x.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Report{}, domain.ErrIssueNotFound
+	}
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("find qms report: %w", err)
+	}
+	return x, nil
+}
+
+func (r *IssueRepository) DropReport(ctx context.Context, rep domain.Report) error {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := q.Exec(ctx, `DELETE FROM qms_issue_reports WHERE id = $1`, rep.ID)
+	if err == nil && tag.RowsAffected() > 0 {
+		_, err = q.Exec(ctx, `UPDATE qms_issues SET report_count = report_count - 1, updated_at = now() WHERE id = $1`, rep.IssueID)
+	}
+	if err != nil {
+		return fmt.Errorf("drop qms report: %w", err)
+	}
+	return nil
+}
+
+func (r *IssueRepository) CountPublic(ctx context.Context, campID uuid.UUID, since time.Time) (camp, company int, err error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	// The same condition as the index qms_issues_public_recent_idx.
+	err = q.QueryRow(ctx, `SELECT count(*) FILTER (WHERE camp_id = $1), count(*) FROM qms_issues
+		WHERE created_at > $2 AND source = 'qr_public' AND severity <> 'critical' AND status NOT IN ('pending_verification', 'suspicious')`,
+		nullUUID(campID), since).Scan(&camp, &company)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count public qms issues: %w", err)
+	}
+	return camp, company, nil
+}
+
+// Pressure is what the alarms look at: the public reports since then, how many
+// suspicious ones wait, and since when the oldest unchecked picture is due.
+func (r *IssueRepository) Pressure(ctx context.Context, since time.Time) (reports, suspicious int, oldest *time.Time, err error) {
+	q, err := r.db.TenantQuerier(ctx)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	err = q.QueryRow(ctx, `SELECT (SELECT count(*) FROM qms_issue_reports WHERE created_at > $1),
+		(SELECT count(*) FROM qms_issues WHERE status = 'suspicious'),
+		(SELECT min(created_at) FROM qms_issues WHERE status = 'pending_verification')`, since).Scan(&reports, &suspicious, &oldest)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("pressure of public reports: %w", err)
+	}
+	return reports, suspicious, oldest, nil
 }
 
 // saveChildren adds what is new to the issue. Nothing of it is ever changed or taken away.
@@ -134,7 +245,7 @@ func (r *IssueRepository) ListPendingVerification(ctx context.Context, now time.
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT `+issueColumns+`, number FROM qms_issues
+	rows, err := q.Query(ctx, `SELECT `+issueColumns+`, number, report_count FROM qms_issues
 		WHERE status=$1 AND (verify_next_at IS NULL OR verify_next_at <= $2)
 		ORDER BY created_at ASC, id ASC LIMIT $3`,
 		domain.StatusPendingVerification, now.UTC(), limit)
@@ -162,7 +273,7 @@ func (r *IssueRepository) find(ctx context.Context, id uuid.UUID, lock string) (
 	if err != nil {
 		return nil, err
 	}
-	issue, err := scanIssue(q.QueryRow(ctx, `SELECT `+issueColumns+`, number FROM qms_issues WHERE id=$1`+lock, id))
+	issue, err := scanIssue(q.QueryRow(ctx, `SELECT `+issueColumns+`, number, report_count FROM qms_issues WHERE id=$1`+lock, id))
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +293,9 @@ func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domai
 	}
 	if f.Status != "" {
 		where += " AND i.status = " + arg(f.Status)
+	} else {
+		// They wait apart, and are shown only to those who ask for them.
+		where += " AND i.status <> 'suspicious'"
 	}
 	if f.Classification != "" {
 		where += " AND i.classification_state = " + arg(f.Classification)
@@ -209,7 +323,7 @@ func (r *IssueRepository) List(ctx context.Context, f app.IssueFilter) ([]*domai
 	if limit <= 0 {
 		limit = app.DefaultPageSize
 	}
-	rows, err := q.Query(ctx, `SELECT `+issueColumns+`, number FROM qms_issues i `+where+`
+	rows, err := q.Query(ctx, `SELECT `+issueColumns+`, number, report_count FROM qms_issues i `+where+`
 		ORDER BY i.created_at DESC, i.id DESC LIMIT `+arg(limit+1), args...)
 	if err != nil {
 		return nil, uuid.Nil, fmt.Errorf("list qms issues: %w", err)
@@ -321,7 +435,7 @@ func scanIssue(row scannable) (*domain.Issue, error) {
 		&sector, &region, &camp, &tent, &asset, &iss.PlaceCode, &reporter, &label, &task,
 		&iss.Category, &iss.Classification,
 		&iss.VerifyAttempts, &verifyNext,
-		&iss.CreatedAt, &iss.UpdatedAt, &ack, &resolved, &closed, &iss.HeldBy, &iss.Number,
+		&iss.CreatedAt, &iss.UpdatedAt, &ack, &resolved, &closed, &iss.HeldBy, &iss.Number, &iss.Reports,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrIssueNotFound

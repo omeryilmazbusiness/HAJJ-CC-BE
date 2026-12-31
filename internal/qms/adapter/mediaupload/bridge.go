@@ -18,8 +18,8 @@ import (
 type Bridge struct{ Uploads *mediaapp.Uploads }
 
 // PresignTemp issues a quarantine key bound to the report session.
-func (b Bridge) PresignTemp(ctx context.Context, tenantID, sessionID uuid.UUID, contentType string, ttl time.Duration) (*app.PublicPresignResult, error) {
-	out, err := b.Uploads.PresignTempPhoto(ctx, tenantID, sessionID, contentType, ttl)
+func (b Bridge) PresignTemp(ctx context.Context, tenantID, sessionID uuid.UUID, contentType string, size int64, ttl time.Duration) (*app.PublicPresignResult, error) {
+	out, err := b.Uploads.PresignTempPhoto(ctx, tenantID, sessionID, contentType, size, ttl)
 	if err != nil {
 		return nil, err
 	}

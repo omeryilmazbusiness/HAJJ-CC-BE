@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -44,7 +45,7 @@ func NewS3(cfg Config) (*S3, error) {
 	return &S3{client: client, presigner: s3.NewPresignClient(client), bucket: cfg.Bucket}, nil
 }
 
-func (s *S3) PresignPutURL(ctx context.Context, key, contentType string, ttl time.Duration) (PresignPut, error) {
+func (s *S3) PresignPutURL(ctx context.Context, key, contentType string, size int64, ttl time.Duration) (PresignPut, error) {
 	if ttl <= 0 {
 		ttl = 15 * time.Minute
 	}
@@ -56,6 +57,10 @@ func (s *S3) PresignPutURL(ctx context.Context, key, contentType string, ttl tim
 	if contentType != "" {
 		in.ContentType = aws.String(contentType)
 		headers["Content-Type"] = contentType
+	}
+	if size > 0 {
+		// Part of the signature. Browsers send the header by themselves.
+		in.ContentLength = aws.Int64(size)
 	}
 	out, err := s.presigner.PresignPutObject(ctx, in, s3.WithPresignExpires(ttl))
 	if err != nil {
@@ -186,45 +191,79 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// DeleteOlderThan removes up to limit objects under prefix whose LastModified
-// timestamp is before cutoff. Used by the worker to reclaim expired quarantine
-// uploads without requiring per-tenant S3 lifecycle rules.
-func (s *S3) DeleteOlderThan(ctx context.Context, prefix string, cutoff time.Time, limit int) (int, error) {
-	if limit <= 0 {
-		limit = 200
-	}
+// Sweep is what DeleteOlderThan did and what it left.
+type Sweep struct {
+	Deleted   int
+	Kept      int
+	KeptBytes int64
+}
+
+// sweepers is how many objects are deleted at the same time.
+const sweepers = 16
+
+// DeleteOlderThan removes the objects under prefix whose LastModified timestamp
+// is before cutoff, up to limit of them. Used by the worker to reclaim expired
+// quarantine uploads without requiring per-tenant S3 lifecycle rules.
+func (s *S3) DeleteOlderThan(ctx context.Context, prefix string, cutoff time.Time, limit int) (Sweep, error) {
 	var (
-		deleted int
-		token   *string
+		out   Sweep
+		pages = s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(prefix)})
 	)
-	for deleted < limit {
-		out, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-			Bucket:            aws.String(s.bucket),
-			Prefix:            aws.String(prefix),
-			ContinuationToken: token,
-			MaxKeys:           aws.Int32(int32(min(limit-deleted, 1000))),
-		})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
 		if err != nil {
-			return deleted, fmt.Errorf("list objects %q: %w", prefix, err)
+			return out, fmt.Errorf("list objects %q: %w", prefix, err)
 		}
-		for _, obj := range out.Contents {
-			if obj.Key == nil || obj.LastModified == nil || !obj.LastModified.Before(cutoff) {
+		var old []string
+		for _, obj := range page.Contents {
+			if obj.Key == nil {
 				continue
 			}
-			if err := s.Delete(ctx, *obj.Key); err != nil {
-				return deleted, err
+			if obj.LastModified == nil || !obj.LastModified.Before(cutoff) || out.Deleted+len(old) >= limit {
+				out.Kept++
+				out.KeptBytes += aws.ToInt64(obj.Size)
+				continue
 			}
-			deleted++
-			if deleted >= limit {
-				break
-			}
+			old = append(old, *obj.Key)
 		}
-		if out.IsTruncated == nil || !*out.IsTruncated || out.NextContinuationToken == nil {
-			break
+		n, err := s.deleteAll(ctx, old)
+		out.Deleted += n
+		if err != nil {
+			return out, err
 		}
-		token = out.NextContinuationToken
 	}
-	return deleted, nil
+	return out, nil
+}
+
+// deleteAll returns how many it deleted, and the first error.
+func (s *S3) deleteAll(ctx context.Context, keys []string) (int, error) {
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		done int
+		fail error
+		next = make(chan string)
+	)
+	for range min(sweepers, len(keys)) {
+		wg.Go(func() {
+			for key := range next {
+				err := s.Delete(ctx, key)
+				mu.Lock()
+				if err == nil {
+					done++
+				} else if fail == nil {
+					fail = err
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	for _, key := range keys {
+		next <- key
+	}
+	close(next)
+	wg.Wait()
+	return done, fail
 }
 
 func isNotFound(err error) bool {

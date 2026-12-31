@@ -37,7 +37,7 @@ type PutRequest struct {
 
 // Store is the object-storage port for media use cases.
 type Store interface {
-	PresignPutURL(ctx context.Context, key, contentType string, ttl time.Duration) (PresignPut, error)
+	PresignPutURL(ctx context.Context, key, contentType string, size int64, ttl time.Duration) (PresignPut, error)
 	PresignGetURL(ctx context.Context, key string, ttl time.Duration) (PresignGet, error)
 	Head(ctx context.Context, key string) (exists bool, contentType string, size int64, err error)
 	Put(ctx context.Context, req PutRequest) error
@@ -154,7 +154,7 @@ func (s *Uploads) PresignUpload(ctx context.Context, cmd PresignUploadCommand) (
 		})
 	}
 
-	put, err := s.store.PresignPutURL(ctx, key, ct, s.uploadTTL)
+	put, err := s.store.PresignPutURL(ctx, key, ct, 0, s.uploadTTL)
 	if err != nil {
 		return nil, err
 	}

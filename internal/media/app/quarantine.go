@@ -28,8 +28,9 @@ const (
 )
 
 // PresignTempPhoto issues a short-lived quarantine PUT for anonymous QR upload.
+// The link takes a file of exactly this size.
 func (s *Uploads) PresignTempPhoto(
-	ctx context.Context, tenantID, sessionID uuid.UUID, contentType string, ttl time.Duration,
+	ctx context.Context, tenantID, sessionID uuid.UUID, contentType string, size int64, ttl time.Duration,
 ) (*PresignUploadResult, error) {
 	if tenantID == uuid.Nil || sessionID == uuid.Nil {
 		return nil, domain.ErrUploadInvalid
@@ -54,7 +55,7 @@ func (s *Uploads) PresignTempPhoto(
 		return nil, err
 	}
 	key := domain.TempPhotoKey(tenantID, sessionID, id, ct)
-	put, err := s.store.PresignPutURL(ctx, key, ct, ttl)
+	put, err := s.store.PresignPutURL(ctx, key, ct, size, ttl)
 	if err != nil {
 		return nil, err
 	}
