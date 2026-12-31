@@ -1,10 +1,12 @@
 package httpx
 
 import (
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/reqinfo"
 )
@@ -20,14 +22,52 @@ const maxUserAgentLength = 256
 // header is ignored altogether.
 type ClientIPResolver struct {
 	trusted []netip.Prefix
+	log     *slog.Logger
+	once    sync.Once
 }
 
 func NewClientIPResolver(trustedProxies []netip.Prefix) *ClientIPResolver {
 	return &ClientIPResolver{trusted: trustedProxies}
 }
 
+// WithLog says once, at the first request that came through a proxy, whether
+// the limits see the clients or only the proxy. Without TRUSTED_PROXIES all
+// clients of a proxy share one limit, and nothing else would tell. No client
+// address is logged, only that of the proxy.
+func (c *ClientIPResolver) WithLog(log *slog.Logger) *ClientIPResolver {
+	c.log = log
+	return c
+}
+
+func (c *ClientIPResolver) report(r *http.Request, resolved string) {
+	if c.log == nil || r.Header.Get("X-Forwarded-For") == "" {
+		return
+	}
+	c.once.Do(func() {
+		peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if addr, err := netip.ParseAddr(resolved); err == nil && public(addr) {
+			c.log.Info("rate limits see the client addresses", slog.String("proxy", peer))
+			return
+		}
+		c.log.Warn("rate limits see only the proxy: add its network to TRUSTED_PROXIES", slog.String("proxy", peer))
+	})
+}
+
+// shared is the carrier network (RFC 6598) that platforms use inside.
+var shared = netip.MustParsePrefix("100.64.0.0/10")
+
+func public(addr netip.Addr) bool {
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !shared.Contains(addr)
+}
+
 // Resolve returns the client address, or "" if the peer address is unusable.
 func (c *ClientIPResolver) Resolve(r *http.Request) string {
+	resolved := c.resolve(r)
+	c.report(r, resolved)
+	return resolved
+}
+
+func (c *ClientIPResolver) resolve(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr

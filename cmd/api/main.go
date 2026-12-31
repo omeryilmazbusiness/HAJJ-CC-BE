@@ -565,7 +565,7 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 		httpx.RequestID(),
 		httpx.AccessLog(log),
 		httpx.Recover(log),
-		httpx.RequestInfo(httpx.NewClientIPResolver(cfg.TrustedProxies)),
+		httpx.RequestInfo(httpx.NewClientIPResolver(cfg.TrustedProxies).WithLog(log)),
 		// CORS runs before the limits so that a refusal still carries the
 		// headers a browser needs to show it to the calling page.
 		httpx.CORS(cors),
