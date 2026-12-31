@@ -4747,7 +4747,8 @@ paths:
         Requires `X-QR-Session` (or `qr_session` cookie). Issues a short-lived
         pre-signed PUT under `media/temp/`. Errors: `qms_session_required`,
         `qms_session_invalid`, `media_content_type_invalid`, `media_store_disabled`,
-        `qms_public_rate_limited`.
+        `qms_issue_invalid`, `qms_photo_too_large`, `qms_public_rate_limited`. A session gets
+        three links for photos and one for a video, then `qms_too_many_uploads`.
       security: []
       parameters:
         - name: X-QR-Session
@@ -4760,9 +4761,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [content_type]
+              required: [content_type, size]
               properties:
                 content_type: { type: string, example: image/jpeg }
+                size: { type: integer, format: int64, minimum: 1, description: "Bytes of the file. The link takes a file of exactly this size: at most 8 MiB for a photo and 60 MiB for a video." }
       responses:
         "200":
           description: Presigned PUT details.
@@ -4770,7 +4772,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PublicQRPhotoPresign" }
         "400":
-          description: "`media_content_type_invalid`."
+          description: "`media_content_type_invalid`, `qms_issue_invalid` or `qms_photo_too_large`."
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -4979,6 +4981,9 @@ paths:
         needs nothing else and is `open` at once. Any other problem needs up to three
         photos and one short video: the quarantine keys are checked and the report is
         `pending_verification` until the worker has verified them.
+        A ready issue that is open already for the same tent or thing is counted there
+        (`reports`) and opens no second issue. Above the hourly cap of the camp or the company
+        a report that is not critical waits as `suspicious`; the receipt does not say so.
         A client that sends its own `id` can send again after a lost answer:
         `qms_issue_exists` then says that the first try arrived. Other
         Errors: `qms_session_required`, `qms_session_invalid`, `qms_issue_invalid`,
@@ -5186,6 +5191,7 @@ paths:
       summary: List QMS issues
       description: |
         Defaults to the caller's own reports when they lack subtree read/manage.
+        Suspicious reports are left out unless `status=suspicious` asks for them.
         `mine=true` forces reporter filter. Errors: `out_of_scope`.
       parameters:
         - $ref: "#/components/parameters/Tenant"
@@ -5193,7 +5199,7 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - name: status
           in: query
-          schema: { type: string, enum: [open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
+          schema: { type: string, enum: [open, acknowledged, in_progress, blocked, resolved, closed, rejected, suspicious] }
         - name: classification
           in: query
           schema: { type: string, enum: [none, manual, reviewed] }
@@ -5273,7 +5279,7 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - name: status
           in: query
-          schema: { type: string, enum: [open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
+          schema: { type: string, enum: [open, acknowledged, in_progress, blocked, resolved, closed, rejected, suspicious] }
         - name: classification
           in: query
           schema: { type: string, enum: [none, manual, reviewed] }
@@ -5321,6 +5327,51 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/qms/issues/screen:
+    post:
+      tags: [QMS]
+      operationId: screenQMSIssues
+      summary: Decide about suspicious reports
+      description: |
+        Requires `qms.issue.manage`. Accepted reports are open from then on and go to the
+        people of the place, the others are rejected. Issues that are not suspicious any more are
+        left as they are. Errors: `qms_issue_invalid`, `out_of_scope`.
+      parameters:
+        - $ref: "#/components/parameters/Tenant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, accept]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+                accept: { type: boolean }
+      responses:
+        "200":
+          description: How many were decided.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decided]
+                properties:
+                  decided: { type: integer }
+        "400":
+          description: "`qms_issue_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TenantNotFound"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -9427,7 +9478,7 @@ components:
               content_type: { type: string }
     QMSIssue:
       type: object
-      required: [id, number, title, title_ar, item, description, status, severity, effective_severity, category, source, place_code, region_name, country_code, camp_name, tent_number, held_by, contractor, log, attachments, recipients, created_at, updated_at]
+      required: [id, number, title, title_ar, item, description, status, severity, effective_severity, category, source, reports, place_code, region_name, country_code, camp_name, tent_number, held_by, contractor, log, attachments, recipients, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         number: { type: integer, format: int64, description: Short number of the issue in this company. }
@@ -9435,9 +9486,10 @@ components:
         title_ar: { type: string, description: Set when the title comes from a ready issue. }
         item: { type: string, description: "The reported thing, one of the ready issue items; empty when it is about a place." }
         description: { type: string }
-        status: { type: string, enum: [pending_verification, open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
+        status: { type: string, enum: [pending_verification, suspicious, open, acknowledged, in_progress, blocked, resolved, closed, rejected] }
         severity: { type: string, enum: [low, normal, high, critical] }
         source: { type: string, enum: [staff, qr_public] }
+        reports: { type: integer, minimum: 1, description: How many times the same problem was reported. }
         place_code: { type: string }
         scope_kind: { type: string }
         sector_id: { type: [string, "null"], format: uuid }
@@ -9468,7 +9520,7 @@ components:
             required: [id, action, by_id, by_name, by_role, round, note, created_at]
             properties:
               id: { type: string, format: uuid }
-              action: { type: string, enum: [acknowledged, started, submitted, returned, approved, blocked, rejected] }
+              action: { type: string, enum: [acknowledged, started, submitted, returned, approved, blocked, rejected, accepted] }
               by_id: { type: string, format: uuid }
               by_name: { type: string }
               by_role: { type: string, enum: [manager, region_supervisor, sector_gm, gpm] }

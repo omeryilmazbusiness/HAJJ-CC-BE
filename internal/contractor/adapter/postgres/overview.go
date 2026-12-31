@@ -38,7 +38,7 @@ func (r *Repository) Overview(ctx context.Context, now time.Time) ([]domain.Over
 				count(*) FILTER (WHERE i.status IN ('resolved', 'closed')) AS resolved,
 				(avg(extract(epoch FROM i.resolved_at - i.created_at)) FILTER (WHERE i.resolved_at IS NOT NULL) / 3600)::float8 AS hours
 			FROM qms_issues i JOIN tent_components tc ON tc.tenant_id = i.tenant_id AND tc.tent_id = i.tent_id AND tc.component = tent_component_of(i.item)
-			WHERE i.status <> 'pending_verification' GROUP BY tc.contractor_id
+			WHERE i.status NOT IN ('pending_verification', 'suspicious') GROUP BY tc.contractor_id
 		)
 		SELECT c.id, c.name, c.status, c.tenant_id,
 			coalesce(p.legal_name, ''), coalesce(p.registration_no, ''), coalesce(p.tax_id, ''), coalesce(p.contact_name, ''),

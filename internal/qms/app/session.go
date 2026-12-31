@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/bits"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ const (
 	proofUsedPrefix  = "qms:pow:used:"
 	proofQRPrefix    = "qms:pow:qr:"
 	proofIPPrefix    = "qms:pow:ip:"
+	busyIPPrefix     = "qms:pow:busy:"
+	uploadsPrefix    = "qms:up:"
 	defaultSessTTL   = 8 * time.Minute
 	// proofTTL outlives every challenge.
 	proofTTL = 15 * time.Minute
@@ -29,6 +32,12 @@ const (
 	// address, which a whole camp may share. Above that the work doubles with
 	// each doubling.
 	calmQR, calmIP = 10, 60
+	// The same for the sessions that an address has opened in the last hour. High,
+	// because a mobile network puts thousands of phones behind one address.
+	calmHour = 600
+	// ownShare is how much of a sticker's minute an address can always use, however
+	// busy others keep the sticker: some four reports.
+	ownShare = 8
 )
 
 // ErrKVMiss is returned by OneTimeStore when a key is absent or expired.
@@ -85,7 +94,7 @@ func (c SessionConfig) withDefaults() SessionConfig {
 
 // PublicTempUploader issues quarantine keys bound to a session id.
 type PublicTempUploader interface {
-	PresignTemp(ctx context.Context, tenantID, sessionID uuid.UUID, contentType string, ttl time.Duration) (*PublicPresignResult, error)
+	PresignTemp(ctx context.Context, tenantID, sessionID uuid.UUID, contentType string, size int64, ttl time.Duration) (*PublicPresignResult, error)
 	EnsureTemp(ctx context.Context, tenantID uuid.UUID, objectKey string, maxBytes int64) error
 	CheckTempKey(tenantID uuid.UUID, objectKey string) error
 }
@@ -137,6 +146,12 @@ func (s *Issues) ReportChallenge(ctx context.Context, qrToken, clientIP string) 
 			return "", err
 		}
 		extra = max(extra, doublings(n, calmIP))
+		busy, err := s.kv.Get(ctx, busyIPPrefix+ip)
+		if err != nil && !errors.Is(err, ErrKVMiss) {
+			return "", err
+		}
+		sent, _ := strconv.ParseInt(busy, 10, 64)
+		extra = max(extra, doublings(sent+1, calmHour))
 	}
 	return s.bots.Challenge(qrToken, extra)
 }
@@ -171,13 +186,18 @@ func (s *Issues) OpenReportSession(ctx context.Context, qrToken, proof, strictCo
 	if err != nil {
 		return nil, err
 	}
-	if err := s.enforcePublicLimits(ctx, clientIP, qrToken); err != nil {
+	share, err := s.enforcePublicLimits(ctx, clientIP, qrToken)
+	if err != nil {
 		return nil, err
 	}
 	if s.bots != nil {
 		if err := s.useProof(ctx, qrToken, proof); err != nil {
 			return nil, err
 		}
+	}
+	// Only now: whoever has not done the work must not use up the sticker for others.
+	if err := s.countSession(ctx, clientIP, qrToken, share); err != nil {
+		return nil, err
 	}
 	if site.AccessMode == "strict" {
 		want := strings.TrimSpace(site.StrictCode)
@@ -268,27 +288,40 @@ func (s *Issues) loadSession(ctx context.Context, sessionToken string) (*ReportS
 	return &sess, nil
 }
 
-func (s *Issues) enforcePublicLimits(ctx context.Context, ip, qrToken string) error {
+// enforcePublicLimits limits what one address does with one sticker, and returns
+// how much it has done with it in this minute.
+func (s *Issues) enforcePublicLimits(ctx context.Context, ip, qrToken string) (int, error) {
 	if s.kv == nil {
-		return nil
+		return 0, nil
 	}
 	ip = strings.TrimSpace(ip)
-	qrToken = strings.TrimSpace(qrToken)
-	ttl := time.Minute
-	if ip != "" {
-		n, err := s.kv.Incr(ctx, rlIPQRPrefix+ip+":"+qrToken, ttl)
-		if err != nil {
+	if ip == "" {
+		return 0, nil
+	}
+	n, err := s.kv.Incr(ctx, rlIPQRPrefix+ip+":"+strings.TrimSpace(qrToken), time.Minute)
+	if err != nil {
+		return 0, err
+	}
+	if int(n) > s.sessionCfg.IPQRLimit {
+		return int(n), domain.ErrRateLimitedPublic
+	}
+	return int(n), nil
+}
+
+// countSession limits the sessions of one sticker over all addresses. Above the
+// limit only those are refused that have sent much themselves, so nobody can
+// lock a sticker for the people who stand in front of it.
+func (s *Issues) countSession(ctx context.Context, ip, qrToken string, share int) error {
+	if ip = strings.TrimSpace(ip); ip != "" {
+		if _, err := s.kv.Incr(ctx, busyIPPrefix+ip, time.Hour); err != nil {
 			return err
 		}
-		if int(n) > s.sessionCfg.IPQRLimit {
-			return domain.ErrRateLimitedPublic
-		}
 	}
-	n, err := s.kv.Incr(ctx, rlQRPrefix+qrToken, ttl)
+	n, err := s.kv.Incr(ctx, rlQRPrefix+strings.TrimSpace(qrToken), time.Minute)
 	if err != nil {
 		return err
 	}
-	if int(n) > s.sessionCfg.QRGlobalLimit {
+	if int(n) > s.sessionCfg.QRGlobalLimit && share > ownShare {
 		return domain.ErrRateLimitedPublic
 	}
 	return nil

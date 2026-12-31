@@ -35,7 +35,7 @@ type PresignGet struct {
 type Store interface {
 	// PresignPutURL returns a URL the browser or mobile app can PUT the
 	// bytes to directly. The API never sees the file body.
-	PresignPutURL(ctx context.Context, key, contentType string, ttl time.Duration) (PresignPut, error)
+	PresignPutURL(ctx context.Context, key, contentType string, size int64, ttl time.Duration) (PresignPut, error)
 	// PresignGetURL returns a URL that downloads one object.
 	PresignGetURL(ctx context.Context, key string, ttl time.Duration) (PresignGet, error)
 	// Head reports whether an object exists and its content type / size.

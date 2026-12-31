@@ -18,6 +18,7 @@ import (
 	auditpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/audit/adapter/postgres"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
 	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/alarm"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/pg"
@@ -35,7 +36,10 @@ const verifyBatch = 25
 const quarantineTTL = 24 * time.Hour
 
 // sweepEvery bounds how often the worker scans S3 for expired quarantine uploads.
-const sweepEvery = time.Hour
+const sweepEvery = 10 * time.Minute
+
+// sweepLimit bounds how many expired uploads of one tenant go at once.
+const sweepLimit = 20_000
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -69,11 +73,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	escalator := workapp.NewEscalator(db, tasks, outbox, auditLog, time.Now)
 
 	issuesRepo := qmspg.NewIssueRepository(db)
-	qms := qmsapp.NewIssues(db, issuesRepo, nil, nil, nil, qmspg.NewOutbox(db), auditLog, time.Now)
+	qms := qmsapp.NewIssues(db, issuesRepo, nil, nil, nil, qmspg.NewOutbox(db), auditLog, time.Now).
+		WithReportCaps(qmsapp.ReportCaps(cfg.ReportCaps))
 
 	w := &worker{
 		db: db, pool: pool, escalator: escalator, outbox: outbox,
-		qms: qms, issues: issuesRepo, log: log,
+		qms: qms, issues: issuesRepo, log: log, bell: newBell(cfg, log),
 	}
 
 	if cfg.ObjectStore.Enabled() {
@@ -124,6 +129,8 @@ type worker struct {
 	sweeper   *objectstore.S3
 	lastSweep time.Time
 	log       *slog.Logger
+	bell      *alarm.Bell
+	ticks     int
 }
 
 func (w *worker) tick(ctx context.Context) error {
@@ -132,8 +139,13 @@ func (w *worker) tick(ctx context.Context) error {
 		return err
 	}
 	sweep := w.sweeper != nil && time.Since(w.lastSweep) >= sweepEvery
+	watch := w.ticks%watchTicks == 0
+	w.ticks++
 	for _, tenantID := range tenants {
 		w.processTenant(ctx, tenantID, sweep)
+		if watch {
+			w.watch(ctx, tenantID)
+		}
 	}
 	if sweep {
 		w.lastSweep = time.Now().UTC()
@@ -161,11 +173,14 @@ func (w *worker) processTenant(ctx context.Context, tenantID uuid.UUID, sweep bo
 
 	if sweep {
 		prefix := "tenants/" + tenantID.String() + "/media/temp/"
-		deleted, err := w.sweeper.DeleteOlderThan(ctx, prefix, time.Now().UTC().Add(-quarantineTTL), 200)
+		swept, err := w.sweeper.DeleteOlderThan(ctx, prefix, time.Now().UTC().Add(-quarantineTTL), sweepLimit)
 		if err != nil {
 			w.log.Error("quarantine sweep failed", id, slog.String("error", err.Error()))
-		} else if deleted > 0 {
-			w.log.Info("quarantine sweep", id, slog.Int("deleted", deleted))
+		} else {
+			if swept.Deleted > 0 {
+				w.log.Info("quarantine sweep", id, slog.Int("deleted", swept.Deleted))
+			}
+			w.watchStorage(ctx, tenantID, swept.Kept, swept.KeptBytes)
 		}
 	}
 

@@ -418,7 +418,7 @@ func (r *Repository) KPI(ctx context.Context, contractorID uuid.UUID, now time.T
 		COUNT(*) FILTER (WHERE i.status IN ('open', 'acknowledged', 'in_progress', 'blocked') AND COALESCE(NULLIF(i.triage_severity,''), i.severity) = 'critical'),
 		AVG(EXTRACT(EPOCH FROM (i.resolved_at - i.created_at)) / 3600.0) FILTER (WHERE i.resolved_at IS NOT NULL)
 		FROM qms_issues i
-		WHERE i.status <> 'pending_verification'
+		WHERE i.status NOT IN ('pending_verification', 'suspicious')
 		  AND `+issueOfContractor,
 		contractorID).Scan(&kpi.TotalIssues, &kpi.OpenIssues, &kpi.ResolvedIssues, &kpi.CriticalOpenIssues, &kpi.AvgResolutionHours); err != nil {
 		return domain.KPI{}, fmt.Errorf("kpi issues: %w", err)
@@ -432,7 +432,7 @@ func (r *Repository) PortalIssues(ctx context.Context, contractorID uuid.UUID, s
 		return nil, err
 	}
 	args := []any{contractorID}
-	where := `WHERE i.status <> 'pending_verification'
+	where := `WHERE i.status NOT IN ('pending_verification', 'suspicious')
 		AND ` + issueOfContractor
 	if status != "" {
 		args = append(args, status)

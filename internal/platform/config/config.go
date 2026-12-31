@@ -74,6 +74,8 @@ type Config struct {
 	// PublicUploadTTL is the quarantine pre-signed PUT lifetime.
 	PublicUploadTTL time.Duration
 
+	ReportCaps ReportCaps
+
 	// Support is where the messages of Settings > Support go.
 	Support Support
 
@@ -198,13 +200,7 @@ func Load(getenv func(string) string) (Config, error) {
 			PreviousSigningKey:    getenv("AUTH_SIGNING_KEY_PREVIOUS"),
 			PasswordResetDelivery: strings.ToLower(strings.TrimSpace(getenv("PASSWORD_RESET_DELIVERY"))),
 		},
-		Support: Support{
-			To:                strings.TrimSpace(getenv("SUPPORT_EMAIL_TO")),
-			GmailClientID:     strings.TrimSpace(getenv("GMAIL_CLIENT_ID")),
-			GmailClientSecret: strings.TrimSpace(getenv("GMAIL_CLIENT_SECRET")),
-			GmailRefreshToken: strings.TrimSpace(getenv("GMAIL_REFRESH_TOKEN")),
-			GmailURL:          strings.TrimSpace(getenv("GMAIL_URL")),
-		},
+		Support: supportFromEnv(getenv),
 		Weather: Weather{
 			Contact: strings.TrimSpace(getenv("WEATHER_CONTACT")),
 			URL:     strings.TrimSpace(getenv("WEATHER_API_URL")),
@@ -291,6 +287,8 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg.ObjectStore = objectStoreFromEnv(getenv, cfg.Env, fail)
 
+	cfg.ReportCaps = reportCapsFromEnv(getenv, fail)
+
 	if to := cfg.Support.To; to != "" {
 		if _, err := mail.ParseAddress(to); err != nil {
 			fail("SUPPORT_EMAIL_TO must be an email address")
@@ -316,7 +314,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.RateLimitAPIPerMinute, err = parseInt(getenv("RATE_LIMIT_API_PER_MINUTE"), 1200); err != nil || cfg.RateLimitAPIPerMinute < 0 {
 		fail("RATE_LIMIT_API_PER_MINUTE must be a non-negative integer")
 	}
-	if cfg.RateLimitPublicReportPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE"), 120); err != nil || cfg.RateLimitPublicReportPerMinute < 0 {
+	if cfg.RateLimitPublicReportPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE"), 600); err != nil || cfg.RateLimitPublicReportPerMinute < 0 {
 		fail("RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE must be a non-negative integer")
 	}
 	if cfg.RateLimitPublicIPQRPerMinute, err = parseInt(getenv("RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE"), 40); err != nil || cfg.RateLimitPublicIPQRPerMinute < 0 {
@@ -350,6 +348,11 @@ type Worker struct {
 	DBMaxConns  int32
 	ObjectStore ObjectStore
 	Interval    time.Duration
+	ReportCaps  ReportCaps
+	// Support is the account and the inbox of the alarms.
+	Support Support
+	// Site is the address of the web app, named in the alarms.
+	Site string
 }
 
 // LoadWorker reads the worker's configuration and reports every problem at once.
@@ -360,7 +363,10 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	w := Worker{
 		Env:         orDefault(getenv("APP_ENV"), EnvDevelopment),
 		DatabaseURL: getenv("DATABASE_URL"),
+		Support:     supportFromEnv(getenv),
+		Site:        strings.TrimRight(strings.TrimSpace(getenv("QR_PUBLIC_BASE_URL")), "/"),
 	}
+	w.ReportCaps = reportCapsFromEnv(getenv, fail)
 	if w.DatabaseURL == "" {
 		fail("DATABASE_URL is required")
 	}
@@ -377,6 +383,32 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		return Worker{}, fmt.Errorf("invalid worker configuration: %w", errors.Join(errs...))
 	}
 	return w, nil
+}
+
+func supportFromEnv(getenv func(string) string) Support {
+	return Support{
+		To:                strings.TrimSpace(getenv("SUPPORT_EMAIL_TO")),
+		GmailClientID:     strings.TrimSpace(getenv("GMAIL_CLIENT_ID")),
+		GmailClientSecret: strings.TrimSpace(getenv("GMAIL_CLIENT_SECRET")),
+		GmailRefreshToken: strings.TrimSpace(getenv("GMAIL_REFRESH_TOKEN")),
+		GmailURL:          strings.TrimSpace(getenv("GMAIL_URL")),
+	}
+}
+
+// ReportCaps are how many new problems an hour may be reported with stickers
+// before further ones wait apart as suspicious. Zero is no cap.
+type ReportCaps struct{ Camp, Company int }
+
+func reportCapsFromEnv(getenv func(string) string, fail func(string, ...any)) ReportCaps {
+	var c ReportCaps
+	var err error
+	if c.Camp, err = parseInt(getenv("PUBLIC_REPORTS_PER_CAMP_HOUR"), 100); err != nil || c.Camp < 0 {
+		fail("PUBLIC_REPORTS_PER_CAMP_HOUR must be a non-negative integer")
+	}
+	if c.Company, err = parseInt(getenv("PUBLIC_REPORTS_PER_COMPANY_HOUR"), 1000); err != nil || c.Company < 0 {
+		fail("PUBLIC_REPORTS_PER_COMPANY_HOUR must be a non-negative integer")
+	}
+	return c
 }
 
 // objectStoreFromEnv reads the bucket settings. Production refuses to run

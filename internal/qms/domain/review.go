@@ -20,6 +20,8 @@ const (
 	ActionApproved     = "approved"
 	ActionBlocked      = "blocked"
 	ActionRejected     = "rejected"
+	// ActionAccepted lets a suspicious report through.
+	ActionAccepted = "accepted"
 
 	maxNote = 1000
 )

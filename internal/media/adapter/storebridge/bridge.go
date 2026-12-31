@@ -13,8 +13,8 @@ import (
 // Bridge wraps an objectstore.Store as media/app.Store.
 type Bridge struct{ Inner objectstore.Store }
 
-func (b Bridge) PresignPutURL(ctx context.Context, key, contentType string, ttl time.Duration) (app.PresignPut, error) {
-	p, err := b.Inner.PresignPutURL(ctx, key, contentType, ttl)
+func (b Bridge) PresignPutURL(ctx context.Context, key, contentType string, size int64, ttl time.Duration) (app.PresignPut, error) {
+	p, err := b.Inner.PresignPutURL(ctx, key, contentType, size, ttl)
 	if err != nil {
 		return app.PresignPut{}, err
 	}

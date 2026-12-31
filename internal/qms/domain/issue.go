@@ -26,6 +26,9 @@ const (
 	StatusResolved = "resolved"
 	StatusClosed   = "closed"
 	StatusRejected = "rejected"
+	// StatusSuspicious is a public report above the hourly cap of its place. It
+	// waits apart from the others until somebody has decided about it.
+	StatusSuspicious = "suspicious"
 
 	// PublicMaxPhotoBytes is the HeadObject size gate for anonymous uploads (8 MiB).
 	PublicMaxPhotoBytes = 8 << 20
@@ -83,6 +86,7 @@ var (
 	ErrStrictChallenge   = apperr.Invalid("qms_strict_challenge_failed", "STRICT QR requires a valid environment code.")
 	ErrRateLimitedPublic = apperr.RateLimited("qms_public_rate_limited", "Too many public report attempts.")
 	ErrPhotoTooLarge     = apperr.Invalid("qms_photo_too_large", "Photo exceeds the maximum allowed size.")
+	ErrTooManyUploads    = apperr.RateLimited("qms_too_many_uploads", "This session has used all its uploads.")
 	ErrPhotoNotImage     = apperr.Invalid("qms_photo_not_image", "Uploaded object is not a valid image.")
 )
 
@@ -157,6 +161,9 @@ type Issue struct {
 	// Quarantine retry bookkeeping for anonymous reports.
 	VerifyAttempts int
 	VerifyNextAt   *time.Time
+
+	// Reports is how many people reported the same problem. Storage counts them.
+	Reports int
 
 	// HeldBy is the level of the role that a blocked issue waits for, else 0.
 	HeldBy int
@@ -287,13 +294,48 @@ func CreatePublicIssue(
 }
 
 // CheckWithdraw reports whether the person who scanned may still take the report back.
-func (i *Issue) CheckWithdraw(labelID uuid.UUID, now time.Time) error {
-	if i.Source != SourceQRPublic || i.QRLabelID != labelID {
+// Of a problem that others have reported too, only this one report goes, whatever has become of the issue.
+func (i *Issue) CheckWithdraw(r Report, labelID uuid.UUID, now time.Time) error {
+	if i.Source != SourceQRPublic || r.LabelID != labelID {
 		return ErrIssueNotFound
 	}
-	if (i.Status != StatusOpen && i.Status != StatusPendingVerification) || now.Sub(i.CreatedAt) > WithdrawWithin {
+	untouched := i.Status == StatusOpen || i.Status == StatusPendingVerification || i.Status == StatusSuspicious
+	if (i.Reports <= 1 && !untouched) || now.Sub(r.CreatedAt) > WithdrawWithin {
 		return ErrTransition
 	}
+	return nil
+}
+
+// Report is one person's report. Several can stand behind one issue. Nothing about the person is kept.
+type Report struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	IssueID   uuid.UUID
+	LabelID   uuid.UUID
+	CreatedAt time.Time
+}
+
+// Countable reports whether a second report with the same sticker and the same
+// ready issue is the same problem: the sticker has to stand for one tent or thing.
+func (i *Issue) Countable() bool {
+	return i.TitleAR != "" && len(i.Attachments) == 0 && (i.Path.TentID != uuid.Nil || i.AssetID != uuid.Nil)
+}
+
+// Suspect sets a report apart that came above the cap of its place. A critical
+// one, such as smoke, never waits.
+func (i *Issue) Suspect() {
+	if i.Status == StatusOpen && i.EffectiveSeverity() != SeverityCritical {
+		i.Status = StatusSuspicious
+	}
+}
+
+// Accept lets a suspicious report through to those who look after the place.
+func (i *Issue) Accept(now time.Time) error {
+	if i.Status != StatusSuspicious {
+		return ErrTransition
+	}
+	i.Status = StatusOpen
+	i.UpdatedAt = now.UTC()
 	return nil
 }
 
@@ -345,8 +387,8 @@ func buildIssue(
 		ID: id, TenantID: tenantID, Title: title, Description: description,
 		Status: StatusOpen, Severity: severity, Source: source, Path: path, AssetID: assetID,
 		PlaceCode: strings.TrimSpace(placeCode), ReportedBy: reporter, QRLabelID: labelID,
-		Classification: ClassNone,
-		CreatedAt:      now, UpdatedAt: now,
+		Classification: ClassNone, Reports: 1,
+		CreatedAt: now, UpdatedAt: now,
 		Attachments: photos, Recipients: recipients,
 	}, nil
 }
@@ -446,7 +488,7 @@ func (i *Issue) Start(now time.Time) error {
 
 func (i *Issue) Reject(now time.Time) error {
 	switch i.Status {
-	case StatusOpen, StatusAcknowledged:
+	case StatusOpen, StatusAcknowledged, StatusSuspicious:
 	default:
 		return ErrTransition
 	}

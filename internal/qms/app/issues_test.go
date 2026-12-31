@@ -49,7 +49,7 @@ func TestHardenedPublicSessionAndSubmit(t *testing.T) {
 	temps.sessionID = sess.ID
 	temps.key = "tenants/" + tenant.String() + "/media/temp/" + sess.ID.String() + "/" + uuid.New().String() + ".jpg"
 
-	presign, err := svc.PresignFromQRSession(context.Background(), "tok", sess.Token, "image/jpeg", "1.2.3.4")
+	presign, err := svc.PresignFromQRSession(context.Background(), "tok", sess.Token, "image/jpeg", 1000, "1.2.3.4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,14 +236,63 @@ func (f *fixedStaff) ListHolders(_ context.Context, level int, _ scope.Path) ([]
 	return nil, nil
 }
 
-type memIssues struct{ byID map[uuid.UUID]*domain.Issue }
+type memIssues struct {
+	byID    map[uuid.UUID]*domain.Issue
+	reports map[uuid.UUID]domain.Report
+}
+
+func (m *memIssues) FindSame(_ context.Context, like *domain.Issue) (*domain.Issue, error) {
+	for _, i := range m.byID {
+		if i.QRLabelID == like.QRLabelID && i.Item == like.Item && i.Title == like.Title && !i.Terminal() && i.Status != domain.StatusResolved {
+			cp := *i
+			return &cp, nil
+		}
+	}
+	return nil, domain.ErrIssueNotFound
+}
+func (m *memIssues) AddReport(_ context.Context, r domain.Report) error {
+	if _, ok := m.reports[r.ID]; ok {
+		return domain.ErrIssueExists
+	}
+	m.reports[r.ID] = r
+	m.byID[r.IssueID].Reports++
+	return nil
+}
+func (m *memIssues) FindReport(_ context.Context, id uuid.UUID) (domain.Report, error) {
+	r, ok := m.reports[id]
+	if !ok {
+		return r, domain.ErrIssueNotFound
+	}
+	return r, nil
+}
+func (m *memIssues) DropReport(_ context.Context, r domain.Report) error {
+	delete(m.reports, r.ID)
+	m.byID[r.IssueID].Reports--
+	return nil
+}
+func (m *memIssues) CountPublic(_ context.Context, camp uuid.UUID, since time.Time) (int, int, error) {
+	inCamp, all := 0, 0
+	for _, i := range m.byID {
+		if i.CreatedAt.After(since) && i.Severity != domain.SeverityCritical && i.Status != domain.StatusSuspicious && i.Status != domain.StatusPendingVerification {
+			all++
+			if i.Path.CampID == camp {
+				inCamp++
+			}
+		}
+	}
+	return inCamp, all, nil
+}
 
 func (m *memIssues) Insert(_ context.Context, issue *domain.Issue) error {
 	if m.byID == nil {
 		m.byID = map[uuid.UUID]*domain.Issue{}
 	}
+	if m.reports == nil {
+		m.reports = map[uuid.UUID]domain.Report{}
+	}
 	cp := *issue
 	m.byID[issue.ID] = &cp
+	m.reports[issue.ID] = domain.Report{ID: issue.ID, IssueID: issue.ID, LabelID: issue.QRLabelID, CreatedAt: issue.CreatedAt}
 	return nil
 }
 func (m *memIssues) Update(_ context.Context, issue *domain.Issue) error {
@@ -290,7 +339,7 @@ type memTempUploads struct {
 	sessionID uuid.UUID
 }
 
-func (m *memTempUploads) PresignTemp(_ context.Context, _, sid uuid.UUID, ct string, _ time.Duration) (*app.PublicPresignResult, error) {
+func (m *memTempUploads) PresignTemp(_ context.Context, _, sid uuid.UUID, ct string, _ int64, _ time.Duration) (*app.PublicPresignResult, error) {
 	m.sessionID = sid
 	return &app.PublicPresignResult{ObjectKey: m.key, ContentType: ct, UploadURL: "https://example/put", ExpiresAt: time.Now()}, nil
 }

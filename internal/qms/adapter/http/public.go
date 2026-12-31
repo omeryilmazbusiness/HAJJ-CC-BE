@@ -10,7 +10,6 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/httpx"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/qms/domain"
-	"github.com/omeryilmazbusiness/hajj-cc-be/internal/shared/reqinfo"
 )
 
 const sessionHeader = "X-QR-Session"
@@ -37,6 +36,8 @@ type publicSessionRequest struct {
 
 type publicUploadRequest struct {
 	ContentType string `json:"content_type"`
+	// Size is that of the file in bytes: the link takes nothing else.
+	Size int64 `json:"size"`
 }
 
 type publicCreateRequest struct {
@@ -50,7 +51,7 @@ type publicCreateRequest struct {
 }
 
 func (h *Handler) publicChallenge(w http.ResponseWriter, r *http.Request) error {
-	challenge, err := h.issues.ReportChallenge(r.Context(), r.PathValue("token"), reqinfo.From(r.Context()).ClientIP)
+	challenge, err := h.issues.ReportChallenge(r.Context(), r.PathValue("token"), httpx.ByClientIP(r))
 	if err != nil {
 		return err
 	}
@@ -64,7 +65,7 @@ func (h *Handler) publicSession(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	ip := reqinfo.From(r.Context()).ClientIP
+	ip := httpx.ByClientIP(r)
 	sess, err := h.issues.OpenReportSession(r.Context(), token, req.Proof, req.StrictCode, ip)
 	if err != nil {
 		return err
@@ -92,9 +93,9 @@ func (h *Handler) publicUploadIntent(w http.ResponseWriter, r *http.Request) err
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	ip := reqinfo.From(r.Context()).ClientIP
+	ip := httpx.ByClientIP(r)
 	sessTok := sessionFrom(r)
-	out, err := h.issues.PresignFromQRSession(r.Context(), token, sessTok, req.ContentType, ip)
+	out, err := h.issues.PresignFromQRSession(r.Context(), token, sessTok, req.ContentType, req.Size, ip)
 	if err != nil {
 		return err
 	}
@@ -118,7 +119,7 @@ func (h *Handler) publicCreate(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	ip := reqinfo.From(r.Context()).ClientIP
+	ip := httpx.ByClientIP(r)
 	sessTok := req.SessionToken
 	if sessTok == "" {
 		sessTok = sessionFrom(r)
@@ -141,11 +142,19 @@ func (h *Handler) publicCreate(w http.ResponseWriter, r *http.Request) error {
 	}
 	return httpx.JSON(w, http.StatusCreated, map[string]any{
 		"id":         issue.ID,
-		"status":     issue.Status,
+		"status":     receiptStatus(issue.Status),
 		"place_code": issue.PlaceCode,
 		"source":     issue.Source,
 		"created_at": issue.CreatedAt.UTC().Format(time.RFC3339Nano),
 	})
+}
+
+// receiptStatus does not tell a sender that the report is held as suspicious.
+func receiptStatus(status string) string {
+	if status == domain.StatusSuspicious {
+		return domain.StatusOpen
+	}
+	return status
 }
 
 func (h *Handler) publicWithdraw(w http.ResponseWriter, r *http.Request) error {
@@ -153,7 +162,7 @@ func (h *Handler) publicWithdraw(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := h.issues.WithdrawFromQR(r.Context(), r.PathValue("token"), id, reqinfo.From(r.Context()).ClientIP); err != nil {
+	if err := h.issues.WithdrawFromQR(r.Context(), r.PathValue("token"), id, httpx.ByClientIP(r)); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

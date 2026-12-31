@@ -46,7 +46,7 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 - Promotion writes permanent keys first, commits the database transaction, and only then deletes quarantine objects. Any failure before commit cleans up partially promoted permanent keys.
 - Permanent media failures (not an image, corrupt, oversized, missing) reject the report and discard quarantine objects.
 - Transient storage errors (e.g. S3 503) retry with exponential backoff (30s doubling, capped at 10m, max 10 attempts) without rejecting the report or deleting quarantine objects.
-- Abandoned quarantine uploads under `tenants/{tid}/media/temp/` are swept automatically by `cmd/worker` once per hour (objects older than 24h are deleted).
+- Abandoned quarantine uploads under `tenants/{tid}/media/temp/` are swept automatically by `cmd/worker` every ten minutes (objects older than 24h are deleted).
 
 ### Security defaults
 
@@ -56,8 +56,13 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 - Proof of work before each session (`internal/platform/pow`): no outside service and nothing to configure, its key comes from `AUTH_SIGNING_KEY`. A phone solves it unnoticed ahead of time; above 10 challenges a minute for a label or 60 for an address the work doubles, four times at most. It makes sending in bulk expensive and keeps out programs that do not run the page; it does not prove that a person is there, so the limits below stay
 - Photos never multipart through the API — pre-signed PUT only
 - Quarantine prefix `tenants/{tid}/media/temp/{session}/{id}.ext` (auto-swept after 24h by worker)
+- The size of the file is part of the signature of the upload link, and a session gets three links for photos and one for a video
 - HeadObject size gate (8 MiB) before staging
-- Redis multi-dim limits: `IP+qr_token` and global `qr_token` / minute
+- Redis multi-dim limits: `IP+qr_token` and global `qr_token` / minute. The global one counts sessions only, after their proof of work, and above it refuses only addresses that have sent much with that sticker themselves: nobody can lock a sticker for others
+- An IPv6 client counts as its /64
+- One open issue for each sticker of a tent or thing and ready issue: further reports are counted in `report_count` (`qms_issue_reports` keeps their ids, nothing about people)
+- Above the hourly cap of a camp or company a new report is `suspicious`: left out of all lists unless asked for, and decided in bulk with `POST /api/v1/qms/issues/screen`. A critical one never waits
+- Alarms by mail to `SUPPORT_EMAIL_TO`, once an hour each: many reports, suspicious reports waiting, late photo checks, growing quarantine (`cmd/worker/watch.go`), many refused requests (`cmd/api/alarms.go`)
 - A report with three photos and a video makes six calls, and a camp shares one address: keep the limits well above that
 - Edge IP limit still applies (`RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE`)
 
@@ -69,7 +74,10 @@ worker                           → magic bytes + full decode (JPEG/PNG/WebP) +
 | `PUBLIC_QR_SESSION_TTL` | `8m` | Session lifetime |
 | `PUBLIC_QR_UPLOAD_TTL` | `90s` | Presign lifetime |
 | `RATE_LIMIT_PUBLIC_IPQR_PER_MINUTE` | `40` | Per IP+QR |
-| `RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE` | `120` | Per QR |
+| `RATE_LIMIT_PUBLIC_QR_GLOBAL_PER_MINUTE` | `120` | Sessions per QR |
+| `RATE_LIMIT_PUBLIC_REPORT_PER_MINUTE` | `600` | Per IP; a mobile network puts many phones behind one |
+| `PUBLIC_REPORTS_PER_CAMP_HOUR` | `100` | New problems, then `suspicious`; 0 is no cap |
+| `PUBLIC_REPORTS_PER_COMPANY_HOUR` | `1000` | The same for the company |
 
 ## Routing (inbox)
 

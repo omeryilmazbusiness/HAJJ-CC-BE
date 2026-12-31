@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"path"
 	"strings"
 	"time"
@@ -55,8 +56,8 @@ type CreateFromQRCommand struct {
 }
 
 // PresignFromQRSession allocates a quarantine photo upload for a live session.
-func (s *Issues) PresignFromQRSession(ctx context.Context, qrToken, sessionToken, contentType, clientIP string) (*PublicPresignResult, error) {
-	if err := s.enforcePublicLimits(ctx, clientIP, qrToken); err != nil {
+func (s *Issues) PresignFromQRSession(ctx context.Context, qrToken, sessionToken, contentType string, size int64, clientIP string) (*PublicPresignResult, error) {
+	if _, err := s.enforcePublicLimits(ctx, clientIP, qrToken); err != nil {
 		return nil, err
 	}
 	sess, err := s.PeekReportSession(ctx, sessionToken, qrToken)
@@ -73,17 +74,37 @@ func (s *Issues) PresignFromQRSession(ctx context.Context, qrToken, sessionToken
 	if s.tempUploads == nil {
 		return nil, errStoreDisabled()
 	}
-	return s.tempUploads.PresignTemp(ctx, sess.TenantID, sess.ID, contentType, s.sessionCfg.UploadTTL)
+	kind, most, files := "photo", s.sessionCfg.MaxPhotoBytes, int64(domain.MaxPublicPhotos)
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "video/") {
+		kind, most, files = "video", domain.PublicMaxVideoBytes, domain.MaxPublicVideos
+	}
+	if size <= 0 {
+		return nil, domain.ErrIssueInvalid.WithFields(map[string]string{"size": "must be the size of the file in bytes"})
+	}
+	if size > most {
+		return nil, domain.ErrPhotoTooLarge
+	}
+	// One session is one report: no more links than a report can hold.
+	n, err := s.kv.Incr(ctx, uploadsPrefix+sess.ID.String()+":"+kind, s.sessionCfg.TTL)
+	if err != nil {
+		return nil, err
+	}
+	if n > files {
+		return nil, domain.ErrTooManyUploads
+	}
+	return s.tempUploads.PresignTemp(ctx, sess.TenantID, sess.ID, contentType, size, s.sessionCfg.UploadTTL)
 }
 
 // CreateFromQR opens an anonymous issue in pending_verification after consuming the session.
 // Photos and videos must be quarantine keys; such a report is not routed until the
-// worker has verified them. A ready issue without any is open at once.
+// worker has verified them. A ready issue without any is open at once, or counts
+// as one more report of the open issue that says the same about the same sticker.
+// The receipt never tells the sender about that, nor that a report is suspicious.
 func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQRCommand) (*domain.Issue, error) {
 	if strings.TrimSpace(cmd.SessionToken) == "" {
 		return nil, domain.ErrSessionRequired
 	}
-	if err := s.enforcePublicLimits(ctx, cmd.ClientIP, token); err != nil {
+	if _, err := s.enforcePublicLimits(ctx, cmd.ClientIP, token); err != nil {
 		return nil, err
 	}
 	sess, err := s.ConsumeReportSession(ctx, cmd.SessionToken, token)
@@ -149,6 +170,22 @@ func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQ
 		if err != nil {
 			return err
 		}
+		if issue.Countable() {
+			same, err := s.store.FindSame(ctx, issue)
+			if err == nil {
+				// Known already: one issue that counts who saw it, instead of a second one.
+				r := domain.Report{ID: id, TenantID: site.TenantID, IssueID: same.ID, LabelID: site.LabelID, CreatedAt: issue.CreatedAt}
+				return s.store.AddReport(ctx, r)
+			}
+			if !errors.Is(err, domain.ErrIssueNotFound) {
+				return err
+			}
+		}
+		if issue.Status == domain.StatusOpen {
+			if err := s.screen(ctx, issue); err != nil {
+				return err
+			}
+		}
 		if err := s.store.Insert(ctx, issue); err != nil {
 			return err
 		}
@@ -166,7 +203,7 @@ func (s *Issues) CreateFromQR(ctx context.Context, token string, cmd CreateFromQ
 
 // WithdrawFromQR takes back a report that was sent by mistake, shortly after it was sent.
 func (s *Issues) WithdrawFromQR(ctx context.Context, token string, id uuid.UUID, clientIP string) error {
-	if err := s.enforcePublicLimits(ctx, clientIP, token); err != nil {
+	if _, err := s.enforcePublicLimits(ctx, clientIP, token); err != nil {
 		return err
 	}
 	site, err := s.requireReportSite(ctx, token)
@@ -174,14 +211,21 @@ func (s *Issues) WithdrawFromQR(ctx context.Context, token string, id uuid.UUID,
 		return err
 	}
 	return s.tx.WithinTenantTx(ctx, site.TenantID, func(ctx context.Context) error {
-		issue, err := s.store.FindByID(ctx, id)
+		report, err := s.store.FindReport(ctx, id)
 		if err != nil {
 			return err
 		}
-		if err := issue.CheckWithdraw(site.LabelID, s.now()); err != nil {
+		issue, err := s.store.LockByID(ctx, report.IssueID)
+		if err != nil {
 			return err
 		}
-		if err := s.store.Delete(ctx, id); err != nil {
+		if err := issue.CheckWithdraw(report, site.LabelID, s.now()); err != nil {
+			return err
+		}
+		if issue.Reports > 1 {
+			return s.store.DropReport(ctx, report)
+		}
+		if err := s.store.Delete(ctx, issue.ID); err != nil {
 			return err
 		}
 		if s.log == nil {
@@ -189,7 +233,7 @@ func (s *Issues) WithdrawFromQR(ctx context.Context, token string, id uuid.UUID,
 		}
 		return s.log.Record(ctx, audit.Entry{
 			At: s.now(), Actor: audit.System(),
-			Action: entityIssue + ".withdrawn", EntityType: entityIssue, EntityID: id,
+			Action: entityIssue + ".withdrawn", EntityType: entityIssue, EntityID: issue.ID,
 			Before: map[string]any{"title": issue.Title, "place_code": issue.PlaceCode, "status": issue.Status},
 		})
 	})
