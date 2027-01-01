@@ -63,6 +63,7 @@ func (h *Handler) Register(mux *http.ServeMux, authenticated ...httpx.Middleware
 	write("POST /api/v1/tasks/{id}/units/{unitId}/evidence", authz.TaskSubmitTest, h.addUnitEvidence)
 	write("POST /api/v1/tasks/{id}/units/{unitId}/submit-test", authz.TaskSubmitTest, h.submitUnit)
 	write("POST /api/v1/tasks/{id}/units/{unitId}/verify", authz.TaskVerify, h.verifyUnit)
+	write("POST /api/v1/tasks/{id}/units/{unitId}/return", authz.TaskVerify, h.returnUnit)
 	read("POST /api/v1/tasks/{id}/units/{unitId}/acknowledge", h.acknowledgeUnit)
 
 	write("POST /api/v1/programs/cahiziye/imports", authz.ProgramImport, h.importCahiziye)
@@ -275,6 +276,7 @@ type taskResponse struct {
 	UnitsTotal       int        `json:"units_total"`
 	UnitsDone        int        `json:"units_done"`
 	UnitsBlocked     int        `json:"units_blocked"`
+	UnitsReady       int        `json:"units_ready"`
 	ProgressPercent  int        `json:"progress_percent"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
@@ -285,6 +287,7 @@ type unitResponse struct {
 	TaskID      uuid.UUID  `json:"task_id"`
 	Status      string     `json:"status"`
 	BlockReason string     `json:"block_reason"`
+	ReturnNote  string     `json:"return_note"`
 	ScopeKind   string     `json:"scope_kind"`
 	ScopeID     *uuid.UUID `json:"scope_id"`
 	SectorID    *uuid.UUID `json:"sector_id"`
@@ -353,14 +356,14 @@ func toTask(t *domain.Task) taskResponse {
 		DueAt: optTime(t.DueAt), WarnAt: optTime(t.WarnAt), BreachAt: optTime(t.BreachAt),
 		WarnSent: t.WarnSent, BreachedHandled: t.BreachedHandled, LastEscalationAt: optTime(t.LastEscalationAt),
 		StartedAt: optTime(t.StartedAt), CompletedAt: optTime(t.CompletedAt),
-		UnitsTotal: t.UnitsTotal, UnitsDone: t.UnitsDone, UnitsBlocked: t.UnitsBlocked, ProgressPercent: t.ProgressPercent(),
+		UnitsTotal: t.UnitsTotal, UnitsDone: t.UnitsDone, UnitsBlocked: t.UnitsBlocked, UnitsReady: t.UnitsReady, ProgressPercent: t.ProgressPercent(),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }
 
 func toUnit(u *domain.TaskUnit) unitResponse {
 	return unitResponse{
-		ID: u.ID, TaskID: u.TaskID, Status: u.Status, BlockReason: u.BlockReason,
+		ID: u.ID, TaskID: u.TaskID, Status: u.Status, BlockReason: u.BlockReason, ReturnNote: u.ReturnNote,
 		ScopeKind: string(u.Path.Kind()), ScopeID: optID(u.Path.NodeID()),
 		SectorID: optID(u.Path.SectorID), RegionID: optID(u.Path.RegionID),
 		CampID: optID(u.Path.CampID), TentID: optID(u.Path.TentID), RecipientID: optID(u.RecipientID),

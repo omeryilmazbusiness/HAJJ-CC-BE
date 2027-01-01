@@ -185,7 +185,7 @@ func (s *Tasks) Create(ctx context.Context, in CreateTask) (*domain.Task, error)
 		if err := s.tellCreated(ctx, actor, task); err != nil {
 			return err
 		}
-		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskCreated, taskPayload(task), s.now()); err != nil {
+		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskCreated, byActor(actor, taskPayload(task)), s.now()); err != nil {
 			return err
 		}
 		return s.record(ctx, actor, entityTask, didCreate, task.ID, nil, taskRecord(task), map[string]any{
@@ -246,7 +246,7 @@ func (s *Tasks) Update(ctx context.Context, id uuid.UUID, in UpdateTask) (*domai
 			return err
 		}
 		if reassigned {
-			if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAssigned, taskPayload(task), s.now()); err != nil {
+			if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAssigned, byActor(actor, taskPayload(task)), s.now()); err != nil {
 				return err
 			}
 			if err := s.tellAssigned(ctx, actor, task); err != nil {
@@ -284,7 +284,7 @@ func (s *Tasks) Assign(ctx context.Context, id, assigneeID uuid.UUID) (*domain.T
 		if err := s.tasks.Update(ctx, task); err != nil {
 			return err
 		}
-		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAssigned, taskPayload(task), s.now()); err != nil {
+		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskAssigned, byActor(actor, taskPayload(task)), s.now()); err != nil {
 			return err
 		}
 		if err := s.tellAssigned(ctx, actor, task); err != nil {
@@ -447,7 +447,7 @@ func (s *Tasks) SubmitUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 		if err := ensureSubmitTest(actor, task.Path); err != nil {
 			return err
 		}
-		count, err := s.evidence.CountByUnit(ctx, unitID)
+		count, err := s.evidence.CountByUnit(ctx, unitID, u.ReturnedAt)
 		if err != nil {
 			return err
 		}
@@ -462,9 +462,7 @@ func (s *Tasks) SubmitUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 			return err
 		}
 		unit = u
-		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskReadyToTest, map[string]any{
-			"task_id": taskID, "unit_id": unitID, "status": u.Status, "progress_percent": task.ProgressPercent(),
-		}, s.now()); err != nil {
+		if err := enqueue(ctx, s.outbox, actor.TenantID, domain.EventTaskReadyToTest, unitPayload(actor, task, u), s.now()); err != nil {
 			return err
 		}
 		if err := s.tell(ctx, actor, taskID, unitID, domain.LogSubmitted, ""); err != nil {
@@ -478,6 +476,39 @@ func (s *Tasks) SubmitUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 }
 
 func (s *Tasks) VerifyUnit(ctx context.Context, taskID, unitID uuid.UUID) (*domain.TaskUnit, error) {
+	return s.checkUnit(ctx, taskID, unitID, check{
+		did: didVerify, step: domain.LogVerified,
+		move: func(u *domain.TaskUnit) error { return u.Verify(s.now()) },
+		event: func(t *domain.Task) string {
+			if t.Status == domain.StatusDone {
+				return domain.EventTaskCompleted
+			}
+			return domain.EventTaskVerified
+		},
+	})
+}
+
+// ReturnUnit gives work that was sent in back, with a word why.
+func (s *Tasks) ReturnUnit(ctx context.Context, taskID, unitID uuid.UUID, why string) (*domain.TaskUnit, error) {
+	note, err := domain.CleanNote(why)
+	if err != nil {
+		return nil, err
+	}
+	return s.checkUnit(ctx, taskID, unitID, check{
+		did: didReturn, step: domain.LogReturned, note: note,
+		move:  func(u *domain.TaskUnit) error { return u.Return(note, s.now()) },
+		event: func(*domain.Task) string { return domain.EventTaskReturned },
+	})
+}
+
+// check is what somebody says about work that was sent in.
+type check struct {
+	did, step, note string
+	move            func(*domain.TaskUnit) error
+	event           func(*domain.Task) string
+}
+
+func (s *Tasks) checkUnit(ctx context.Context, taskID, unitID uuid.UUID, c check) (*domain.TaskUnit, error) {
 	actor, err := caller(ctx)
 	if err != nil {
 		return nil, err
@@ -498,7 +529,7 @@ func (s *Tasks) VerifyUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 			return err
 		}
 		before := unitRecord(u)
-		if err := u.Verify(s.now()); err != nil {
+		if err := c.move(u); err != nil {
 			return err
 		}
 		if err := s.units.Update(ctx, u); err != nil {
@@ -508,19 +539,13 @@ func (s *Tasks) VerifyUnit(ctx context.Context, taskID, unitID uuid.UUID) (*doma
 			return err
 		}
 		unit = u
-		event := domain.EventTaskVerified
-		if task.Status == domain.StatusDone {
-			event = domain.EventTaskCompleted
-		}
-		if err := enqueue(ctx, s.outbox, actor.TenantID, event, map[string]any{
-			"task_id": taskID, "unit_id": unitID, "status": u.Status, "progress_percent": task.ProgressPercent(),
-		}, s.now()); err != nil {
+		if err := enqueue(ctx, s.outbox, actor.TenantID, c.event(task), unitPayload(actor, task, u), s.now()); err != nil {
 			return err
 		}
-		if err := s.tell(ctx, actor, taskID, unitID, domain.LogVerified, ""); err != nil {
+		if err := s.tell(ctx, actor, taskID, unitID, c.step, c.note); err != nil {
 			return err
 		}
-		return s.record(ctx, actor, entityUnit, didVerify, unitID, before, unitRecord(u), map[string]any{
+		return s.record(ctx, actor, entityUnit, c.did, unitID, before, unitRecord(u), map[string]any{
 			"task_id": taskID, "progress_percent": task.ProgressPercent(), "task_status": task.Status,
 		})
 	})
@@ -552,7 +577,7 @@ func (s *Tasks) transition(ctx context.Context, id uuid.UUID, did string, move f
 			return err
 		}
 		if event != "" {
-			if err := enqueue(ctx, s.outbox, actor.TenantID, event, taskPayload(task), s.now()); err != nil {
+			if err := enqueue(ctx, s.outbox, actor.TenantID, event, byActor(actor, taskPayload(task)), s.now()); err != nil {
 				return err
 			}
 		}
@@ -814,6 +839,18 @@ func taskPayload(t *domain.Task) map[string]any {
 		"assignee_id": nullID(t.AssigneeID), "priority": t.Priority,
 		"units_total": t.UnitsTotal, "units_done": t.UnitsDone, "progress_percent": t.ProgressPercent(),
 	}
+}
+
+func unitPayload(actor authz.Principal, t *domain.Task, u *domain.TaskUnit) map[string]any {
+	return map[string]any{
+		"task_id": t.ID, "unit_id": u.ID, "status": u.Status, "progress_percent": t.ProgressPercent(), "by": actor.UserID,
+	}
+}
+
+// byActor says who did it, so that they need not be told.
+func byActor(actor authz.Principal, payload map[string]any) map[string]any {
+	payload["by"] = actor.UserID
+	return payload
 }
 
 func unitRecord(u *domain.TaskUnit) map[string]any {

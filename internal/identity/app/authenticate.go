@@ -138,6 +138,18 @@ type Superior struct {
 	Role RoleGrant
 }
 
+// Nearest keeps those of the level next above, out of all the superiors of
+// somebody, the nearest first.
+func Nearest(superiors []Superior) []uuid.UUID {
+	var ids []uuid.UUID
+	for _, s := range superiors {
+		if s.Role.Level == superiors[0].Role.Level {
+			ids = append(ids, s.User.ID)
+		}
+	}
+	return ids
+}
+
 type superiorStore interface {
 	// ListSuperiors returns the active users who manage the issues of a place
 	// around one of the user's own and are more senior there, the nearest first.

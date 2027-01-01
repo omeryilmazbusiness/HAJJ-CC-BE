@@ -17,6 +17,7 @@ const (
 	LogBlocked   = "blocked"
 	LogSubmitted = "submitted"
 	LogVerified  = "verified"
+	LogReturned  = "returned"
 	LogCompleted = "completed"
 	LogCancelled = "cancelled"
 	LogCommented = "commented"

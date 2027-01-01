@@ -77,6 +77,7 @@ type Task struct {
 	UnitsTotal       int
 	UnitsDone        int
 	UnitsBlocked     int
+	UnitsReady       int
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
@@ -92,6 +93,7 @@ func (t *Task) SyncFromUnits(progress UnitProgress, now time.Time) {
 	t.UnitsTotal = progress.Total
 	t.UnitsDone = progress.Done
 	t.UnitsBlocked = progress.Blocked
+	t.UnitsReady = progress.Ready
 	active := progress.Total - progress.Cancelled
 	switch {
 	case t.Status == StatusCancelled:

@@ -45,6 +45,10 @@ import (
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
 	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
 	mediadomain "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/domain"
+	notifyhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/notify/adapter/http"
+	notifypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/notify/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/notify/adapter/webpush"
+	notifyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/notify/app"
 	pilgrimhttp "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/adapter/http"
 	pilgrimpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/adapter/postgres"
 	pilgrimapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/pilgrim/app"
@@ -241,6 +245,17 @@ func newHandler(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (http.H
 	supporthttp.NewHandler(rsp,
 		supportapp.NewSendMessage(supportSenders{profile: identityapp.NewGetProfile(db, users)}, newSupportMailer(cfg.Support, mailClient)),
 	).Register(mux, guards.Tenant, guards.Authenticated, httpx.RateLimit(rsp, supportLimiter, supporthttp.ByUser))
+
+	// --- notifications on the phone; the worker sends them ---
+	pushKey := ""
+	if cfg.SecretsKey != "" {
+		keys, err := webpush.KeysFrom(cfg.SecretsKey)
+		if err != nil {
+			return nil, err
+		}
+		pushKey = keys.Public()
+	}
+	notifyhttp.NewHandler(rsp, notifyapp.NewDevices(db, notifypg.NewStore(db), pushKey, time.Now)).Register(mux, guards.Tenant, guards.Authenticated)
 
 	// --- weather ---
 	var weatherSource weatherapp.Source

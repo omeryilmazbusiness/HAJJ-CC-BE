@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -34,13 +35,14 @@ func (r *EvidenceRepository) Insert(ctx context.Context, e *domain.TaskEvidence)
 	return nil
 }
 
-func (r *EvidenceRepository) CountByUnit(ctx context.Context, unitID uuid.UUID) (int, error) {
+// CountByUnit counts what was added after since; the zero time counts all.
+func (r *EvidenceRepository) CountByUnit(ctx context.Context, unitID uuid.UUID, since time.Time) (int, error) {
 	q, err := r.db.TenantQuerier(ctx)
 	if err != nil {
 		return 0, err
 	}
 	var n int
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM task_evidence WHERE unit_id = $1`, unitID).Scan(&n); err != nil {
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM task_evidence WHERE unit_id = $1 AND created_at > $2`, unitID, since).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count unit evidence: %w", err)
 	}
 	return n, nil
