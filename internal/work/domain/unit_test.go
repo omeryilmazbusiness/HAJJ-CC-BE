@@ -78,6 +78,11 @@ func TestReturnedWork(t *testing.T) {
 	if err := unit.Return("Photo is dark", now); err != nil || unit.Status != domain.StatusInProgress || unit.ReturnNote != "Photo is dark" {
 		t.Fatalf("%v %+v", err, unit)
 	}
+	task := &domain.Task{}
+	task.SyncFromUnits(domain.UnitProgress{Total: 3, Ready: 2, Done: 1}, now)
+	if task.UnitsReady != 2 || task.Status != domain.StatusReadyToTest {
+		t.Errorf("ready %d, status %s", task.UnitsReady, task.Status)
+	}
 	// The proof from before does not count.
 	if err := unit.SubmitForTest(0, now); !errors.Is(err, domain.ErrEvidenceRequired) {
 		t.Fatalf("sent in without new proof: %v", err)

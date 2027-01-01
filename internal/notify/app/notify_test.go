@@ -32,7 +32,9 @@ type world struct {
 	retried   []uuid.UUID
 }
 
-func (w *world) Issue(context.Context, uuid.UUID) (IssueFacts, bool, error) { return w.issue, true, nil }
+func (w *world) Issue(context.Context, uuid.UUID) (IssueFacts, bool, error) {
+	return w.issue, true, nil
+}
 func (w *world) Task(context.Context, uuid.UUID, uuid.UUID) (TaskFacts, bool, error) {
 	return w.task, true, nil
 }

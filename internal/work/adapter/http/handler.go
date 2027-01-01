@@ -276,6 +276,7 @@ type taskResponse struct {
 	UnitsTotal       int        `json:"units_total"`
 	UnitsDone        int        `json:"units_done"`
 	UnitsBlocked     int        `json:"units_blocked"`
+	UnitsReady       int        `json:"units_ready"`
 	ProgressPercent  int        `json:"progress_percent"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
@@ -355,7 +356,7 @@ func toTask(t *domain.Task) taskResponse {
 		DueAt: optTime(t.DueAt), WarnAt: optTime(t.WarnAt), BreachAt: optTime(t.BreachAt),
 		WarnSent: t.WarnSent, BreachedHandled: t.BreachedHandled, LastEscalationAt: optTime(t.LastEscalationAt),
 		StartedAt: optTime(t.StartedAt), CompletedAt: optTime(t.CompletedAt),
-		UnitsTotal: t.UnitsTotal, UnitsDone: t.UnitsDone, UnitsBlocked: t.UnitsBlocked, ProgressPercent: t.ProgressPercent(),
+		UnitsTotal: t.UnitsTotal, UnitsDone: t.UnitsDone, UnitsBlocked: t.UnitsBlocked, UnitsReady: t.UnitsReady, ProgressPercent: t.ProgressPercent(),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 	}
 }

@@ -9253,7 +9253,7 @@ components:
         assignee_id: { type: [string, "null"], format: uuid }
     Task:
       type: object
-      required: [id, number, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, units_total, units_done, units_blocked, progress_percent, created_at, updated_at]
+      required: [id, number, title, description, status, priority, program, scope_kind, created_by, warn_sent, breached_handled, units_total, units_done, units_blocked, units_ready, progress_percent, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         number: { type: integer, format: int64, description: Counted per company from 1. }
@@ -9284,6 +9284,7 @@ components:
         units_total: { type: integer, minimum: 0 }
         units_done: { type: integer, minimum: 0 }
         units_blocked: { type: integer, minimum: 0, description: Places where the work cannot go on. }
+        units_ready: { type: integer, minimum: 0, description: Places that were sent in and wait to be checked. }
         progress_percent: { type: integer, minimum: 0, maximum: 100, description: STE-verified units / total under SLA. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

@@ -6,6 +6,16 @@ ALTER TABLE task_units
     -- What was sent in before this moment does not count as proof any more.
     ADD COLUMN returned_at timestamptz;
 
+-- How many places of a task wait to be checked, kept like the other numbers.
+ALTER TABLE tasks ADD COLUMN units_ready integer NOT NULL DEFAULT 0 CHECK (units_ready >= 0);
+ALTER TABLE tasks NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE task_units NO FORCE ROW LEVEL SECURITY;
+UPDATE tasks t SET units_ready = n.ready
+  FROM (SELECT tenant_id, task_id, count(*) AS ready FROM task_units WHERE status = 'ready_to_test' GROUP BY 1, 2) n
+ WHERE n.tenant_id = t.tenant_id AND n.task_id = t.id;
+ALTER TABLE tasks FORCE ROW LEVEL SECURITY;
+ALTER TABLE task_units FORCE ROW LEVEL SECURITY;
+
 ALTER TABLE task_log DROP CONSTRAINT task_log_action_check;
 ALTER TABLE task_log
     ADD CONSTRAINT task_log_action_check CHECK (action IN (
