@@ -80,6 +80,16 @@ func (h *Handler) blockUnit(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
+func (h *Handler) returnUnit(w http.ResponseWriter, r *http.Request) error {
+	var req noteRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	return h.moveUnit(w, r, func(ctx context.Context, taskID, unitID uuid.UUID) (*domain.TaskUnit, error) {
+		return h.tasks.ReturnUnit(ctx, taskID, unitID, req.Note)
+	})
+}
+
 func (h *Handler) moveUnit(w http.ResponseWriter, r *http.Request, move func(ctx context.Context, taskID, unitID uuid.UUID) (*domain.TaskUnit, error)) error {
 	taskID, err := pathID(r, domain.ErrTaskNotFound)
 	if err != nil {

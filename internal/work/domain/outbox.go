@@ -15,6 +15,7 @@ const (
 	EventTaskCancelled    = "task.cancelled"
 	EventTaskReadyToTest  = "task.ready_to_test"
 	EventTaskVerified     = "task.verified"
+	EventTaskReturned     = "task.returned"
 	EventTaskAcknowledged = "task.acknowledged"
 	EventBatchImported    = "work_batch.imported"
 	EventTaskWarned       = "task.sla_warned"

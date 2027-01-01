@@ -16,8 +16,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	auditpg "github.com/omeryilmazbusiness/hajj-cc-be/internal/audit/adapter/postgres"
+	identitypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/adapter/postgres"
+	identityapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/identity/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/media/adapter/storebridge"
 	mediaapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/media/app"
+	notifypg "github.com/omeryilmazbusiness/hajj-cc-be/internal/notify/adapter/postgres"
+	"github.com/omeryilmazbusiness/hajj-cc-be/internal/notify/adapter/webpush"
+	notifyapp "github.com/omeryilmazbusiness/hajj-cc-be/internal/notify/app"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/alarm"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/config"
 	"github.com/omeryilmazbusiness/hajj-cc-be/internal/platform/objectstore"
@@ -81,6 +86,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 		qms: qms, issues: issuesRepo, log: log, bell: newBell(cfg, log),
 	}
 
+	if cfg.SecretsKey != "" && cfg.PushContact != "" {
+		keys, err := webpush.KeysFrom(cfg.SecretsKey)
+		if err != nil {
+			return err
+		}
+		store := notifypg.NewStore(db)
+		w.announcer = notifyapp.NewAnnouncer(store, nextAbove{identitypg.NewUserRepository(db)}, store, time.Now)
+		w.courier = notifyapp.NewCourier(db, store, webpush.New(keys, cfg.PushContact, nil, time.Now), time.Now)
+		log.Info("phone notifications enabled")
+	} else {
+		log.Warn("phone notifications disabled: they need SECRETS_KEY and the address of the web app")
+	}
+
 	if cfg.ObjectStore.Enabled() {
 		s3, err := objectstore.NewS3(objectstore.Config{
 			Endpoint: cfg.ObjectStore.Endpoint, Region: cfg.ObjectStore.Region,
@@ -126,6 +144,8 @@ type worker struct {
 	qms       *qmsapp.Issues
 	issues    *qmspg.IssueRepository
 	promoter  qmsapp.MediaPromoter
+	announcer *notifyapp.Announcer
+	courier   *notifyapp.Courier
 	sweeper   *objectstore.S3
 	lastSweep time.Time
 	log       *slog.Logger
@@ -187,6 +207,30 @@ func (w *worker) processTenant(ctx context.Context, tenantID uuid.UUID, sweep bo
 	if err := w.drainOutbox(ctx, tenantID); err != nil {
 		w.log.Error("outbox drain failed", id, slog.String("error", err.Error()))
 	}
+
+	if w.courier != nil {
+		sent, err := w.courier.Deliver(ctx, tenantID)
+		if sent.Delivered+sent.Dropped+sent.Later > 0 {
+			w.log.Info("phone notifications", id, slog.Int("delivered", sent.Delivered), slog.Int("dropped", sent.Dropped), slog.Int("later", sent.Later))
+		}
+		if sent.Last != nil {
+			w.log.Warn("phone notification failed", id, slog.String("error", sent.Last.Error()))
+		}
+		if err != nil {
+			w.log.Error("phone notifications failed", id, slog.String("error", err.Error()))
+		}
+	}
+}
+
+// nextAbove tells the notifications who is next above somebody.
+type nextAbove struct{ users *identitypg.UserRepository }
+
+func (n nextAbove) NextAbove(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	found, err := n.users.ListSuperiors(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return identityapp.Nearest(found), nil
 }
 
 func slogTenant(tenantID uuid.UUID) slog.Attr {
@@ -254,6 +298,11 @@ func (w *worker) drainOutbox(ctx context.Context, tenantID uuid.UUID) error {
 				slog.String("type", ev.EventType),
 				slog.String("payload", string(ev.Payload)),
 			)
+			if w.announcer != nil {
+				if err := w.announcer.Tell(ctx, tenantID, notifyapp.Event{Type: ev.EventType, Payload: ev.Payload}); err != nil {
+					return fmt.Errorf("tell about %s: %w", ev.EventType, err)
+				}
+			}
 			if err := w.outbox.MarkProcessed(ctx, ev.ID, now); err != nil {
 				return err
 			}

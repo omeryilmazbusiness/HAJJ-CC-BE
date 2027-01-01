@@ -353,6 +353,11 @@ type Worker struct {
 	Support Support
 	// Site is the address of the web app, named in the alarms.
 	Site string
+	// SecretsKey is the same as the API's: the keys of the phone
+	// notifications come from it. Empty turns them off.
+	SecretsKey string
+	// PushContact is how the push services can reach whoever runs this.
+	PushContact string
 }
 
 // LoadWorker reads the worker's configuration and reports every problem at once.
@@ -365,6 +370,10 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 		DatabaseURL: getenv("DATABASE_URL"),
 		Support:     supportFromEnv(getenv),
 		Site:        strings.TrimRight(strings.TrimSpace(getenv("QR_PUBLIC_BASE_URL")), "/"),
+		SecretsKey:  strings.TrimSpace(getenv("SECRETS_KEY")),
+	}
+	if strings.HasPrefix(w.Site, "https://") {
+		w.PushContact = w.Site
 	}
 	w.ReportCaps = reportCapsFromEnv(getenv, fail)
 	if w.DatabaseURL == "" {

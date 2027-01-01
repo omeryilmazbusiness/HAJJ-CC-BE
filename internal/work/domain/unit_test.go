@@ -59,3 +59,30 @@ func TestCleanNote(t *testing.T) {
 		t.Errorf("%q %v", note, err)
 	}
 }
+
+func TestReturnedWork(t *testing.T) {
+	now := time.Now().UTC()
+	unit, err := domain.NewTaskUnit(uuid.New(), uuid.New(), uuid.New(), scope.Path{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unit.Return("Too early", now); !errors.Is(err, domain.ErrTaskTransition) {
+		t.Fatalf("returned before it was sent in: %v", err)
+	}
+	if err := unit.Start(now); err != nil {
+		t.Fatal(err)
+	}
+	if err := unit.SubmitForTest(1, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := unit.Return("Photo is dark", now); err != nil || unit.Status != domain.StatusInProgress || unit.ReturnNote != "Photo is dark" {
+		t.Fatalf("%v %+v", err, unit)
+	}
+	// The proof from before does not count.
+	if err := unit.SubmitForTest(0, now); !errors.Is(err, domain.ErrEvidenceRequired) {
+		t.Fatalf("sent in without new proof: %v", err)
+	}
+	if err := unit.SubmitForTest(1, now); err != nil || unit.ReturnNote != "" {
+		t.Fatalf("%v %+v", err, unit)
+	}
+}

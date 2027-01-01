@@ -870,6 +870,92 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
 
+  /api/v1/push/key:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+    get:
+      tags: [Profile]
+      operationId: getPushKey
+      summary: The key that a browser needs before it takes notifications
+      description: "The public VAPID key (`applicationServerKey`). Errors: `push_unavailable`."
+      responses:
+        "200":
+          description: The key, base64url without padding.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key]
+                properties:
+                  key: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: "`push_unavailable`: notifications are not set up on this server."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /api/v1/me/devices/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        description: Chosen by the app and kept on the phone.
+        schema: { type: string, format: uuid }
+    put:
+      tags: [Profile]
+      operationId: saveMyDevice
+      summary: Take notifications on this phone
+      description: |
+        Stores what `PushManager.subscribe` gave, for the session of the caller.
+        Repeat it when the language or the subscription changes. Notifications
+        stop when the session ends. They come as JSON `{title, body, kind, id,
+        urgent, language}`, where `kind` is `issue`, `task` or `announcement`.
+        Errors: `push_device_invalid`, `push_unavailable`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, p256dh, auth, language]
+              properties:
+                endpoint: { type: string, format: uri, description: Address at the push service of the browser. }
+                p256dh: { type: string, description: Base64url. }
+                auth: { type: string, description: Base64url. }
+                language: { type: string, example: tr-TR, description: "Language of the phone. Written: en, ar, tr, ur, hi, bn, id, fr; any other gets English." }
+      responses:
+        "204": { description: Stored. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "422":
+          description: "`push_device_invalid`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: "`push_unavailable`: notifications are not set up on this server."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      tags: [Profile]
+      operationId: deleteMyDevice
+      summary: Take no more notifications on this phone
+      description: Also fine when it is not there.
+      responses:
+        "204": { description: Forgotten. }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/TenantNotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /api/v1/weather:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -6878,6 +6964,63 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /api/v1/tasks/{id}/units/{unitId}/return:
+    parameters:
+      - $ref: "#/components/parameters/Tenant"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: unitId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Work]
+      operationId: returnTaskUnit
+      summary: Send the work at one place back with a note
+      description: |
+        Requires `task.verify`, and the same people may do it as `verify`. Only for
+        work that was sent in to be checked: it goes back to `in_progress` with the
+        note, and needs new proof before it can be sent in again. Errors:
+        `task_not_found`, `task_unit_not_found`, `task_transition_invalid`,
+        `task_note_invalid`, `out_of_scope`, `task_check_forbidden`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskNote"
+      responses:
+        "200":
+          description: The unit is being worked on again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskUnit"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`permission_denied` or `out_of_scope`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "`task_not_found` or `task_unit_not_found`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`task_transition_invalid`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /api/v1/tasks/{id}/units/{unitId}/acknowledge:
     parameters:
       - $ref: "#/components/parameters/Tenant"
@@ -9658,12 +9801,13 @@ components:
         created_at: { type: string, format: date-time }
     TaskUnit:
       type: object
-      required: [id, task_id, status, block_reason, scope_kind, created_at, updated_at]
+      required: [id, task_id, status, block_reason, return_note, scope_kind, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         task_id: { type: string, format: uuid }
         status: { type: string, enum: [open, in_progress, blocked, ready_to_test, done, cancelled] }
         block_reason: { type: string, description: Why the work cannot go on; empty while it is not blocked. }
+        return_note: { type: string, description: What is still missing after the work came back; empty once it was sent in again. }
         scope_kind: { type: string, enum: [company, sector, region, camp, tent] }
         scope_id: { type: [string, "null"], format: uuid }
         sector_id: { type: [string, "null"], format: uuid }
@@ -9687,12 +9831,12 @@ components:
       properties:
         id: { type: string, format: uuid }
         unit_id: { type: [string, "null"], format: uuid, description: The place that it was about. }
-        action: { type: string, enum: [created, assigned, changed, started, blocked, submitted, verified, completed, cancelled, commented] }
+        action: { type: string, enum: [created, assigned, changed, started, blocked, submitted, returned, verified, completed, cancelled, commented] }
         actor_id: { type: string, format: uuid }
         actor_name: { type: string }
         person_id: { type: [string, "null"], format: uuid, description: "For `assigned`: who has the task now." }
         person_name: { type: string }
-        note: { type: string, description: The comment, or why it is blocked. }
+        note: { type: string, description: "The comment, why it is blocked, or what is still missing (`returned`)." }
         created_at: { type: string, format: date-time }
     TaskLogPage:
       type: object

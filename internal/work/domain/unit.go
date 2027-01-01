@@ -22,6 +22,9 @@ type TaskUnit struct {
 	Status      string
 	Path        scope.Path
 	BlockReason string
+	// ReturnNote is why the work came back; empty once it is sent in again.
+	ReturnNote  string
+	ReturnedAt  time.Time
 	RecipientID uuid.UUID // set for announcement units (the person who must ack)
 	StartedAt   time.Time
 	SubmittedAt time.Time
@@ -85,6 +88,7 @@ func (u *TaskUnit) Block(reason string, now time.Time) error {
 }
 
 // SubmitForTest moves open/in_progress/blocked → ready_to_test after evidence.
+// evidenceCount leaves out what was sent in before the work came back.
 func (u *TaskUnit) SubmitForTest(evidenceCount int, now time.Time) error {
 	if u.RecipientID != uuid.Nil {
 		return ErrAckInvalid
@@ -99,7 +103,7 @@ func (u *TaskUnit) SubmitForTest(evidenceCount int, now time.Time) error {
 	if u.StartedAt.IsZero() {
 		u.StartedAt = now
 	}
-	u.Status, u.BlockReason = StatusReadyToTest, ""
+	u.Status, u.BlockReason, u.ReturnNote = StatusReadyToTest, "", ""
 	u.SubmittedAt = now
 	u.UpdatedAt = now
 	return nil
@@ -116,6 +120,20 @@ func (u *TaskUnit) Verify(now time.Time) error {
 	now = storable(now)
 	u.Status = StatusDone
 	u.CompletedAt = now
+	u.UpdatedAt = now
+	return nil
+}
+
+// Return gives work that was sent in back to be done again.
+func (u *TaskUnit) Return(note string, now time.Time) error {
+	if u.RecipientID != uuid.Nil {
+		return ErrAckInvalid
+	}
+	if u.Status != StatusReadyToTest {
+		return ErrTaskTransition
+	}
+	now = storable(now)
+	u.Status, u.ReturnNote, u.ReturnedAt = StatusInProgress, note, now
 	u.UpdatedAt = now
 	return nil
 }

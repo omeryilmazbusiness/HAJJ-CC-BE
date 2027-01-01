@@ -102,7 +102,7 @@ type (
 	evidenceStore interface {
 		Insert(ctx context.Context, e *domain.TaskEvidence) error
 		CountByTask(ctx context.Context, taskID uuid.UUID) (int, error)
-		CountByUnit(ctx context.Context, unitID uuid.UUID) (int, error)
+		CountByUnit(ctx context.Context, unitID uuid.UUID, since time.Time) (int, error)
 		ListByTask(ctx context.Context, taskID uuid.UUID) ([]*domain.TaskEvidence, error)
 		ListByUnit(ctx context.Context, unitID uuid.UUID) ([]*domain.TaskEvidence, error)
 		FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskEvidence, error)
@@ -146,6 +146,7 @@ const (
 	didCancel      = ".cancelled"
 	didSubmitTest  = ".submitted_for_test"
 	didVerify      = ".verified"
+	didReturn      = ".returned"
 	didAcknowledge = ".acknowledged"
 	didImport      = ".imported"
 	didWarn        = ".sla_warned"
